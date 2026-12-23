@@ -33,6 +33,12 @@ ignored_imports = ["cambista.** -> cambista.chains.base", "cambista.** -> cambis
 unmatched_ignored_imports_alerting = "none"
 
 [[tool.importlinter.contracts]]
+name = "interfaces import no implementation"
+type = "forbidden"
+source_modules = ["cambista.*.base"]
+forbidden_modules = ["cambista.chains.*", "cambista.prices.*"]
+
+[[tool.importlinter.contracts]]
 name = "api and workers only call services"
 type = "forbidden"
 source_modules = ["cambista.api", "cambista.workers"]
