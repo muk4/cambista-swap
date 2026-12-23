@@ -34,6 +34,15 @@ h1 strong {
   margin: 0;
 }
 
+.visually-hidden {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .pair {
   color: var(--body-ink);
   font-size: 1.0625rem;

@@ -1,7 +1,7 @@
 import { TestBed } from "@angular/core/testing";
 import { describe, expect, it } from "vitest";
 import { useFakeClock } from "../../testing/fake-clock";
-import { CREATED_AT, eventBody, ID, OPENING, openSwap, type Swap, type SwapEvent, swapBody } from "../../testing/swap-page";
+import { CREATED_AT, eventBody, ID, OPENING, openSwap, type Swap, type SwapEvent, type SwapPageUnderTest, swapBody } from "../../testing/swap-page";
 import { config } from "../config";
 import { Texts } from "../texts/texts";
 
@@ -20,7 +20,8 @@ describe("swap page waiting for a deposit", () => {
 
     await swap.answer();
 
-    expect(swap.text(".pair")).toBe("0.002 ETH → ≈ 0.048 SOL");
+    expect(swap.text(".pair")).toBe("0.002 ETH →to ≈ 0.048 SOL");
+    expect([swap.text(".pair [aria-hidden=true]"), swap.text(".pair .visually-hidden")]).toEqual(["→", "to"]);
     expect(swap.texts("app-steps li")).toEqual(["Deposit", "Confirmations", "Payout", "Done"]);
     expect(swap.text("app-steps [aria-current=step]")).toBe("Deposit");
     expect(swap.text("h1")).toBe("Send 0.002 ETH to the address below");
@@ -37,6 +38,7 @@ describe("swap page waiting for a deposit", () => {
     await swap.answer();
 
     expect(swap.text(".warning")).toBe("Nie wysyłaj prawdziwych ETH, nie odzyskasz ich.");
+    expect(swap.text(".pair .visually-hidden")).toBe("na");
     expect(swap.text("h1")).toBe("Wpłać 0.002 ETH na adres poniżej");
     expect(swap.page.textContent).toContain("W jednej transakcji, z dokładnością do 2%.");
     expect(swap.texts("app-steps li")).toEqual(["Wpłata", "Potwierdzenia", "Wypłata", "Gotowe"]);
@@ -70,7 +72,7 @@ describe("swap page amounts and time", () => {
 
     await swap.answer(swapBody(Object.fromEntries([["rate_type", "fixed"]])));
 
-    expect(swap.text(".pair")).toBe("0.002 ETH → 0.048 SOL");
+    expect(swap.text(".pair")).toBe("0.002 ETH →to 0.048 SOL");
   });
 
   it("counts the time left down and takes the time of the server again", async () => {
@@ -106,42 +108,42 @@ describe("swap page after the deposit", () => {
   useFakeClock();
 
   it.each([
-    ["en-US", "Wait for deposit confirmations (2/6)", "Usually 1-2 minutes."],
-    ["pl-PL", "Poczekaj na potwierdzenia wpłaty (2/6)", "Zwykle 1-2 minuty."],
-  ])("counts the deposit confirmations (%s)", async (language, title, time) => {
+    ["en-US", "Wait for deposit confirmations (2/6)", "Usually 1-2 minutes.", "0.002 ETH →to ≈ 0.048 SOL"],
+    ["pl-PL", "Poczekaj na potwierdzenia wpłaty (2/6)", "Zwykle 1-2 minuty.", "0.002 ETH →na ≈ 0.048 SOL"],
+  ])("counts the deposit confirmations (%s)", async (language, title, time, pair) => {
     const swap = await openSwap(language);
 
     await swap.answer(swapBody(steps.confirming));
 
     expect(swap.texts("app-instruction > *")).toEqual([title, time]);
-    expect(swap.text(".pair")).toBe("0.002 ETH → ≈ 0.048 SOL");
+    expect(swap.text(".pair")).toBe(pair);
     expect(swap.stepsDone()).toEqual(["done", "current", "ahead", "ahead"]);
     expect(swap.page.querySelector(".time-left, .deposit-address")).toBeNull();
   });
 
   it.each([
-    ["en-US", "Wait for payout confirmations (0/1)", "To address 7Yx3...kQ9d. Usually under a minute."],
-    ["pl-PL", "Poczekaj na potwierdzenia wypłaty (0/1)", "Na adres 7Yx3...kQ9d. Zwykle poniżej minuty."],
-  ])("counts the payout confirmations and shows the actual amounts (%s)", async (language, title, details) => {
+    ["en-US", "Wait for payout confirmations (0/1)", "To address 7Yx3...kQ9d. Usually under a minute.", "0.00201 ETH →to 0.048239 SOL"],
+    ["pl-PL", "Poczekaj na potwierdzenia wypłaty (0/1)", "Na adres 7Yx3...kQ9d. Zwykle poniżej minuty.", "0.00201 ETH →na 0.048239 SOL"],
+  ])("counts the payout confirmations and shows the actual amounts (%s)", async (language, title, details, pair) => {
     const swap = await openSwap(language);
 
     await swap.answer(swapBody(steps.payingOut));
 
     expect(swap.texts("app-instruction > *")).toEqual([title, details]);
-    expect(swap.text(".pair")).toBe("0.00201 ETH → 0.048239 SOL");
+    expect(swap.text(".pair")).toBe(pair);
     expect(swap.stepsDone()).toEqual(["done", "done", "current", "ahead"]);
   });
 
   it.each([
-    ["en-US", "Done, check your wallet", "0.048239 SOL is at address 7Yx3...kQ9d."],
-    ["pl-PL", "Gotowe, sprawdź swój portfel", "0.048239 SOL jest na adresie 7Yx3...kQ9d."],
-  ])("says where the coins are at the end (%s)", async (language, title, details) => {
+    ["en-US", "Done, check your wallet", "0.048239 SOL is at address 7Yx3...kQ9d.", "0.00201 ETH →to 0.048239 SOL"],
+    ["pl-PL", "Gotowe, sprawdź swój portfel", "0.048239 SOL jest na adresie 7Yx3...kQ9d.", "0.00201 ETH →na 0.048239 SOL"],
+  ])("says where the coins are at the end (%s)", async (language, title, details, pair) => {
     const swap = await openSwap(language);
 
     await swap.answer(swapBody(steps.completed));
 
     expect(swap.texts(".completed > *")).toEqual([title, details]);
-    expect(swap.text(".pair")).toBe("0.00201 ETH → 0.048239 SOL");
+    expect(swap.text(".pair")).toBe(pair);
     expect(swap.stepsDone()).toEqual(["done", "done", "done", "done"]);
   });
 });
@@ -198,6 +200,12 @@ describe("swap page console", () => {
   });
 });
 
+async function failTheNextPoll(swap: SwapPageUnderTest): Promise<void> {
+  await swap.wait(config.swapRefreshMs);
+  (await swap.request(`/swaps/${ID}`)).error(new ProgressEvent("error"));
+  await swap.wait(0);
+}
+
 describe("swap page refreshing", () => {
   useFakeClock();
 
@@ -252,16 +260,45 @@ describe("swap page refreshing", () => {
     const swap = await openSwap("en-US");
 
     await swap.answer();
-    await swap.wait(config.swapRefreshMs);
-    (await swap.request(`/swaps/${ID}`)).error(new ProgressEvent("error"));
-    await swap.wait(0);
+    await failTheNextPoll(swap);
 
-    expect(swap.text(".pair")).toBe("0.002 ETH → ≈ 0.048 SOL");
+    expect(swap.text(".pair")).toBe("0.002 ETH →to ≈ 0.048 SOL");
 
     await swap.wait(config.serverRetryDelayMs);
     await swap.answer(swapBody(), [], 2);
 
     expect(swap.lines()).toHaveLength(2);
+  });
+});
+
+describe("swap page with a server that does not answer", () => {
+  useFakeClock();
+
+  it("gives up on a poll that never ends and asks again", async () => {
+    const swap = await openSwap("en-US");
+
+    await swap.answer();
+    await swap.wait(config.swapRefreshMs);
+    const silent = await swap.request(`/swaps/${ID}`);
+
+    await swap.wait(config.serverRequestTimeoutMs);
+
+    expect(silent.cancelled).toBe(true);
+
+    await swap.wait(config.serverRetryDelayMs);
+    await swap.answer(swapBody(), [], 2);
+  });
+
+  it("checks whether the server is up after a failed poll", async () => {
+    const swap = await openSwap("en-US");
+
+    (await swap.request("/health")).flush("OK");
+    await swap.answer();
+    expect(swap.requested("/health")).toEqual([]);
+
+    await failTheNextPoll(swap);
+
+    expect(swap.requested("/health")).toHaveLength(1);
   });
 });
 

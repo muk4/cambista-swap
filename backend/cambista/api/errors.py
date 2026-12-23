@@ -1,5 +1,5 @@
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -61,6 +61,12 @@ async def _refuse(_request: Request, error: Exception) -> JSONResponse:
     return JSONResponse(body.model_dump(mode="json"), status_code=STATUSES[code])
 
 
+async def _raise_past_the_body_limit(_request: Request, error: Exception) -> NoReturn:
+    raise InvalidInputError(fields=("body",)) from error
+
+
 def add_error_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(status.HTTP_413_CONTENT_TOO_LARGE, _raise_past_the_body_limit)
+
     for refusal in (InvalidInputError, RequestValidationError, BotCheckError, ProviderDownError, SwapNotFoundError):
         app.add_exception_handler(refusal, _refuse)

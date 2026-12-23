@@ -1,6 +1,6 @@
-import { Component, ElementRef, inject, signal } from "@angular/core";
+import { Component, ElementRef, inject } from "@angular/core";
 import { takeUntilDestroyed, toObservable } from "@angular/core/rxjs-interop";
-import { catchError, defer, EMPTY, Observable, switchMap } from "rxjs";
+import { BehaviorSubject, catchError, defer, EMPTY, filter, Observable, switchMap, take } from "rxjs";
 import { config } from "../config";
 import { type Language, Texts } from "../texts/texts";
 import { TURNSTILE, type TurnstileApi } from "./turnstile-api";
@@ -22,10 +22,8 @@ interface Widget {
 export class Turnstile {
   private readonly load = inject(TURNSTILE);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
-  private readonly issued = signal("");
+  private readonly issued = new BehaviorSubject<string | null>("");
   private widget: Widget | null = null;
-
-  readonly token = this.issued.asReadonly();
 
   constructor() {
     toObservable(inject(Texts).language)
@@ -36,32 +34,46 @@ export class Turnstile {
       .subscribe();
   }
 
-  reset(): void {
-    this.issued.set("");
+  nextToken(): Observable<string | null> {
+    return this.issued.pipe(
+      filter((token) => token !== ""),
+      take(1),
+    );
+  }
 
+  reset(): void {
     if (this.widget) {
+      this.issued.next("");
       this.widget.api.reset(this.widget.id);
     }
   }
 
   private shown(language: Language): Observable<never> {
-    return defer(() => this.load()).pipe(
+    return defer(() => {
+      this.issued.next("");
+
+      return this.load();
+    }).pipe(
       switchMap((api) => this.rendered(api, language)),
-      catchError(() => EMPTY),
+      catchError(() => {
+        this.issued.next(null);
+
+        return EMPTY;
+      }),
     );
   }
 
   private rendered(api: TurnstileApi, language: Language): Observable<never> {
     return new Observable<never>(() => {
-      const forget = () => this.issued.set("");
+      const forget = () => this.issued.next("");
       const id = api.render(this.host.nativeElement, {
         sitekey: config.turnstileSiteKey,
         language,
         appearance: "interaction-only",
         size: "flexible",
-        callback: (token) => this.issued.set(token),
+        callback: (token) => this.issued.next(token),
         "expired-callback": forget,
-        "error-callback": forget,
+        "error-callback": () => this.issued.next(null),
       });
 
       this.widget = { api, id };

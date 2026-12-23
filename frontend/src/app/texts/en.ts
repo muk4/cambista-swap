@@ -29,6 +29,7 @@ export const en = {
     providerDown: (chain: string): string => `The ${chain} network is temporarily down. Choose another pair.`,
   },
   swapPage: {
+    to: "to",
     expiresIn: (time: string): string => `Expires in ${time}`,
     steps: ["Deposit", "Confirmations", "Payout", "Done"],
     realCoins: (asset: string): string => `Do not send real ${asset}, you will not get it back.`,

@@ -80,6 +80,25 @@ button {
   margin-top: 2rem;
 }
 
+button[aria-busy="true"]::after {
+  display: inline-block;
+  width: 0.875rem;
+  height: 0.875rem;
+  margin-left: 0.625rem;
+  border: 2px solid currentcolor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  content: "";
+  vertical-align: -0.125rem;
+  animation: turn 0.8s linear infinite;
+}
+
+@keyframes turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
 @media (max-width: 30rem) {
   textarea {
     height: 4rem;

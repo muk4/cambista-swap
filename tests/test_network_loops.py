@@ -73,6 +73,17 @@ async def test_a_deposit_can_be_faked_only_on_an_in_memory_network(database_url:
     assert networks["ETH"].received("memory-eth-1") == {}
 
 
+async def test_a_faked_deposit_has_the_same_body_limit_as_a_swap(database_url: str) -> None:
+    networks = memory_networks()
+    payment = {"asset": "ETH", "address": "x" * QUICK.max_request_body_bytes, "amount": "1"}
+
+    async with running(database_url, networks) as client:
+        refused = await client.post("/memory/deposits", json=payment)
+
+    assert refused.status_code == 422
+    assert networks["ETH"].received(payment["address"]) == {}
+
+
 async def test_a_server_without_in_memory_networks_has_no_way_to_fake_a_deposit(database_url: str) -> None:
     networks = memory_networks()
     others = {asset: InterferingNetwork(network) for asset, network in networks.items()}

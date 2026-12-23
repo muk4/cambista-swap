@@ -32,7 +32,7 @@ class ConfirmationsBody(BaseModel):
     required: int
 
 
-def swaps_router(swaps: Swaps, offer: Offer) -> APIRouter:
+def swaps_router(swaps: Swaps, offer: Offer, max_body_bytes: int) -> APIRouter:
     router = APIRouter()
     offered = asset_choices(offer)
 
@@ -82,6 +82,7 @@ def swaps_router(swaps: Swaps, offer: Offer) -> APIRouter:
         "/swaps",
         status_code=status.HTTP_201_CREATED,
         responses=error_responses(ErrorCode.VALIDATION, ErrorCode.BOT_CHECK, ErrorCode.PROVIDER_DOWN),
+        max_body_size=max_body_bytes,
     )
     async def post_swap(new: NewSwapBody) -> SwapBody:
         quote = QuoteRequest(new.deposit_asset, new.payout_asset, new.rate_type, Decimal(new.amount))

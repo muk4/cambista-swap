@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from cambista.domain.amounts import AmountFormat
 
 
-def memory_deposits_router(payers: Mapping[str, Callable[[str, Decimal], object]], digits: AmountFormat) -> APIRouter:
+def memory_deposits_router(payers: Mapping[str, Callable[[str, Decimal], object]], digits: AmountFormat, max_body_bytes: int) -> APIRouter:
     router = APIRouter(include_in_schema=False)
 
     class MemoryDepositBody(BaseModel):
@@ -21,7 +21,7 @@ def memory_deposits_router(payers: Mapping[str, Callable[[str, Decimal], object]
         address: str
         amount: Annotated[str, Field(pattern=amount_shape(digits))]
 
-    @router.post("/memory/deposits", status_code=status.HTTP_204_NO_CONTENT)
+    @router.post("/memory/deposits", status_code=status.HTTP_204_NO_CONTENT, max_body_size=max_body_bytes)
     async def post_deposit(deposit: MemoryDepositBody) -> None:
         pay = payers.get(deposit.asset)
 
