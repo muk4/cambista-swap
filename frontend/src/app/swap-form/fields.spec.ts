@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { cascaded } from "../../testing/cascade";
 import { useFakeClock } from "../../testing/fake-clock";
 import { find, startedForm } from "../../testing/swap-form-page";
 
@@ -15,7 +16,7 @@ describe("Focus outline of the form fields", () => {
 
       field.focus();
 
-      return [selector, getComputedStyle(field).outline];
+      return [selector, cascaded(field, "outline")];
     });
 
     expect(outlines).toEqual(fields.map((selector) => [selector, "2px solid var(--brand)"]));
