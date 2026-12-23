@@ -1,0 +1,11 @@
+node_modules/
+frontend/dist/
+.angular/
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.import_linter_cache/
+.env
+.env.*
+!.env.example
