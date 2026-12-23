@@ -109,7 +109,7 @@ export interface components {
          * ErrorCode
          * @enum {string}
          */
-        ErrorCode: "VALIDATION" | "BOT_CHECK" | "PROVIDER_DOWN" | "NOT_FOUND";
+        ErrorCode: "VALIDATION" | "BOT_CHECK" | "PROVIDER_DOWN" | "NOT_FOUND" | "RATE_LIMITED";
         /** EventBody */
         EventBody: {
             /** Id */

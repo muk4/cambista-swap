@@ -17,6 +17,7 @@ class ErrorCode(StrEnum):
     BOT_CHECK = "BOT_CHECK"
     PROVIDER_DOWN = "PROVIDER_DOWN"
     NOT_FOUND = "NOT_FOUND"
+    RATE_LIMITED = "RATE_LIMITED"
 
 
 STATUSES = {
@@ -24,6 +25,7 @@ STATUSES = {
     ErrorCode.BOT_CHECK: status.HTTP_403_FORBIDDEN,
     ErrorCode.PROVIDER_DOWN: status.HTTP_503_SERVICE_UNAVAILABLE,
     ErrorCode.NOT_FOUND: status.HTTP_404_NOT_FOUND,
+    ErrorCode.RATE_LIMITED: status.HTTP_429_TOO_MANY_REQUESTS,
 }
 
 
@@ -35,6 +37,12 @@ class ErrorBody(BaseModel):
 
 def error_responses(*codes: ErrorCode) -> dict[int | str, dict[str, type[ErrorBody]]]:
     return {STATUSES[code]: {"model": ErrorBody} for code in codes}
+
+
+def refusal_response(code: ErrorCode, fields: list[str] | None = None, params: Mapping[str, str] | None = None) -> JSONResponse:
+    body = ErrorBody(code=code, fields=fields or [], params=dict(params or {}))
+
+    return JSONResponse(body.model_dump(mode="json"), status_code=STATUSES[code])
 
 
 async def _refuse(_request: Request, error: Exception) -> JSONResponse:
@@ -56,9 +64,7 @@ async def _refuse(_request: Request, error: Exception) -> JSONResponse:
         case _:
             raise error
 
-    body = ErrorBody(code=code, fields=fields, params=dict(params))
-
-    return JSONResponse(body.model_dump(mode="json"), status_code=STATUSES[code])
+    return refusal_response(code, fields, params)
 
 
 async def _raise_past_the_body_limit(_request: Request, error: Exception) -> NoReturn:

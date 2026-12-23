@@ -66,6 +66,17 @@ def test_the_required_confirmations_come_from_the_requirements() -> None:
     assert {asset.code: asset.confirmations for asset in OFFER.assets} == {"ETH": 6, "SOL": 1}
 
 
+def test_an_address_gets_120_requests_a_minute() -> None:
+    config = load_config({"DATABASE_URL": DATABASE_URL})
+
+    assert (config.request_limit, config.request_window_seconds) == (120, 60)
+
+
+@pytest.mark.parametrize(("render", "header"), [("true", "CF-Connecting-IP"), ("", ""), ("false", "")])
+def test_the_header_of_the_proxy_is_believed_only_on_render(render: str, header: str) -> None:
+    assert load_config({"DATABASE_URL": DATABASE_URL, "RENDER": render}).client_address_header == header
+
+
 def test_there_are_2_hours_to_deposit_within_2_percent() -> None:
     config = load_config({"DATABASE_URL": DATABASE_URL})
 
