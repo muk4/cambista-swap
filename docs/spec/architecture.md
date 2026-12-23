@@ -6,7 +6,7 @@ How the system is built. What it has to do is described in the [PRD](prd.md). Th
 
 ## 1. Context and parts of the system
 
-![Context and parts of the system](diagrams/context.svg)
+![Context and parts of the system](diagrams/system-overview.svg)
 
 The backend checks the Turnstile token before the faucet sends anything and before a swap is created. Only the backend has the wallet keys, in environment variables. The user's wallet does not connect to the service: the user sends the deposit to the given address on their own. The backend reads the contact address for the "Contact us" link from the `CONTACT_EMAIL` variable and passes it to the frontend through the API, so it is neither in the code nor in the repository.
 
@@ -141,7 +141,7 @@ The whole backend is async. We call blocking libraries in a separate thread, so 
 
 ## 4. Swap flow
 
-![Swap statuses and transitions between them](diagrams/statuses.svg)
+![Swap statuses and transitions between them](diagrams/swap-status-flow.svg)
 
 Final statuses: Completed, Expired, Refunded, Failed.
 
