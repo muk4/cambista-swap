@@ -1,6 +1,7 @@
 import { HttpTestingController, type TestRequest } from "@angular/common/http/testing";
 import { TestBed } from "@angular/core/testing";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
+import { useFakeClock } from "../../testing/fake-clock";
 import { openApp } from "../../testing/open-app";
 import { config } from "../config";
 import { Texts } from "../texts/texts";
@@ -12,12 +13,7 @@ function healthRequest(): TestRequest {
 }
 
 describe("server notice", () => {
-  beforeEach(() => vi.useFakeTimers());
-
-  afterEach(() => {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
-  });
+  useFakeClock();
 
   it("is not shown when the server answers quickly", async () => {
     const { page, wait } = openApp("en-US");
@@ -58,6 +54,17 @@ describe("server notice", () => {
     await wait(0);
 
     expect(page.textContent).not.toContain(notice);
+  });
+
+  it("announces the notice through a live region that exists before the text does", async () => {
+    const { page, wait } = openApp("en-US");
+    const region = page.querySelector('[role="status"]');
+
+    expect(region?.textContent?.trim()).toBe("");
+
+    await wait(config.serverStartingNoticeAfterMs);
+
+    expect(region?.textContent?.trim()).toBe(notice);
   });
 
   it("asks again when a request hangs", async () => {
