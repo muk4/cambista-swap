@@ -1,0 +1,123 @@
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field, replace
+from decimal import Decimal
+from typing import TYPE_CHECKING
+
+from database_session import first_column, session
+from serving import PRICES
+from swapping import GOOD_TOKEN, Clock, create, swapping
+
+from cambista.bot_check.memory import MemoryBotCheck
+from cambista.config import Config
+from cambista.db.database import Database
+from cambista.main import Outside, memory_networks, network_work
+from cambista.prices.memory import MemoryPrices
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+
+    from httpx import AsyncClient
+
+    from cambista.chains.base import ChainAdapter
+    from cambista.chains.memory import MemoryNetwork
+
+NEVER_SECONDS = 3600
+
+
+@dataclass(frozen=True)
+class Copy:
+    loops: Mapping[str, Callable[[], Awaitable[None]]]
+
+    async def work(self) -> None:
+        for loop in self.loops.values():
+            await loop()
+
+    async def find_deposits(self, asset: str = "ETH") -> None:
+        await self.loops[f"{asset} deposit loop"]()
+
+    async def pay_out(self, asset: str = "SOL") -> None:
+        await self.loops[f"{asset} payment loop"]()
+
+
+@dataclass(frozen=True)
+class Stage:
+    database_url: str
+    client: AsyncClient
+    networks: dict[str, MemoryNetwork]
+    clock: Clock
+    config: Config = field(default_factory=lambda: Config(database_url=""))
+
+    @asynccontextmanager
+    async def copy(self, config: Config | None = None, /, **networks: ChainAdapter) -> AsyncGenerator[Copy]:
+        settings = replace(config or self.config, database_url=self.database_url)
+        database = Database(settings)
+        await database.open()
+
+        try:
+            outside = Outside(MemoryPrices(PRICES), MemoryBotCheck(GOOD_TOKEN), {**self.networks, **networks}, self.clock)
+
+            yield Copy(network_work(database, settings, outside))
+        finally:
+            await database.close()
+
+    async def create(self, **changes: str) -> dict[str, str]:
+        return (await create(self.client, **changes)).json()
+
+    async def read(self, swap: Mapping[str, str]) -> dict[str, object]:
+        return (await self.client.get(f"/swaps/{swap['id']}")).json()
+
+    async def status(self, swap: Mapping[str, str]) -> object:
+        return (await self.read(swap))["status"]
+
+    async def log(self, swap: Mapping[str, str]) -> list[str]:
+        events = (await self.client.get(f"/swaps/{swap['id']}/events")).json()
+
+        return [" ".join([event["type"], *(value for _, value in sorted(event["data"].items()))]) for event in events]
+
+    def deposit(self, swap: Mapping[str, str], amount: str | None = None) -> str:
+        return self.networks[swap["deposit_asset"]].pay(swap["deposit_address"], Decimal(amount or swap["deposit_amount"]))
+
+    def paid_out(self, swap: Mapping[str, str]) -> list[str]:
+        return [str(amount.normalize()) for amount in self.networks[swap["payout_asset"]].received(swap["payout_address"]).values()]
+
+    async def queue_payout(self, copy: Copy, **changes: str) -> dict[str, str]:
+        swap = await self.create(**changes)
+        self.deposit(swap)
+        self.networks[swap["deposit_asset"]].mine(6)
+        await copy.find_deposits(swap["deposit_asset"])
+
+        return swap
+
+    async def finish(self, copy: Copy, passes: int = 4) -> None:
+        for _ in range(passes):
+            await copy.work()
+
+            for network in self.networks.values():
+                network.mine(6)
+
+    @asynccontextmanager
+    async def crash_on_writing(self, table: str) -> AsyncGenerator[None]:
+        async with session(self.database_url) as owner:
+            await owner.execute("CREATE FUNCTION crash() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'crash'; END $$")
+            await owner.execute(f"CREATE TRIGGER crash BEFORE INSERT OR UPDATE ON {table} EXECUTE FUNCTION crash()")
+
+            yield
+
+            await owner.execute("DROP FUNCTION crash CASCADE")
+
+    async def set_price(self, asset: str, usd: str) -> None:
+        async with session(self.database_url) as owner:
+            await owner.execute("UPDATE prices SET price_usd = $2 WHERE asset = $1", asset, Decimal(usd))
+
+    async def column(self, query: str) -> list[object]:
+        return await first_column(self.database_url, query)
+
+
+@asynccontextmanager
+async def staged(database_url: str) -> AsyncGenerator[Stage]:
+    networks = memory_networks()
+    clock = Clock()
+    outside = Outside(MemoryPrices(PRICES), MemoryBotCheck(GOOD_TOKEN), networks, clock)
+
+    async with swapping(database_url, outside=outside, config=Config(database_url="", workers_start_delay_seconds=NEVER_SECONDS)) as client:
+        yield Stage(database_url, client, networks, clock)

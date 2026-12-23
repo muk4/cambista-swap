@@ -3,7 +3,7 @@ from decimal import ROUND_HALF_EVEN, Decimal
 from typing import TYPE_CHECKING
 
 from cambista.domain.amounts import plain, round_down, to_significant_digits
-from cambista.domain.fees import RateType, payout_amount
+from cambista.domain.fees import RateType, exact_rate, payout_at_rate
 from cambista.domain.limits import Limits, swap_limits
 from cambista.domain.refusal import InvalidInputError
 
@@ -27,6 +27,7 @@ class Quote:
     deposit_amount: Decimal
     payout_amount: Decimal
     rate: Decimal
+    exact_rate: Decimal
     fee: Decimal
     limits: Limits
 
@@ -65,11 +66,13 @@ def make_quote(offer: Offer, prices_usd: Mapping[str, Decimal], request: QuoteRe
         raise InvalidInputError(fields=("amount",), params=params)
 
     fee = offer.fees[request.rate_type]
+    rate = exact_rate(deposit_price, payout_price)
 
     return Quote(
         deposit_amount=amount,
-        payout_amount=payout_amount(amount, deposit_price, payout_price, fee, payout.decimals),
-        rate=payout_amount(Decimal(1), deposit_price, payout_price, Decimal(0), payout.decimals),
+        payout_amount=payout_at_rate(amount, rate, fee, payout.decimals),
+        rate=round_down(rate, payout.decimals),
+        exact_rate=rate,
         fee=fee,
         limits=limits,
     )

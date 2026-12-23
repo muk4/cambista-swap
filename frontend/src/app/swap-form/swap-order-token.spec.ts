@@ -101,6 +101,30 @@ describe("swap order before Turnstile has a token", () => {
   });
 });
 
+describe("swap order with a used token", () => {
+  useFakeClock();
+
+  it("does not send a used token again, and waits for the new one", async () => {
+    const order = await orderPage("en-US");
+
+    order.turnstile.answersReset = false;
+    await order.fill();
+    await order.submit();
+
+    for (const request of order.posts()) {
+      await order.refuseWith(request, 403, "BOT_CHECK");
+    }
+
+    await order.submit();
+
+    expect(order.posts()).toEqual([]);
+
+    await issue(order, "new-token");
+
+    expect(sentTokens(order)).toEqual(["new-token"]);
+  });
+});
+
 describe("swap order when Turnstile has failed", () => {
   useFakeClock();
 

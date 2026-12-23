@@ -7,7 +7,7 @@
   @let swap = found.swap;
   @let isWaiting = swap.status === "waiting_deposit";
   <div class="summary">
-    <p class="pair">{{ swap.deposit_amount }} {{ swap.deposit_asset }} <span aria-hidden="true">→</span><span class="visually-hidden">{{ page.to }}</span> {{ payoutText() }} {{ swap.payout_asset }}</p>
+    <p class="pair">{{ swap.received_amount ?? swap.deposit_amount }} {{ swap.deposit_asset }} <span aria-hidden="true">→</span><span class="visually-hidden">{{ page.to }}</span> {{ isPayoutSet() ? "" : "≈ " }}{{ payout() }}</p>
     @if (isWaiting) {
       <p class="time-left">{{ page.expiresIn(timeLeft()) }}</p>
     }
@@ -27,7 +27,12 @@
         <dd>{{ swap.deposit_address }}</dd>
       </div>
     </dl>
+  } @else {
+    <app-instruction [swap]="swap" [payout]="payout()" />
   }
   <app-event-log [events]="found.events" [isLive]="found.isLive" />
+}
+@if (isRateLimited()) {
+  <p class="message" role="alert">{{ texts.current().tooManyAttempts }}</p>
 }
 <app-server-notice />

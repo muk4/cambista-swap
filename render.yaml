@@ -6,7 +6,7 @@ services:
     region: frankfurt
     rootDir: backend
     buildCommand: uv sync --locked --no-dev
-    startCommand: uv run --no-sync uvicorn cambista.main:create_app_from_environment --factory --host 0.0.0.0 --port $PORT
+    startCommand: uv run --no-sync uvicorn cambista.main:create_app_from_environment --factory --host 0.0.0.0 --port $PORT --no-proxy-headers
     autoDeployTrigger: "off"
     envVars:
       - fromGroup: cambista-swap

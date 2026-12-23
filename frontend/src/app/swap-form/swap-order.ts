@@ -18,6 +18,7 @@ import { Router } from "@angular/router";
 import { concatMap, defaultIfEmpty, EMPTY, filter, type Observable, of, takeUntil, throwError, timeout } from "rxjs";
 import { type components, offer } from "../api/schema";
 import { config } from "../config";
+import { RateLimit } from "../rate-limit";
 import { ServerStatus } from "../server-status";
 import { type NewSwap, type Swap, Swaps } from "../swaps";
 import { Texts } from "../texts/texts";
@@ -35,13 +36,17 @@ interface Errors {
 }
 
 type Order = Omit<NewSwap, "turnstile_token">;
-type Refusal = { code: "BOT_CHECK" | "NO_ANSWER" } | { code: "PROVIDER_DOWN"; asset: AssetCode };
+type Refusal = { code: "BOT_CHECK" | "NO_ANSWER" | "RATE_LIMITED" } | { code: "PROVIDER_DOWN"; asset: AssetCode };
 
 const noToken: Partial<ErrorBody> = { code: "BOT_CHECK" };
 
 function refusalFrom(body: Partial<ErrorBody> | null): Refusal {
   if (body?.code === "BOT_CHECK") {
     return { code: "BOT_CHECK" };
+  }
+
+  if (body?.code === "RATE_LIMITED") {
+    return { code: "RATE_LIMITED" };
   }
 
   if (body?.code === "PROVIDER_DOWN") {
@@ -63,6 +68,7 @@ export class SwapOrder {
   private readonly swaps = inject(Swaps);
   private readonly router = inject(Router);
   private readonly server = inject(ServerStatus);
+  private readonly rateLimit = inject(RateLimit);
   private readonly destroyed = inject(DestroyRef);
   private readonly injector = inject(Injector);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -106,10 +112,12 @@ export class SwapOrder {
   protected readonly payoutError = computed(() => this.addressError("payout", this.payout()));
   protected readonly refundError = computed(() => this.addressError("refund", this.deposit()));
   protected readonly message = computed(() => {
-    const refusal = this.refusal();
+    const refusal: Refusal | null = this.rateLimit.isReached() ? { code: "RATE_LIMITED" } : this.refusal();
     const texts = this.texts.current();
 
     switch (refusal?.code) {
+      case "RATE_LIMITED":
+        return texts.tooManyAttempts;
       case "PROVIDER_DOWN":
         return texts.swapOrder.providerDown(this.networks[refusal.asset].chain);
       case "BOT_CHECK":

@@ -80,7 +80,7 @@ def test_every_index_of_an_in_memory_network_has_its_own_address_that_no_wallet_
     asset: str,
     address_check: Callable[[str], bool],
 ) -> None:
-    network = MemoryNetwork(asset, address_check)
+    network = MemoryNetwork(asset, address_check, 1)
     addresses = [network.deposit_address(index) for index in range(3)]
 
     assert len(set(addresses)) == 3

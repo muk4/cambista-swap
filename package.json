@@ -28,6 +28,11 @@
     "format:backend-style": "uv run --locked --directory backend ruff format . ../tests",
     "format:biome": "biome check --write .",
     "format:dashes": "node scripts/formatting/check-dashes.mjs --write",
+    "local": "concurrently --kill-others \"npm:local:*\"",
+    "local:database": "docker compose up",
+    "local:server": "uv run --locked --directory backend --env-file ../local.env uvicorn cambista.main:create_app_from_environment --factory",
+    "local:page": "npm start --workspace frontend",
+    "fake-deposit": "uv run --locked --directory backend python -m cambista.tools.fake_deposit",
     "test:full": "uv run --locked --directory backend pytest --networks=local"
   },
   "engines": {

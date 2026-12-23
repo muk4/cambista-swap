@@ -62,8 +62,11 @@ async def test_a_new_swap_waits_for_a_deposit_to_its_own_address(database_url: s
         "rate_type": "floating",
         "deposit_amount": "0.01",
         "payout_amount": "0.194",
+        "received_amount": None,
         "deposit_address": "memory-eth-1",
+        "payout_address": PAYOUT_SOL,
         "seconds_left": body["seconds_left"],
+        "confirmations": None,
     }
     assert 7190 <= body["seconds_left"] <= 7200
     assert read.status_code == 200
@@ -134,7 +137,8 @@ async def test_a_fixed_rate_is_set_at_the_click_and_a_floating_one_stays_open(da
 
     assert (fixed["payout_amount"], fixed_later["payout_amount"]) == ("0.192", "0.192")
     assert (floating["payout_amount"], floating_later["payout_amount"]) == ("0.194", "0.388")
-    assert await first_column(database_url, "SELECT rate::text FROM swaps ORDER BY deposit_index") == ["20.000000000", None]
+    assert await first_column(database_url, "SELECT rate::text FROM swaps ORDER BY deposit_index") == ["20", None]
+    assert await first_column(database_url, "SELECT fee::text FROM swaps ORDER BY deposit_index") == ["0.04", "0.03"]
     assert await first_column(database_url, "SELECT payout_amount::text FROM swaps ORDER BY deposit_index") == ["0.192000000", None]
 
 

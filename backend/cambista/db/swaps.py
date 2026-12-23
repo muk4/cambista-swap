@@ -7,9 +7,10 @@ from cambista.domain.swap import Swap, SwapStatus
 if TYPE_CHECKING:
     from uuid import UUID
 
-    from asyncpg import Connection
+    from asyncpg import Connection, Record
     from asyncpg.pool import PoolConnectionProxy
 
+WATCHED_STATUSES = [SwapStatus.WAITING_DEPOSIT, SwapStatus.CONFIRMING, SwapStatus.PAYING_OUT]
 COLUMNS = ", ".join(column.name for column in fields(Swap))
 PLACEHOLDERS = ", ".join(f"${number}" for number in range(1, len(fields(Swap)) + 1))
 
@@ -22,12 +23,7 @@ async def insert_swap(connection: Connection | PoolConnectionProxy, swap: Swap) 
     await connection.execute(f"INSERT INTO swaps ({COLUMNS}) VALUES ({PLACEHOLDERS})", *astuple(swap))  # noqa: S608 - column names from the class
 
 
-async def read_swap(connection: Connection | PoolConnectionProxy, swap_id: UUID) -> Swap | None:
-    record = await connection.fetchrow(f"SELECT {COLUMNS} FROM swaps WHERE id = $1", swap_id)  # noqa: S608 - column names from the class
-
-    if record is None:
-        return None
-
+def _swap(record: Record) -> Swap:
     return Swap(
         id=record["id"],
         deposit_asset=record["deposit_asset"],
@@ -37,9 +33,34 @@ async def read_swap(connection: Connection | PoolConnectionProxy, swap_id: UUID)
         deposit_amount=record["deposit_amount"],
         payout_amount=record["payout_amount"],
         rate=record["rate"],
+        fee=record["fee"],
         payout_address=record["payout_address"],
         refund_address=record["refund_address"],
         deposit_index=record["deposit_index"],
         deposit_address=record["deposit_address"],
         expires_at=record["expires_at"],
     )
+
+
+async def read_swap(connection: Connection | PoolConnectionProxy, swap_id: UUID) -> Swap | None:
+    record = await connection.fetchrow(f"SELECT {COLUMNS} FROM swaps WHERE id = $1", swap_id)  # noqa: S608 - column names from the class
+
+    return None if record is None else _swap(record)
+
+
+async def lock_swap(connection: PoolConnectionProxy, swap_id: UUID) -> Swap:
+    records = await connection.fetch(f"SELECT {COLUMNS} FROM swaps WHERE id = $1 FOR UPDATE", swap_id)  # noqa: S608 - column names from the class
+
+    return _swap(records[0])
+
+
+async def save_progress(connection: PoolConnectionProxy, swap: Swap) -> None:
+    await connection.execute(
+        "UPDATE swaps SET status = $2, payout_amount = $3, rate = $4 WHERE id = $1", swap.id, swap.status, swap.payout_amount, swap.rate
+    )
+
+
+async def read_watched_addresses(connection: PoolConnectionProxy, asset: str) -> dict[str, UUID]:
+    query = "SELECT deposit_address, id FROM swaps WHERE deposit_asset = $1 AND status = ANY($2)"
+
+    return {record["deposit_address"]: record["id"] for record in await connection.fetch(query, asset, WATCHED_STATUSES)}

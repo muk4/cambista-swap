@@ -1,3 +1,5 @@
+import { TestBed } from "@angular/core/testing";
+import { Router } from "@angular/router";
 import { describe, expect, it, vi } from "vitest";
 import { useFakeClock } from "../../testing/fake-clock";
 import { quoteBody } from "../../testing/swap-form-page";
@@ -130,6 +132,16 @@ describe("swap order sending", () => {
     await order.wait(0);
 
     expect(order.url()).toBe("/swap/8f14e45f-ceea-467a-9b36-2a1b1c9d0e11");
+  });
+
+  it("gives up the request of somebody who left the page, so a late answer takes them nowhere", async () => {
+    const order = await orderPage("en-US");
+    const request = await sent(order);
+
+    await TestBed.inject(Router).navigateByUrl("/swap/8f14e45f-ceea-467a-9b36-2a1b1c9d0e11");
+    await order.wait(0);
+
+    expect(request.cancelled).toBe(true);
   });
 
   it("creates one swap from a double click", async () => {

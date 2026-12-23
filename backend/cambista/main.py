@@ -1,4 +1,3 @@
-import asyncio
 import os
 import signal
 from contextlib import asynccontextmanager
@@ -9,32 +8,40 @@ from typing import TYPE_CHECKING
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from cambista.api.client_address import ClientAddress
 from cambista.api.errors import add_error_handlers
 from cambista.api.health import health_router
+from cambista.api.memory_deposits import memory_deposits_router
 from cambista.api.quote import quote_router
+from cambista.api.rate_limit import RateLimitMiddleware, RequestLimit
 from cambista.api.swaps import swaps_router
 from cambista.bot_check.turnstile import TurnstileCheck
 from cambista.chains.eth_address import is_eth_address
 from cambista.chains.memory import MemoryNetwork
 from cambista.chains.sol_address import is_sol_address
-from cambista.config import Config, load_config
+from cambista.config import OFFER, Config, load_config
 from cambista.db.database import MIGRATIONS_DIRECTORY, Database
 from cambista.prices.kraken import KrakenPrices
+from cambista.services.deposits import Deposits
 from cambista.services.health import Health
 from cambista.services.migrations import Migrations
+from cambista.services.network_context import NetworkContext
+from cambista.services.payments import Payments
 from cambista.services.prices import Prices
 from cambista.services.quotes import Quotes
 from cambista.services.swaps import Swaps
-from cambista.workers.prices import refresh_prices_forever
-from cambista.workers.supervisor import keep_running
+from cambista.workers.loops import Loop, Loops
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Callable, Mapping
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
     from pathlib import Path
 
     from cambista.bot_check.base import BotCheck
     from cambista.chains.base import ChainAdapter
     from cambista.prices.base import PriceSource
+
+
+ADDRESS_CHECKS = {"ETH": is_eth_address, "SOL": is_sol_address}
 
 
 def stop_this_process() -> None:
@@ -45,8 +52,8 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-def memory_networks() -> dict[str, ChainAdapter]:
-    return {"ETH": MemoryNetwork("ETH", is_eth_address), "SOL": MemoryNetwork("SOL", is_sol_address)}
+def memory_networks() -> dict[str, MemoryNetwork]:
+    return {asset.code: MemoryNetwork(asset.code, ADDRESS_CHECKS[asset.code], asset.confirmations) for asset in OFFER.assets}
 
 
 @dataclass(frozen=True)
@@ -57,6 +64,38 @@ class Outside:
     clock: Callable[[], datetime] = utc_now
 
 
+def network_work(database: Database, config: Config, outside: Outside) -> dict[str, Callable[[], Awaitable[None]]]:
+    work: dict[str, Callable[[], Awaitable[None]]] = {}
+
+    for asset, network in outside.networks.items():
+        context = NetworkContext(asset, network, config.network_timeout_seconds, database, config.offer, outside.clock)
+        work[f"{asset} deposit loop"] = Deposits(context).run_once
+        work[f"{asset} payment loop"] = Payments(context).run_once
+
+    return work
+
+
+def in_memory_networks(outside: Outside) -> dict[str, MemoryNetwork]:
+    return {asset: network for asset, network in outside.networks.items() if isinstance(network, MemoryNetwork)}
+
+
+def background_loops(database: Database, config: Config, outside: Outside) -> list[Loop]:
+    prices = Prices(database, outside.prices, config.price_timeout_seconds)
+    loops = [Loop("price loop", prices.refresh, config.price_refresh_seconds)]
+
+    async def mine() -> None:
+        for network in in_memory_networks(outside).values():
+            network.mine()
+
+    if config.memory_networks:
+        loops.append(Loop("memory block loop", mine, config.memory_block_seconds))
+
+    for name, work in network_work(database, config, outside).items():
+        loops.append(Loop(name, work, config.network_loop_seconds, config.workers_start_delay_seconds))
+
+    return loops
+
+
 def create_app(
     config: Config,
     outside: Outside,
@@ -65,38 +104,40 @@ def create_app(
 ) -> FastAPI:
     database = Database(config, migrations_directory)
     migrations = Migrations(database, config.migration_retry_seconds, stop_process)
-    prices = Prices(database, outside.prices, config.price_timeout_seconds)
+    loops = Loops(background_loops(database, config, outside), migrations.wait_until_done, config.loop_restart_delay_seconds)
     swaps = Swaps(database, config, outside.networks, outside.bot_check, outside.clock)
-
-    async def refresh_prices() -> None:
-        await migrations.wait_until_done()
-        await refresh_prices_forever(prices, config.price_refresh_seconds)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
         await database.open()
 
-        price_loop: asyncio.Task[None] | None = None
-
         try:
             await migrations.start(config.migration_startup_wait_seconds)
-            price_loop = asyncio.create_task(keep_running("price loop", refresh_prices, config.loop_restart_delay_seconds))
+            loops.start()
 
             yield
         finally:
-            if price_loop is not None:
-                price_loop.cancel()
-                await asyncio.wait({price_loop}, timeout=config.database_connect_timeout_seconds)
-
+            await loops.stop(config.database_connect_timeout_seconds)
             await migrations.stop(config.database_connect_timeout_seconds)
             await database.close()
 
+    requests = RequestLimit(
+        limit=config.request_limit,
+        window_seconds=config.request_window_seconds,
+        max_addresses=config.request_limit_max_addresses,
+        clock=outside.clock,
+    )
+    client_address = ClientAddress(config.client_address_header, config.request_limit_ipv6_prefix_bits)
     app = FastAPI(title="cambista-swap", lifespan=lifespan)
+    app.add_middleware(RateLimitMiddleware, requests=requests, client_address=client_address)
     app.add_middleware(CORSMiddleware, allow_origins=[config.frontend_origin], allow_methods=["GET", "POST"])
     add_error_handlers(app)
     app.include_router(health_router(Health(database, migrations, config.health_timeout_seconds)))
     app.include_router(quote_router(Quotes(database, config.offer), config.offer))
     app.include_router(swaps_router(swaps, config.offer, config.max_request_body_bytes))
+
+    if payers := {asset: network.pay for asset, network in in_memory_networks(outside).items()}:
+        app.include_router(memory_deposits_router(payers, config.offer.amount_format, config.max_request_body_bytes))
 
     return app
 

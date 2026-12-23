@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 import asyncpg
 import pytest
+from stage import Stage, staged
 from tcp_switch import TcpSwitch
 
 if TYPE_CHECKING:
@@ -24,7 +25,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 def pytest_configure(config: pytest.Config) -> None:
     if config.getoption("--networks") == "local":
-        pytest.exit("Full mode has no local networks and no scenarios yet, so nothing was tested.", returncode=1)
+        pytest.exit("Full mode has no local networks yet, so nothing was tested.", returncode=1)
 
 
 def _docker(*arguments: str) -> str:
@@ -95,6 +96,12 @@ async def database_url(postgres_url: str) -> str:
         await connection.close()
 
     return urlsplit(postgres_url)._replace(path=f"/{name}").geturl()
+
+
+@pytest.fixture
+async def stage(database_url: str) -> AsyncIterator[Stage]:
+    async with staged(database_url) as ready:
+        yield ready
 
 
 @pytest.fixture

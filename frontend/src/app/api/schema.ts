@@ -88,6 +88,13 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** ConfirmationsBody */
+        ConfirmationsBody: {
+            /** Count */
+            count: number;
+            /** Required */
+            required: number;
+        };
         /** ErrorBody */
         ErrorBody: {
             code: components["schemas"]["ErrorCode"];
@@ -102,7 +109,7 @@ export interface components {
          * ErrorCode
          * @enum {string}
          */
-        ErrorCode: "VALIDATION" | "BOT_CHECK" | "PROVIDER_DOWN" | "NOT_FOUND";
+        ErrorCode: "VALIDATION" | "BOT_CHECK" | "PROVIDER_DOWN" | "NOT_FOUND" | "RATE_LIMITED";
         /** EventBody */
         EventBody: {
             /** Id */
@@ -197,10 +204,15 @@ export interface components {
             deposit_amount: string;
             /** Payout Amount */
             payout_amount: string;
+            /** Received Amount */
+            received_amount: string | null;
             /** Deposit Address */
             deposit_address: string;
+            /** Payout Address */
+            payout_address: string;
             /** Seconds Left */
             seconds_left: number;
+            confirmations: components["schemas"]["ConfirmationsBody"] | null;
         };
         /**
          * SwapStatus

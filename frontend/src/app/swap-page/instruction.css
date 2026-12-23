@@ -1,0 +1,28 @@
+:host {
+  display: block;
+  margin-top: 2.25rem;
+}
+
+h1 {
+  margin: 0;
+  font-size: 1.75rem;
+  line-height: 1.3;
+}
+
+p {
+  margin: 0.5rem 0 0;
+  color: var(--muted-ink);
+  overflow-wrap: anywhere;
+}
+
+.completed {
+  padding: 1.5rem 1.4375rem;
+  border: 1px solid var(--good-edge);
+  border-radius: 0.5rem;
+  background: var(--good-surface);
+}
+
+.completed h1,
+.completed p {
+  color: var(--good-ink);
+}
