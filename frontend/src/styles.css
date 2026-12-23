@@ -18,3 +18,9 @@ body {
   color: var(--ink);
   font-family: "Schibsted Grotesk Variable", system-ui, sans-serif;
 }
+
+app-swap-form .p-togglebutton {
+  min-height: 3.25rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}

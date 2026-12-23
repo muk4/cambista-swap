@@ -3,8 +3,9 @@ from decimal import Decimal
 
 import httpx
 import pytest
+from pydantic import ValidationError
 
-from cambista.prices.kraken import KrakenPrices
+from cambista.prices.kraken import KrakenPrices, KrakenRefusedError
 
 pytestmark = pytest.mark.anyio
 
@@ -52,5 +53,5 @@ async def test_all_three_coins_come_from_one_request_without_a_key() -> None:
     ],
 )
 async def test_an_answer_that_cannot_be_trusted_gives_no_prices(answer: httpx.Response) -> None:
-    with pytest.raises(Exception):  # noqa: B017, PT011 - any failure keeps the last prices
+    with pytest.raises((httpx.HTTPStatusError, ValidationError, KrakenRefusedError, KeyError)):
         await kraken(lambda _request: answer).usd_prices()

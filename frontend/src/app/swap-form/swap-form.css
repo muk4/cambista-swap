@@ -42,7 +42,7 @@ input[readonly] {
   background: var(--surface);
 }
 
-input[aria-invalid="true"] {
+input[aria-invalid="true"]:enabled {
   border-color: var(--danger-edge);
 }
 

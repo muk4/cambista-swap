@@ -22,3 +22,7 @@ def test_the_frontend_origin_comes_from_the_environment() -> None:
 
 def test_printing_the_configuration_does_not_show_the_database_password() -> None:
     assert "secret-password" not in repr(load_config({"DATABASE_URL": DATABASE_URL}))
+
+
+def test_prices_are_refreshed_every_60_seconds() -> None:
+    assert load_config({"DATABASE_URL": DATABASE_URL}).price_refresh_seconds == 60

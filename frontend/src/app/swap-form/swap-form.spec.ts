@@ -53,7 +53,7 @@ describe("swap form waiting", () => {
   it("asks again every minute and shows the new payout", async () => {
     const form = await startedForm("en-US");
 
-    await form.wait(config.quoteRefreshMs - 1);
+    await form.wait(59_999);
     expect(form.pending()).toEqual([]);
 
     await form.wait(1);
