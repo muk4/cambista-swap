@@ -7,7 +7,6 @@ services:
     rootDir: backend
     buildCommand: uv sync --locked --no-dev
     startCommand: uv run --no-sync uvicorn cambista.main:create_app_from_environment --factory --host 0.0.0.0 --port $PORT
-    healthCheckPath: /health
     autoDeployTrigger: "off"
     envVars:
       - fromGroup: cambista-swap
