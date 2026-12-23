@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from cambista.api.client_address import ClientAddress
-from cambista.api.errors import ErrorCode, add_error_handlers, error_responses
+from cambista.api.errors import add_error_handlers
 from cambista.api.health import health_router
 from cambista.api.quote import quote_router
 from cambista.api.rate_limit import RateLimitMiddleware, RequestLimit
@@ -100,7 +100,7 @@ def create_app(
         clock=outside.clock,
     )
     client_address = ClientAddress(config.client_address_header, config.request_limit_ipv6_prefix_bits)
-    app = FastAPI(title="cambista-swap", lifespan=lifespan, responses=error_responses(ErrorCode.RATE_LIMITED))
+    app = FastAPI(title="cambista-swap", lifespan=lifespan)
     app.add_middleware(RateLimitMiddleware, requests=requests, client_address=client_address)
     app.add_middleware(CORSMiddleware, allow_origins=[config.frontend_origin], allow_methods=["GET", "POST"])
     add_error_handlers(app)
