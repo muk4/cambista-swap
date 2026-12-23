@@ -1,11 +1,13 @@
 import { Component, inject } from "@angular/core";
+import { RouterLink } from "@angular/router";
 import { type Language, Texts } from "../texts/texts";
 
 @Component({
   selector: "app-header",
+  imports: [RouterLink],
   template: `
     <header>
-      <a class="brand" href="/">
+      <a class="brand" href="/" routerLink="/">
         <span class="logo" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M4 8h16m-4-4 4 4-4 4M20 16H4m4-4-4 4 4 4" />

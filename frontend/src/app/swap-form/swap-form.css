@@ -7,14 +7,6 @@ h1 {
   font-size: 1.875rem;
 }
 
-label,
-.label {
-  display: block;
-  margin: 1.5rem 0 0.75rem;
-  color: var(--muted-ink);
-  font-size: 0.875rem;
-}
-
 .row {
   display: flex;
   gap: 0.75rem;
@@ -49,12 +41,6 @@ input[aria-invalid="true"]:enabled {
 select {
   width: 9.375rem;
   padding: 0 0.75rem;
-}
-
-input:focus-visible,
-select:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: 1px;
 }
 
 #amount-limits {

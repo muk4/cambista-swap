@@ -45,3 +45,5 @@
   [ngModel]="rateType()"
   (ngModelChange)="rateType.set($event)"
 />
+
+<app-swap-order [deposit]="deposit()" [payout]="payout()" [rateType]="rateType()" [amount]="amount()" (amountRefused)="isRefused.set(true)" />

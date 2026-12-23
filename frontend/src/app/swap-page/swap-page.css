@@ -1,0 +1,95 @@
+:host {
+  display: block;
+}
+
+h1 {
+  margin: 1rem 0 0;
+  font-size: 1.625rem;
+  line-height: 1.5;
+}
+
+h1 strong {
+  font-size: 2rem;
+  font-weight: 800;
+}
+
+.missing {
+  margin: 0;
+  font-size: 1.625rem;
+}
+
+.missing + p {
+  margin: 0.5rem 0 2.5rem;
+  color: var(--muted-ink);
+}
+
+.summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+}
+
+.summary p {
+  margin: 0;
+}
+
+.pair {
+  color: var(--body-ink);
+  font-size: 1.0625rem;
+  font-weight: 500;
+}
+
+.time-left {
+  color: var(--muted-ink);
+  font-size: 0.9375rem;
+}
+
+.warning {
+  margin: 2.5rem 0 0;
+  color: var(--caution);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.tolerance {
+  margin: 0.75rem 0 0;
+  color: var(--muted-ink);
+}
+
+dl {
+  margin: 2.5rem 0 0;
+}
+
+dl div {
+  padding: 0.875rem 0;
+  border-top: 1px solid var(--line);
+}
+
+dt {
+  color: var(--faint-ink);
+  font-size: 0.875rem;
+}
+
+dd {
+  margin: 0.25rem 0 0;
+}
+
+.deposit-amount dd {
+  font-weight: 700;
+}
+
+.deposit-address dd {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 0.875rem;
+  word-break: break-all;
+}
+
+app-event-log {
+  margin-top: 2.5rem;
+}
+
+app-server-notice {
+  display: block;
+  margin-top: 0.75rem;
+}

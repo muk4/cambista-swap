@@ -42,7 +42,7 @@ export interface FormPage extends OpenApp {
   chooseRate(label: string): Promise<void>;
 }
 
-function find<Found extends Element>(page: HTMLElement, selector: string): Found {
+export function find<Found extends Element>(page: HTMLElement, selector: string): Found {
   return page.querySelector(selector) as Found;
 }
 
@@ -126,8 +126,8 @@ function acting(app: OpenApp) {
   return { type, choose, chooseRate };
 }
 
-export function openForm(browserLanguage: string): FormPage {
-  const app = openApp(browserLanguage);
+export async function openForm(browserLanguage: string): Promise<FormPage> {
+  const app = await openApp(browserLanguage);
 
   return {
     ...app,
@@ -142,7 +142,7 @@ export function openForm(browserLanguage: string): FormPage {
 }
 
 export async function startedForm(browserLanguage: string): Promise<FormPage> {
-  const form = openForm(browserLanguage);
+  const form = await openForm(browserLanguage);
 
   await form.start();
 

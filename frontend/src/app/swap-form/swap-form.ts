@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from "@angular/core";
+import { Component, computed, inject, linkedSignal, signal } from "@angular/core";
 import { toObservable, toSignal } from "@angular/core/rxjs-interop";
 import { FormsModule } from "@angular/forms";
 import { InputText } from "primeng/inputtext";
@@ -11,6 +11,7 @@ import { ServerNotice } from "../server-notice/server-notice";
 import { Texts } from "../texts/texts";
 import type { Limits } from "./limits";
 import { type Answer, type AssetCode, type Question, Quotes, type RateType } from "./quotes";
+import { SwapOrder } from "./swap-order";
 
 interface Suggestion {
   asset: AssetCode;
@@ -32,9 +33,9 @@ function isSameTrade(one: Question, other: Question): boolean {
 
 @Component({
   selector: "app-swap-form",
-  imports: [FormsModule, InputText, SelectButton, ServerNotice],
+  imports: [FormsModule, InputText, SelectButton, ServerNotice, SwapOrder],
   templateUrl: "./swap-form.html",
-  styleUrl: "./swap-form.css",
+  styleUrls: ["./fields.css", "./swap-form.css"],
 })
 export class SwapForm {
   private readonly quotes = inject(Quotes);
@@ -61,7 +62,8 @@ export class SwapForm {
     ];
   });
 
-  private readonly amount = computed(() => readAmount(this.amountText()));
+  protected readonly amount = computed(() => readAmount(this.amountText()));
+  protected readonly isRefused = linkedSignal({ source: () => [this.amountText(), this.deposit()].join(), computation: () => false });
   private readonly question = computed<Question>(
     () => ({ deposit: this.deposit(), payout: this.payout(), rateType: this.rateType(), amount: this.amount() }),
     { equal: isSameQuestion },
@@ -94,7 +96,7 @@ export class SwapForm {
   protected readonly isRejected = computed(() => {
     const isNotAnAmount = this.amountText() !== "" && this.amount() === undefined;
 
-    return isNotAnAmount || this.fitting()?.quote === null;
+    return this.isRefused() || isNotAnAmount || this.fitting()?.quote === null;
   });
   protected readonly payoutText = computed(() => {
     const quote = this.fitting()?.quote;

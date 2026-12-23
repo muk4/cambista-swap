@@ -1,0 +1,65 @@
+@let order = texts.current().swapOrder;
+<form novalidate (submit)="submit($event)">
+  <label for="payout-address">{{ order.payoutAddress(networks[payout()].name) }}</label>
+  <textarea
+    #payoutField
+    id="payout-address"
+    rows="1"
+    autocomplete="off"
+    autocapitalize="off"
+    spellcheck="false"
+    [placeholder]="networks[payout()].chain === 'Ethereum' ? '0x...' : ''"
+    [attr.aria-invalid]="payoutError() !== ''"
+    [attr.aria-describedby]="payoutError() ? 'payout-address-error' : null"
+    [value]="payoutAddress()"
+    (input)="typeAddress(payoutField, payout(), 'payout')"
+    (keydown.enter)="submit($event)"
+  ></textarea>
+  @if (payoutError()) {
+    <p class="error" id="payout-address-error">{{ payoutError() }}</p>
+  }
+
+  <label for="refund-address">{{ order.refundAddress(networks[deposit()].name) }}</label>
+  <textarea
+    #refundField
+    id="refund-address"
+    rows="1"
+    autocomplete="off"
+    autocapitalize="off"
+    spellcheck="false"
+    [placeholder]="networks[deposit()].chain === 'Ethereum' ? '0x...' : ''"
+    [attr.aria-invalid]="refundError() !== ''"
+    [attr.aria-describedby]="refundError() ? 'refund-address-error' : 'refund-hint'"
+    [value]="refundAddress()"
+    (input)="typeAddress(refundField, deposit(), 'refund')"
+    (keydown.enter)="submit($event)"
+  ></textarea>
+  @if (refundError()) {
+    <p class="error" id="refund-address-error">{{ refundError() }}</p>
+  } @else {
+    <p class="hint" id="refund-hint">{{ order.refundHint }}</p>
+  }
+
+  <div class="confirmation">
+    <input
+      #confirmation
+      id="network-confirmed"
+      type="checkbox"
+      [checked]="isConfirmed()"
+      [attr.aria-describedby]="errors().network ? 'network-error' : null"
+      (change)="confirm(confirmation.checked)"
+    />
+    <label for="network-confirmed">{{ order.confirmNetwork(networks[deposit()].name) }}</label>
+  </div>
+  @if (errors().network) {
+    <p class="error indented" id="network-error">{{ order.confirmationMissing }}</p>
+  }
+
+  <app-turnstile />
+
+  @if (message()) {
+    <p class="message" id="order-message" role="alert">{{ message() }}</p>
+  }
+
+  <button type="submit" class="primary" [disabled]="isSending()">{{ order.create }}</button>
+</form>
