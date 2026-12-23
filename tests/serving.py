@@ -1,6 +1,7 @@
 import asyncio
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from decimal import Decimal
 from pathlib import Path
 
 from httpx import ASGITransport, AsyncClient
@@ -8,14 +9,17 @@ from httpx import ASGITransport, AsyncClient
 from cambista.config import Config
 from cambista.db.database import MIGRATIONS_DIRECTORY
 from cambista.main import create_app
+from cambista.prices.base import PriceSource
+from cambista.prices.memory import MemoryPrices
 
 PATIENCE_SECONDS = 15
 
 
 @asynccontextmanager
-async def serving(config: Config, migrations: Path | None = None) -> AsyncGenerator[AsyncClient]:
+async def serving(config: Config, migrations: Path | None = None, prices: PriceSource | None = None) -> AsyncGenerator[AsyncClient]:
     stop_requests: list[str] = []
-    app = create_app(config, migrations or MIGRATIONS_DIRECTORY, lambda: stop_requests.append("stop"))
+    source = prices or MemoryPrices({"BTC": Decimal(50000), "ETH": Decimal(1600), "SOL": Decimal(80)})
+    app = create_app(config, source, migrations or MIGRATIONS_DIRECTORY, lambda: stop_requests.append("stop"))
 
     async with app.router.lifespan_context(app), AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         yield client
@@ -36,3 +40,12 @@ async def wait_until_healthy(client: AsyncClient) -> None:
                 return
 
             await asyncio.sleep(0.05)
+
+
+async def eventually(check: Callable[[], Awaitable[bool]]) -> None:
+    async with asyncio.timeout(PATIENCE_SECONDS):
+        while True:
+            if await check():
+                return
+
+            await asyncio.sleep(0.01)

@@ -31,6 +31,7 @@ from pathlib import Path
 import uvicorn
 from cambista.config import Config
 from cambista.main import create_app
+from cambista.prices.memory import MemoryPrices
 
 config = Config(
     database_url=sys.argv[1],
@@ -38,7 +39,7 @@ config = Config(
     migration_startup_wait_seconds=0.2,
     migration_retry_seconds=0.1,
 )
-uvicorn.run(create_app(config, Path(sys.argv[2])), host="127.0.0.1", port=int(sys.argv[3]))
+uvicorn.run(create_app(config, MemoryPrices({}), Path(sys.argv[2])), host="127.0.0.1", port=int(sys.argv[3]))
 """
 
 

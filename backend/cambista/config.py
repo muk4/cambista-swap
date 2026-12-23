@@ -1,5 +1,20 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal
+
+from cambista.domain.assets import Asset
+from cambista.domain.fees import RateType
+from cambista.domain.offer import Offer
+
+OFFER = Offer(
+    assets=(Asset("ETH", 18), Asset("SOL", 9)),
+    fees={RateType.FLOATING: Decimal("0.03"), RateType.FIXED: Decimal("0.04")},
+    minimum_usd=Decimal(2),
+    maximum_usd=Decimal(50),
+    start_usd=Decimal(8),
+    start_digits=2,
+    limit_digits=4,
+)
 
 
 @dataclass(frozen=True)
@@ -14,6 +29,11 @@ class Config:
     health_timeout_seconds: float = 2.5
     migration_startup_wait_seconds: float = 10
     migration_retry_seconds: float = 5
+    offer: Offer = OFFER
+    price_url: str = "https://api.kraken.com"
+    price_refresh_seconds: float = 60
+    price_timeout_seconds: float = 10
+    loop_restart_delay_seconds: float = 5
 
 
 def load_config(environment: Mapping[str, str]) -> Config:
