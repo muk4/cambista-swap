@@ -1,6 +1,6 @@
 # cambista-swap
 
-Public demo that swaps crypto between Ethereum, Solana and Bitcoin on test networks. No accounts, no real money.
+Public demo of crypto-to-crypto swaps between Bitcoin, Ethereum and Solana on test networks.
 
 - `backend/` - Python 3.13, FastAPI.
 - `frontend/` - Angular 21, PrimeNG 21.
