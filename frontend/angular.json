@@ -51,7 +51,8 @@
           "builder": "@angular/build:unit-test",
           "options": {
             "tsConfig": "tsconfig.json",
-            "buildTarget": "frontend:build"
+            "buildTarget": "frontend:build",
+            "setupFiles": ["src/testing/clear-storage.ts"]
           }
         }
       }

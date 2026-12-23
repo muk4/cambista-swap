@@ -3,6 +3,7 @@ import { TestBed } from "@angular/core/testing";
 import type { components } from "../app/api/schema";
 import { config } from "../app/config";
 import { type OpenApp, openApp } from "./open-app";
+import { reading } from "./reading";
 
 export type Swap = components["schemas"]["SwapBody"];
 export type SwapEvent = components["schemas"]["EventBody"];
@@ -47,34 +48,14 @@ export interface SwapPageUnderTest extends OpenApp {
   refuseUnknown(): Promise<void>;
 }
 
-function read(element: Element | null): string {
-  return element?.textContent?.replace(/\s+/gu, " ").trim() ?? "";
-}
+function stepsDone(page: HTMLElement): string[] {
+  return [...page.querySelectorAll("app-steps li")].map((step) => {
+    if (step.classList.contains("done")) {
+      return "done";
+    }
 
-function reading(app: OpenApp) {
-  function text(selector: string): string {
-    return read(app.page.querySelector(selector));
-  }
-
-  function texts(selector: string): string[] {
-    return [...app.page.querySelectorAll(selector)].map(read);
-  }
-
-  function lines(): string[] {
-    return [...app.page.querySelectorAll("app-event-log li")].map((line) => [...line.children].map(read).join(" "));
-  }
-
-  function stepsDone(): string[] {
-    return [...app.page.querySelectorAll("app-steps li")].map((step) => {
-      if (step.classList.contains("done")) {
-        return "done";
-      }
-
-      return step.getAttribute("aria-current") === "step" ? "current" : "ahead";
-    });
-  }
-
-  return { text, texts, lines, stepsDone };
+    return step.getAttribute("aria-current") === "step" ? "current" : "ahead";
+  });
 }
 
 function answering(app: OpenApp) {
@@ -104,6 +85,14 @@ function answering(app: OpenApp) {
 
 export async function openSwap(browserLanguage: string): Promise<SwapPageUnderTest> {
   const app = await openApp(browserLanguage, `/swap/${ID}`);
+  const { text, texts, lines } = reading(app.page);
 
-  return { ...app, ...reading(app), ...answering(app) };
+  return {
+    ...app,
+    text,
+    texts,
+    lines: () => lines("app-event-log li"),
+    stepsDone: () => stepsDone(app.page),
+    ...answering(app),
+  };
 }
