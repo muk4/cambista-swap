@@ -12,8 +12,6 @@ services:
       - fromGroup: cambista-swap
       - key: FRONTEND_ORIGIN
         value: https://cambista-swap.pages.dev
-      - key: CLIENT_ADDRESS_HEADER
-        value: CF-Connecting-IP
       - key: WORKERS_START_DELAY_SECONDS
         value: "180"
       - key: PYTHON_VERSION

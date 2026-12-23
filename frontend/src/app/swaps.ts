@@ -3,7 +3,8 @@ import { Injectable, inject } from "@angular/core";
 import { catchError, concatMap, map, type Observable, of, repeat, retry, takeWhile, throwError, timeout, timer } from "rxjs";
 import type { components } from "./api/schema";
 import { config } from "./config";
-import { RateLimit, retryDelayAfter } from "./rate-limit";
+import { RateLimit } from "./rate-limit";
+import { retryDelayAfter } from "./too-many-requests";
 
 export type Swap = components["schemas"]["SwapBody"];
 export type SwapEvent = components["schemas"]["EventBody"];

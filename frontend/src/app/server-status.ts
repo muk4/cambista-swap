@@ -3,7 +3,7 @@ import { Injectable, inject, signal } from "@angular/core";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { catchError, defer, exhaustMap, finalize, type Observable, of, retry, Subject, tap, throwError, timeout, timer } from "rxjs";
 import { config } from "./config";
-import { isRateLimited } from "./rate-limit";
+import { isRateLimited } from "./too-many-requests";
 
 @Injectable({ providedIn: "root" })
 export class ServerStatus {

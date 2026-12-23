@@ -10,6 +10,8 @@ from cambista.domain.offer import Offer
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+RENDER_CLIENT_ADDRESS_HEADER = "CF-Connecting-IP"
+
 OFFER = Offer(
     assets=(Asset("ETH", 18, "Ethereum", "Ethereum Sepolia"), Asset("SOL", 9, "Solana", "Solana devnet")),
     fees={RateType.FLOATING: Decimal("0.03"), RateType.FIXED: Decimal("0.04")},
@@ -65,5 +67,5 @@ def load_config(environment: Mapping[str, str]) -> Config:
         frontend_origin=environment.get("FRONTEND_ORIGIN") or Config.frontend_origin,
         memory_networks=environment.get("MEMORY_NETWORKS") == "true",
         turnstile_secret_key=environment.get("TURNSTILE_SECRET_KEY") or "",
-        client_address_header=environment.get("CLIENT_ADDRESS_HEADER") or "",
+        client_address_header=RENDER_CLIENT_ADDRESS_HEADER if environment.get("RENDER") == "true" else "",
     )

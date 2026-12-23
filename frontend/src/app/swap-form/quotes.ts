@@ -3,7 +3,8 @@ import { Injectable, inject } from "@angular/core";
 import { catchError, map, type Observable, of, repeat, retry, throwError, timeout, timer } from "rxjs";
 import type { components, paths } from "../api/schema";
 import { config } from "../config";
-import { RateLimit, retryDelayAfter } from "../rate-limit";
+import { RateLimit } from "../rate-limit";
+import { retryDelayAfter } from "../too-many-requests";
 import type { Limits } from "./limits";
 
 type Query = paths["/quote"]["get"]["parameters"]["query"];

@@ -52,9 +52,9 @@ def test_an_address_gets_120_requests_a_minute() -> None:
     assert (config.request_limit, config.request_window_seconds) == (120, 60)
 
 
-def test_the_header_of_the_proxy_is_believed_only_when_it_is_named() -> None:
-    assert load_config({"DATABASE_URL": DATABASE_URL}).client_address_header == ""
-    assert load_config({"DATABASE_URL": DATABASE_URL, "CLIENT_ADDRESS_HEADER": "CF-Connecting-IP"}).client_address_header == "CF-Connecting-IP"
+@pytest.mark.parametrize(("render", "header"), [("true", "CF-Connecting-IP"), ("", ""), ("false", "")])
+def test_the_header_of_the_proxy_is_believed_only_on_render(render: str, header: str) -> None:
+    assert load_config({"DATABASE_URL": DATABASE_URL, "RENDER": render}).client_address_header == header
 
 
 def test_there_are_2_hours_to_deposit_within_2_percent() -> None:

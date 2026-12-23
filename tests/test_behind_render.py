@@ -33,6 +33,7 @@ from cambista.prices.memory import MemoryPrices
 def create() -> FastAPI:
     return create_app(load_config(os.environ), Outside(MemoryPrices({}), MemoryBotCheck("")))
 """
+PROXY_HEADER = "CF-Connecting-IP"
 VISITOR = "203.0.113.5"
 
 
@@ -40,10 +41,6 @@ def start_flags() -> list[str]:
     command = re.findall(r"startCommand: .* uvicorn \S+ --factory --host \S+ --port \$PORT(.*)", BLUEPRINT)
 
     return str(command[0]).split()
-
-
-def proxy_header() -> str:
-    return str(re.findall(r"key: CLIENT_ADDRESS_HEADER\s+value: (\S+)", BLUEPRINT)[0])
 
 
 @asynccontextmanager
@@ -54,7 +51,7 @@ async def on_render(database_url: str, directory: Path) -> AsyncGenerator[AsyncC
         **os.environ,
         "PYTHONPATH": str(Path(cambista.__path__[0]).parent),
         "DATABASE_URL": database_url,
-        "CLIENT_ADDRESS_HEADER": proxy_header(),
+        "RENDER": "true",
         "FORWARDED_ALLOW_IPS": "*",
     }
     arguments = ["-m", "uvicorn", "served:create", "--factory", "--app-dir", str(directory), "--port", str(port), *start_flags()]
@@ -74,7 +71,7 @@ async def wait_until_it_listens(client: AsyncClient) -> None:
     async with asyncio.timeout(PATIENCE_SECONDS):
         while True:
             try:
-                await client.get("/health", headers={proxy_header(): "192.0.2.1"})
+                await client.get("/health", headers={PROXY_HEADER: "192.0.2.1"})
             except TransportError:
                 await asyncio.sleep(0.1)
             else:
@@ -90,9 +87,9 @@ async def test_a_forwarded_address_does_not_escape_the_limit_with_the_settings_o
 
 async def test_the_server_on_render_counts_the_address_cloudflare_wrote(database_url: str, tmp_path: Path) -> None:
     async with on_render(database_url, tmp_path) as client:
-        headers = {proxy_header(): VISITOR, "X-Forwarded-For": "198.51.100.9"}
+        headers = {PROXY_HEADER: VISITOR, "X-Forwarded-For": "198.51.100.9"}
         answers = [await client.get("/nothing", headers=headers) for _ in range(121)]
-        other = await client.get("/nothing", headers={proxy_header(): "198.51.100.9"})
+        other = await client.get("/nothing", headers={PROXY_HEADER: "198.51.100.9"})
 
     assert [answer.status_code for answer in answers] == [404] * 120 + [429]
     assert other.status_code == 404
