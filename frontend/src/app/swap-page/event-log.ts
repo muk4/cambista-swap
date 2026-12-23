@@ -1,4 +1,6 @@
 import { Component, computed, inject, input } from "@angular/core";
+import { shortenAmount } from "../amount";
+import { config } from "../config";
 import type { SwapEvent } from "../swaps";
 import type { Dictionary } from "../texts/en";
 import { Texts } from "../texts/texts";
@@ -6,14 +8,28 @@ import { Texts } from "../texts/texts";
 const timeOfDay = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 function describe(event: SwapEvent, log: Dictionary["eventLog"]): string | null {
+  const { amount = "", asset = "", count = "", required = "", of = "" } = event.data;
+  const progress = `${count}/${required}`;
+
   switch (event.type) {
     case "swap_created":
       return log.swapCreated;
-    case "waiting_for_deposit": {
-      const { asset = "" } = event.data;
-
+    case "waiting_for_deposit":
       return log.waitingForDeposit(asset);
-    }
+    case "deposit_detected":
+      return log.depositDetected(`${amount} ${asset}`);
+    case "confirmations":
+      return of === "payout" ? log.confirmations.payout(progress) : log.confirmations.deposit(progress);
+    case "deposit_confirmed":
+      return log.depositConfirmed(progress);
+    case "rate_set":
+      return log.rateSet(`${shortenAmount(amount, config.payoutShownDigits)} ${asset}`);
+    case "payout_sent":
+      return log.payoutSent;
+    case "payout_confirmed":
+      return log.payoutConfirmed(progress);
+    case "swap_completed":
+      return log.swapCompleted;
     default:
       return null;
   }

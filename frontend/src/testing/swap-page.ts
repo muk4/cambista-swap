@@ -20,6 +20,9 @@ export function swapBody(changes: Partial<Swap> = {}): Swap {
       ["rate_type", "floating"],
       ["deposit_amount", "0.002"],
       ["payout_amount", "0.048000000123"],
+      ["received_amount", null],
+      ["payout_address", "7Yx3bN5qRkT1sVwZ2mPc8LhJ4gFdSaQeWuXyKkQ9d"],
+      ["confirmations", null],
       ["deposit_address", "0x66f796bdf4514358ee21cBe26BC296fF0A361f7b"],
       ["seconds_left", 7092],
     ]) as Swap),
@@ -37,6 +40,7 @@ export interface SwapPageUnderTest extends OpenApp {
   text(selector: string): string;
   texts(selector: string): string[];
   lines(): string[];
+  stepsDone(): string[];
   request(path: string): Promise<TestRequest>;
   requested(path: string): TestRequest[];
   answer(swap?: Swap, events?: SwapEvent[], after?: number): Promise<void>;
@@ -60,7 +64,17 @@ function reading(app: OpenApp) {
     return [...app.page.querySelectorAll("app-event-log li")].map((line) => [...line.children].map(read).join(" "));
   }
 
-  return { text, texts, lines };
+  function stepsDone(): string[] {
+    return [...app.page.querySelectorAll("app-steps li")].map((step) => {
+      if (step.classList.contains("done")) {
+        return "done";
+      }
+
+      return step.getAttribute("aria-current") === "step" ? "current" : "ahead";
+    });
+  }
+
+  return { text, texts, lines, stepsDone };
 }
 
 function answering(app: OpenApp) {

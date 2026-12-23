@@ -12,6 +12,9 @@
   --field-edge: #7c8aa0;
   --danger: #b91c1c;
   --danger-edge: #dc2626;
+  --good-surface: #ecfdf5;
+  --good-edge: #a7f3d0;
+  --good-ink: #064e3b;
 }
 
 body {

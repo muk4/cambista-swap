@@ -22,5 +22,8 @@ class Offer:
     amount_format: AmountFormat
     deposit_tolerance: Decimal
 
+    def asset(self, code: str) -> Asset:
+        return next(asset for asset in self.assets if asset.code == code)
+
     def find(self, code: str) -> Asset | None:
         return next((asset for asset in self.assets if asset.code == code), None)

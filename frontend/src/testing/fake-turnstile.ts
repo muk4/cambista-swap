@@ -9,6 +9,7 @@ export interface Widget {
 
 export interface FakeTurnstile {
   widgets: Widget[];
+  answersReset: boolean;
   load(): Promise<TurnstileApi>;
 }
 
@@ -36,12 +37,17 @@ export function fakeTurnstile(): FakeTurnstile {
     },
     reset(id) {
       find(id).resets += 1;
-      issue(find(id));
+
+      if (turnstile.answersReset) {
+        issue(find(id));
+      }
     },
     remove(id) {
       find(id).removed = true;
     },
   };
 
-  return { widgets, load: () => Promise.resolve(api) };
+  const turnstile: FakeTurnstile = { widgets, answersReset: true, load: () => Promise.resolve(api) };
+
+  return turnstile;
 }

@@ -43,6 +43,7 @@ class Swap:
     deposit_amount: Decimal
     payout_amount: Decimal | None
     rate: Decimal | None
+    fee: Decimal | None
     payout_address: str
     refund_address: str
     deposit_index: int
@@ -53,13 +54,15 @@ class Swap:
         return max(0, int((self.expires_at - now).total_seconds()))
 
 
-def estimated_payout(offer: Offer, prices_usd: Mapping[str, Decimal], swap: Swap) -> Decimal:
-    decimals = next(asset.decimals for asset in offer.assets if asset.code == swap.payout_asset)
+def agreed_fee(offer: Offer, swap: Swap) -> Decimal:
+    return offer.fees[swap.rate_type] if swap.fee is None else swap.fee
 
+
+def estimated_payout(offer: Offer, prices_usd: Mapping[str, Decimal], swap: Swap) -> Decimal:
     return payout_amount(
         swap.deposit_amount,
         prices_usd[swap.deposit_asset],
         prices_usd[swap.payout_asset],
-        offer.fees[swap.rate_type],
-        decimals,
+        agreed_fee(offer, swap),
+        offer.asset(swap.payout_asset).decimals,
     )

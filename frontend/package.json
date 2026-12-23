@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "ng build",
+    "start": "ng serve",
     "test": "ng test --watch=false",
     "typecheck": "ngc --project tsconfig.json --noEmit"
   },

@@ -10,6 +10,7 @@ import { ServerNotice } from "../server-notice/server-notice";
 import { type Swap, Swaps } from "../swaps";
 import { Texts } from "../texts/texts";
 import { EventLog } from "./event-log";
+import { Instruction } from "./instruction";
 import { Steps } from "./steps";
 
 function countdown(swap: Swap | undefined): Observable<number> {
@@ -33,7 +34,7 @@ function clockTime(seconds: number): string {
 
 @Component({
   selector: "app-swap-page",
-  imports: [EventLog, RouterLink, ServerNotice, Steps],
+  imports: [EventLog, Instruction, RouterLink, ServerNotice, Steps],
   templateUrl: "./swap-page.html",
   styleUrl: "./swap-page.css",
 })
@@ -54,16 +55,15 @@ export class SwapPage {
 
     return watched?.kind === "found" ? watched : null;
   });
-  protected readonly payoutText = computed(() => {
+  protected readonly isPayoutSet = computed(() => {
     const swap = this.found()?.swap;
 
-    if (!swap) {
-      return "";
-    }
+    return swap?.rate_type === "fixed" || (swap?.received_amount ?? null) !== null;
+  });
+  protected readonly payout = computed(() => {
+    const swap = this.found()?.swap;
 
-    const amount = shortenAmount(swap.payout_amount, config.payoutShownDigits);
-
-    return swap.rate_type === "floating" ? `≈ ${amount}` : amount;
+    return swap ? `${shortenAmount(swap.payout_amount, config.payoutShownDigits)} ${swap.payout_asset}` : "";
   });
 
   private readonly seconds = toSignal(toObservable(computed(() => this.found()?.swap)).pipe(switchMap(countdown)));

@@ -7,3 +7,4 @@ class Asset:
     decimals: int
     chain: str
     network: str
+    confirmations: int
