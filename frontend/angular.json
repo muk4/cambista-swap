@@ -18,7 +18,8 @@
             "tsConfig": "tsconfig.app.json",
             "styles": ["@fontsource-variable/schibsted-grotesk/index.css", "src/styles.css"],
             "define": {
-              "BACKEND_URL": "'http://localhost:8000'"
+              "BACKEND_URL": "'http://localhost:8000'",
+              "TURNSTILE_SITE_KEY": "'1x00000000000000000000AA'"
             }
           },
           "configurations": {

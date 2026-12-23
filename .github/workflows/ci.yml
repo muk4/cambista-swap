@@ -49,6 +49,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
           BACKEND_URL: ${{ vars.BACKEND_URL }}
+          TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
           GH_TOKEN: ${{ github.token }}
         run: |
           head=$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)
@@ -57,7 +58,7 @@ jobs:
             exit 0
           fi
           missing=()
-          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID RENDER_DEPLOY_HOOK_URL BACKEND_URL; do
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID RENDER_DEPLOY_HOOK_URL BACKEND_URL TURNSTILE_SITE_KEY; do
             if [ -z "${!name}" ]; then
               missing+=("$name")
             fi
@@ -94,7 +95,8 @@ jobs:
       - name: Build the page
         env:
           BACKEND_URL: ${{ vars.BACKEND_URL }}
-        run: npm run build --workspace frontend -- --define "BACKEND_URL='${BACKEND_URL%/}'"
+          TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
+        run: npm run build --workspace frontend -- --define "BACKEND_URL='${BACKEND_URL%/}'" --define "TURNSTILE_SITE_KEY='${TURNSTILE_SITE_KEY}'"
       - name: Ask Render to deploy the server
         env:
           RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
