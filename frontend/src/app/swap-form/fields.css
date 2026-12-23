@@ -7,7 +7,7 @@ label,
 }
 
 textarea:focus-visible,
-input:focus-visible,
+input:enabled:focus-visible,
 select:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 1px;
