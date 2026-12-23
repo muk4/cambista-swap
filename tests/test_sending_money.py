@@ -7,6 +7,7 @@ import asyncpg
 import pytest
 from database_session import session
 from interfering_network import Crash, InterferingNetwork
+from meeting import IS_ANOTHER_SESSION_WAITING_FOR_THIS_ONE, meeting
 from swapping import ETH_TO_SOL, PAYOUT_SOL, REFUND_ETH, SOL_TO_ETH
 
 from cambista.chains.base import RejectedError, TxKind, TxState
@@ -17,7 +18,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from asyncpg.pool import PoolConnectionProxy
-    from interfering_network import Interference
     from stage import Copy, Stage
 
 pytestmark = pytest.mark.anyio
@@ -28,24 +28,10 @@ SAVE_A_TX_OF_THE_FIRST_PAYMENT = """
     INSERT INTO payment_txs (payment_id, tx_hash, raw_tx, chain_data, amount, state, confirmations)
     SELECT id, 'the first', '', '{}', amount, 'unknown', 0 FROM payments ORDER BY id LIMIT 1
 """
-IS_ANOTHER_SESSION_WAITING_FOR_THIS_ONE = """
-    SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))
-"""
 
 
 async def crash() -> None:
     raise Crash
-
-
-def meeting(copies: int) -> Interference:
-    barrier = asyncio.Barrier(copies)
-
-    async def meet() -> None:
-        with contextlib.suppress(TimeoutError, asyncio.BrokenBarrierError):
-            async with asyncio.timeout(1):
-                await barrier.wait()
-
-    return meet
 
 
 async def tx_hashes(stage: Stage) -> list[object]:

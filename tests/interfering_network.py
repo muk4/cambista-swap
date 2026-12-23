@@ -2,6 +2,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Collection
+    from decimal import Decimal
 
     from cambista.chains.base import ChainAdapter, Cursor, Deposit, SignedTx, Transfer, TxState
 
@@ -24,6 +25,12 @@ class InterferingNetwork:
 
     def deposit_address(self, index: int) -> str:
         return self._network.deposit_address(index)
+
+    def payout_address(self) -> str:
+        return self._network.payout_address()
+
+    async def balance(self, address: str) -> Decimal:
+        return await self._around("balance", lambda: self._network.balance(address))
 
     async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> tuple[list[Deposit], Cursor]:
         return await self._around("find_deposits", lambda: self._network.find_deposits(addresses, cursor))

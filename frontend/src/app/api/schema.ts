@@ -109,7 +109,7 @@ export interface components {
          * ErrorCode
          * @enum {string}
          */
-        ErrorCode: "VALIDATION" | "BOT_CHECK" | "PROVIDER_DOWN" | "NOT_FOUND" | "RATE_LIMITED";
+        ErrorCode: "VALIDATION" | "BOT_CHECK" | "PROVIDER_DOWN" | "NO_LIQUIDITY" | "SWAP_LIMIT" | "NOT_FOUND" | "RATE_LIMITED";
         /** EventBody */
         EventBody: {
             /** Id */
@@ -178,12 +178,20 @@ export interface components {
             minimum_usd: string;
             /** Maximum Usd */
             maximum_usd: string;
+            shortage: components["schemas"]["ShortageBody"] | null;
         };
         /**
          * RateType
          * @enum {string}
          */
         RateType: "floating" | "fixed";
+        /** ShortageBody */
+        ShortageBody: {
+            /** Asset */
+            asset: string;
+            /** Maximum */
+            maximum: string | null;
+        };
         /** SwapBody */
         SwapBody: {
             /** Id */

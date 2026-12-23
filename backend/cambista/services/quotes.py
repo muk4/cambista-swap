@@ -1,20 +1,32 @@
 from typing import TYPE_CHECKING
 
+from cambista.db.commitments import read_commitments
 from cambista.db.prices import read_prices
+from cambista.domain.days import day_start
+from cambista.domain.funds import Funds
 from cambista.domain.quote import Quote, QuoteRequest, make_quote
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+    from datetime import datetime
+
     from cambista.db.database import Database
     from cambista.domain.offer import Offer
+    from cambista.services.wallets import Wallets
 
 
 class Quotes:
-    def __init__(self, database: Database, offer: Offer) -> None:
+    def __init__(self, database: Database, offer: Offer, wallets: Wallets, clock: Callable[[], datetime]) -> None:
         self._database = database
         self._offer = offer
+        self._wallets = wallets
+        self._clock = clock
 
     async def quote(self, request: QuoteRequest) -> Quote:
+        wallet = await self._wallets.shown(request.payout_asset)
+
         async with self._database.connection() as connection:
             prices_usd = await read_prices(connection)
+            commitments = await read_commitments(connection, request.payout_asset, day_start(self._clock()))
 
-        return make_quote(self._offer, prices_usd, request)
+        return make_quote(self._offer, prices_usd, request, Funds(commitments, wallet))

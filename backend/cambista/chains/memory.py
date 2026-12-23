@@ -18,6 +18,7 @@ class _Transaction:
     number: int
     to_address: str
     amount: Decimal
+    from_address: str | None = None
     block: int | None = None
 
 
@@ -28,7 +29,7 @@ class _View:
 
 
 class MemoryNetwork:
-    def __init__(self, asset: str, address_check: Callable[[str], bool], required_confirmations: int) -> None:
+    def __init__(self, asset: str, address_check: Callable[[str], bool], required_confirmations: int, funds: Decimal = Decimal(0)) -> None:
         self._asset = asset
         self._address_check = address_check
         self._required_confirmations = required_confirmations
@@ -37,6 +38,7 @@ class MemoryNetwork:
         self._last_number = 0
         self._height = 0
         self._outdated_view: _View | None = None
+        self.funds = funds
         self.forced_states: dict[str, TxState] = {}
         self.refused_addresses: set[str] = set()
 
@@ -45,6 +47,18 @@ class MemoryNetwork:
 
     def deposit_address(self, index: int) -> str:
         return f"memory-{self._asset.lower()}-{index}"
+
+    def payout_address(self) -> str:
+        return f"memory-{self._asset.lower()}-payouts"
+
+    async def balance(self, address: str) -> Decimal:
+        balance = self.funds if address == self.payout_address() else Decimal(0)
+
+        for tx_hash, transaction in self._transactions.items():
+            if self._state(tx_hash).kind is TxKind.CONFIRMED:
+                balance += transaction.amount * ((transaction.to_address == address) - (transaction.from_address == address))
+
+        return balance
 
     async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> tuple[list[Deposit], Cursor]:
         network_id, _, number = (cursor or "").partition(":")
@@ -76,7 +90,7 @@ class MemoryNetwork:
             raise RejectedError(message)
 
         content = json.loads(tx.raw_tx)
-        self._add(tx.tx_hash, content["to"], Decimal(content["amount"]))
+        self._add(tx.tx_hash, content["to"], Decimal(content["amount"]), self.payout_address())
 
     async def tx_state(self, tx: SignedTx) -> TxState:
         return self._state(tx.tx_hash)
@@ -106,9 +120,9 @@ class MemoryNetwork:
     def received(self, address: str) -> dict[str, Decimal]:
         return {tx_hash: transaction.amount for tx_hash, transaction in self._transactions.items() if transaction.to_address == address}
 
-    def _add(self, tx_hash: str, address: str, amount: Decimal) -> None:
+    def _add(self, tx_hash: str, address: str, amount: Decimal, from_address: str | None = None) -> None:
         self._last_number += 1
-        self._transactions[tx_hash] = _Transaction(self._last_number, address, amount)
+        self._transactions[tx_hash] = _Transaction(self._last_number, address, amount, from_address)
 
     def _view(self) -> _View:
         return self._outdated_view or _View(self._last_number, self._height)
