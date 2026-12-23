@@ -41,6 +41,12 @@
           },
           "defaultConfiguration": "production"
         },
+        "serve": {
+          "builder": "@angular/build:dev-server",
+          "options": {
+            "buildTarget": "frontend:build"
+          }
+        },
         "test": {
           "builder": "@angular/build:unit-test",
           "options": {

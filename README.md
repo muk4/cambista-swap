@@ -19,3 +19,13 @@ The process:
 - Frontend: Angular 21, PrimeNG 21
 - Networks: Ethereum Sepolia, Solana devnet, Bitcoin signet
 - Hosting: Render (backend), Cloudflare Pages (frontend), Supabase (database)
+
+## Running it locally
+
+Needs Node 24, [uv](https://docs.astral.sh/uv/) and Docker. The networks are simulated in memory, so no keys and no coins are needed.
+
+1. `npm ci`
+2. `npm run local` starts the database, the server and the page at http://localhost:4200.
+3. Create a swap on the page, copy its link and run `npm run fake-deposit -- <link>`. The page then goes through the whole swap in about a minute.
+
+Any valid addresses will do, for example `So11111111111111111111111111111111111111112` for Solana and `0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed` for Ethereum. An amount after the link, as in `npm run fake-deposit -- <link> 0.5`, deposits that amount instead of the right one. The simulated networks forget everything when the server stops, while the swaps stay in the database. `docker compose down` removes the database.
