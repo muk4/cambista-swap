@@ -80,6 +80,16 @@ def _affordable(offer: Offer, trade: _Trade, funds: Funds) -> Decimal:
     return to_significant_digits(deposit, offer.limit_digits, trade.deposit.decimals, ROUND_FLOOR)
 
 
+def _first_amount(offer: Offer, trade: _Trade, limits: Limits) -> Decimal:
+    decimals = trade.deposit.decimals
+    usual = to_significant_digits(offer.start_usd / trade.deposit_price, offer.start_digits, decimals, ROUND_HALF_EVEN)
+
+    if limits.maximum < limits.minimum or usual <= limits.maximum:
+        return usual
+
+    return max(limits.minimum, to_significant_digits(limits.maximum, offer.start_digits, decimals, ROUND_FLOOR))
+
+
 def _shortage(trade: _Trade, limits: Limits, amount: Decimal) -> Shortage | None:
     if limits.maximum < limits.minimum:
         return Shortage(trade.payout.code, None)
@@ -98,11 +108,7 @@ def make_quote(offer: Offer, prices_usd: Mapping[str, Decimal], request: QuoteRe
 
     is_out = lowered.maximum < lowered.minimum
 
-    if request.amount is None:
-        start = to_significant_digits(offer.start_usd / trade.deposit_price, offer.start_digits, trade.deposit.decimals, ROUND_HALF_EVEN)
-        amount = start if is_out else min(start, lowered.maximum)
-    else:
-        amount = round_down(request.amount, trade.deposit.decimals)
+    amount = _first_amount(offer, trade, lowered) if request.amount is None else round_down(request.amount, trade.deposit.decimals)
 
     if not is_out and not limits.allows(amount):
         params = {

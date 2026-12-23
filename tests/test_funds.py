@@ -92,10 +92,11 @@ def test_enough_for_exactly_the_minimum_is_not_out() -> None:
     assert quote(replace(exactly, wallet=Wallet(Decimal("0.02425") / Decimal("0.9") + Decimal("1e-20"), Decimal(0))), "0.00125").shortage is None
 
 
-def test_the_first_amount_is_one_the_funds_cover() -> None:
-    lowered = quote(funds("0.1"), None)
+@pytest.mark.parametrize(("balance", "maximum", "first"), [("0.1", "0.004639", "0.0046"), ("0.0274", "0.001271", "0.00125")])
+def test_the_first_amount_is_a_round_one_the_funds_cover(balance: str, maximum: str, first: str) -> None:
+    lowered = quote(funds(balance), None)
 
-    assert (lowered.deposit_amount, lowered.limits.maximum, lowered.shortage) == (Decimal("0.004639"), Decimal("0.004639"), None)
+    assert (lowered.deposit_amount, lowered.limits.maximum, lowered.shortage) == (Decimal(first), Decimal(maximum), None)
 
 
 @pytest.mark.parametrize("prices", [("1612.37", "79.13"), ("3", "1"), ("1", "3"), ("7", "11")])
