@@ -107,7 +107,6 @@ def make_quote(offer: Offer, prices_usd: Mapping[str, Decimal], request: QuoteRe
         maximum_usd = round_down(affordable * trade.deposit_price, USD_DECIMALS)
 
     is_out = lowered.maximum < lowered.minimum
-
     amount = _first_amount(offer, trade, lowered) if request.amount is None else round_down(request.amount, trade.deposit.decimals)
 
     if not is_out and not limits.allows(amount):

@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from database_session import session
-from interfering_network import InterferingNetwork
+from interfering_network import InterferingNetwork, provider_down
 from meeting import IS_ANOTHER_SESSION_WAITING_FOR_THIS_ONE, meeting
 from serving import outside_world
 from swapping import SOL_TO_ETH, create, refusal, swapping, told
@@ -201,12 +201,8 @@ async def test_a_new_swap_in_the_same_minute_lowers_the_maximum_in_the_form(stag
 async def test_an_unreadable_balance_leaves_the_form_working_and_refuses_new_swaps(stage: Stage) -> None:
     network = InterferingNetwork(stage.networks["SOL"])
 
-    async def fail() -> None:
-        message = "the provider is down"
-        raise ConnectionError(message)
-
     async with server(stage, SOL=network) as client:
-        network.before["balance"] = fail
+        network.before["balance"] = provider_down
         stage.clock.advance(60)
         network.calls.clear()
         shown = [await quoted(stage, client) for _ in range(3)]

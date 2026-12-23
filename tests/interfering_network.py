@@ -13,6 +13,11 @@ class Crash(BaseException):
     pass
 
 
+async def provider_down() -> None:
+    message = "the provider is down"
+    raise ConnectionError(message)
+
+
 class InterferingNetwork:
     def __init__(self, network: ChainAdapter) -> None:
         self._network = network

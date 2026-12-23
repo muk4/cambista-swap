@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 import asyncpg
 import pytest
 from database_session import session
-from interfering_network import Crash, InterferingNetwork
+from interfering_network import Crash, InterferingNetwork, provider_down
 from meeting import IS_ANOTHER_SESSION_WAITING_FOR_THIS_ONE, meeting
 from swapping import ETH_TO_SOL, PAYOUT_SOL, REFUND_ETH, SOL_TO_ETH
 
@@ -308,15 +308,11 @@ async def test_a_lagging_node_never_takes_payout_confirmations_back(stage: Stage
 async def test_the_next_payout_waits_while_the_network_does_not_say_what_happened_to_the_previous_one(stage: Stage) -> None:
     network = InterferingNetwork(stage.networks["SOL"])
 
-    async def fail() -> None:
-        message = "the provider is down"
-        raise ConnectionError(message)
-
     async with stage.copy(SOL=network) as copy:
         first = await stage.queue_payout(copy)
         second = await stage.queue_payout(copy, payout_address=OTHER_SOL)
         await copy.pay_out()
-        network.before["tx_state"] = fail
+        network.before["tx_state"] = provider_down
         await copy.pay_out()
         assert (stage.paid_out(first), stage.paid_out(second)) == (["0.194"], [])
 
