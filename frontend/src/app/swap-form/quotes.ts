@@ -1,0 +1,74 @@
+import { HttpClient, HttpErrorResponse, HttpParams } from "@angular/common/http";
+import { Injectable, inject } from "@angular/core";
+import { catchError, map, type Observable, of, repeat, retry, tap, throwError, timeout } from "rxjs";
+import type { components, paths } from "../api/schema";
+import { config } from "../config";
+import { ServerStatus } from "../server-status";
+import type { Limits } from "./limits";
+
+type Query = paths["/quote"]["get"]["parameters"]["query"];
+type QuoteBody = components["schemas"]["QuoteBody"];
+type ErrorBody = components["schemas"]["ErrorBody"];
+type LimitFields = Pick<QuoteBody, "minimum" | "maximum" | "minimum_usd" | "maximum_usd">;
+
+export type AssetCode = Query["deposit_asset"];
+export type RateType = Query["rate_type"];
+
+export interface Question {
+  deposit: AssetCode;
+  payout: AssetCode;
+  rateType: RateType;
+  amount: string | undefined;
+}
+
+export interface Quote {
+  depositAmount: string;
+  payoutAmount: string;
+}
+
+export interface Answer {
+  question: Question;
+  limits: Limits;
+  quote: Quote | null;
+}
+
+function paramsFor({ deposit, payout, rateType, amount }: Question): HttpParams {
+  const params = new HttpParams().set("deposit_asset", deposit).set("payout_asset", payout).set("rate_type", rateType);
+
+  return amount === undefined ? params : params.set("amount", amount);
+}
+
+function limitsFrom(fields: LimitFields): Limits {
+  return { minimum: fields.minimum, maximum: fields.maximum, minimumUsd: fields.minimum_usd, maximumUsd: fields.maximum_usd };
+}
+
+function quoted(question: Question, body: QuoteBody): Answer {
+  return { question, limits: limitsFrom(body), quote: { depositAmount: body.deposit_amount, payoutAmount: body.payout_amount } };
+}
+
+function refused(question: Question, error: unknown): Observable<Answer> {
+  const body = error instanceof HttpErrorResponse && error.status === 422 ? (error.error as ErrorBody) : null;
+
+  if (!body?.fields.includes("amount")) {
+    return throwError(() => error);
+  }
+
+  return of({ question, limits: limitsFrom(body.params as LimitFields), quote: null });
+}
+
+@Injectable({ providedIn: "root" })
+export class Quotes {
+  private readonly http = inject(HttpClient);
+  private readonly server = inject(ServerStatus);
+
+  watch(question: Question): Observable<Answer> {
+    return this.http.get<QuoteBody>(`${config.backendUrl}/quote`, { params: paramsFor(question) }).pipe(
+      timeout(config.serverRequestTimeoutMs),
+      map((body) => quoted(question, body)),
+      catchError((error: unknown) => refused(question, error)),
+      tap({ error: () => this.server.check() }),
+      retry({ delay: config.serverRetryDelayMs }),
+      repeat({ delay: config.quoteRefreshMs }),
+    );
+  }
+}

@@ -1,0 +1,141 @@
+import { Component, computed, inject, signal } from "@angular/core";
+import { toObservable, toSignal } from "@angular/core/rxjs-interop";
+import { FormsModule } from "@angular/forms";
+import { InputText } from "primeng/inputtext";
+import { SelectButton } from "primeng/selectbutton";
+import { switchMap, tap } from "rxjs";
+import { readAmount, shortenAmount, withDots } from "../amount";
+import { offer } from "../api/schema";
+import { config } from "../config";
+import { ServerNotice } from "../server-notice/server-notice";
+import { Texts } from "../texts/texts";
+import { type Answer, type AssetCode, type Question, Quotes, type RateType } from "./quotes";
+
+interface Suggestion {
+  asset: AssetCode;
+  amount: string;
+}
+
+function isSameQuestion(one: Question, other: Question): boolean {
+  return isSameTrade(one, other) && one.amount === other.amount;
+}
+
+function isSameTrade(one: Question, other: Question): boolean {
+  return one.deposit === other.deposit && one.payout === other.payout && one.rateType === other.rateType;
+}
+
+@Component({
+  selector: "app-swap-form",
+  imports: [FormsModule, InputText, SelectButton, ServerNotice],
+  templateUrl: "./swap-form.html",
+  styleUrl: "./swap-form.css",
+})
+export class SwapForm {
+  private readonly quotes = inject(Quotes);
+  private readonly typed = signal<string | null>(null);
+  private readonly suggestion = signal<Suggestion | null>(null);
+
+  protected readonly texts = inject(Texts);
+  protected readonly assets = offer.assets;
+  protected readonly deposit = signal<AssetCode>(offer.assets[0]);
+  protected readonly payout = signal<AssetCode>(offer.assets[1]);
+  protected readonly rateType = signal<RateType>("floating");
+  protected readonly amountText = computed(() => {
+    const suggested = this.suggestion();
+
+    return this.typed() ?? (suggested?.asset === this.deposit() ? suggested.amount : "");
+  });
+  protected readonly rates = computed(() => {
+    const form = this.texts.current().swapForm;
+
+    return [
+      { value: "floating", label: form.floating(offer.feePercent.floating) },
+      { value: "fixed", label: form.fixed(offer.feePercent.fixed) },
+    ];
+  });
+
+  private readonly amount = computed(() => readAmount(this.amountText()));
+  private readonly question = computed<Question>(
+    () => ({ deposit: this.deposit(), payout: this.payout(), rateType: this.rateType(), amount: this.amount() }),
+    { equal: isSameQuestion },
+  );
+  private readonly answer = toSignal(
+    toObservable(this.question).pipe(
+      switchMap((question) => this.quotes.watch(question)),
+      tap((answer) => this.keepSuggestion(answer)),
+    ),
+  );
+  private readonly fitting = computed(() => {
+    const answer = this.answer();
+    const amount = this.amount();
+
+    if (!answer || amount === undefined || !isSameTrade(answer.question, this.question())) {
+      return null;
+    }
+
+    return (answer.question.amount ?? answer.quote?.depositAmount) === amount ? answer : null;
+  });
+
+  protected readonly limits = computed(() => {
+    const answer = this.answer();
+
+    return answer?.question.deposit === this.deposit() ? this.texts.current().swapForm.limits(answer.limits, this.deposit()) : "";
+  });
+  protected readonly isRejected = computed(() => {
+    const isNotAnAmount = this.amountText() !== "" && this.amount() === undefined;
+
+    return isNotAnAmount || this.fitting()?.quote === null;
+  });
+  protected readonly payoutText = computed(() => {
+    const quote = this.fitting()?.quote;
+
+    if (!quote) {
+      return "";
+    }
+
+    const amount = shortenAmount(quote.payoutAmount, config.payoutShownDigits);
+
+    return this.rateType() === "floating" ? `≈ ${amount}` : amount;
+  });
+
+  protected typeAmount(input: HTMLInputElement): void {
+    const dotted = withDots(input.value);
+
+    if (dotted !== input.value) {
+      const caret = input.selectionStart;
+
+      input.value = dotted;
+      input.setSelectionRange(caret, caret);
+    }
+
+    this.typed.set(dotted);
+  }
+
+  protected chooseDeposit(code: string): void {
+    this.choose(this.deposit, this.payout, code);
+  }
+
+  protected choosePayout(code: string): void {
+    this.choose(this.payout, this.deposit, code);
+  }
+
+  private choose(side: typeof this.deposit, otherSide: typeof this.deposit, code: string): void {
+    const chosen = this.assets.find((asset) => asset === code);
+
+    if (!chosen) {
+      return;
+    }
+
+    if (chosen === otherSide()) {
+      otherSide.set(side());
+    }
+
+    side.set(chosen);
+  }
+
+  private keepSuggestion({ question, quote }: Answer): void {
+    if (this.typed() === null && question.amount === undefined && quote) {
+      this.suggestion.set({ asset: question.deposit, amount: quote.depositAmount });
+    }
+  }
+}

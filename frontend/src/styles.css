@@ -7,6 +7,9 @@
   --edge: #cbd5e1;
   --surface: #f1f5f9;
   --brand: #059669;
+  --field-edge: #7c8aa0;
+  --danger: #b91c1c;
+  --danger-edge: #dc2626;
 }
 
 body {

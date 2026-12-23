@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import openapiTS, { astToString } from "openapi-typescript";
+import generateTypes, { astToString } from "openapi-typescript";
 
 const output = "frontend/src/app/api/schema.ts";
 const isCheck = process.argv.includes("--check");
@@ -11,7 +11,7 @@ const described = execFileSync("uv", ["run", uvMode, "--directory", "backend", "
   encoding: "utf8",
 });
 const { schema, offer } = JSON.parse(described);
-const types = astToString(await openapiTS(schema));
+const types = astToString(await generateTypes(schema));
 const generated = `${types}\nexport const offer = ${JSON.stringify(offer, null, 2)} as const;\n`;
 
 if (!isCheck) {
