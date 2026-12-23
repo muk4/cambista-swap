@@ -30,4 +30,7 @@
   }
   <app-event-log [events]="found.events" [isLive]="found.isLive" />
 }
+@if (isRateLimited()) {
+  <p class="message" role="alert">{{ texts.current().tooManyAttempts }}</p>
+}
 <app-server-notice />

@@ -5,6 +5,7 @@ import { EMPTY, map, type Observable, startWith, switchMap, timer } from "rxjs";
 import { shortenAmount } from "../amount";
 import { offer } from "../api/schema";
 import { config } from "../config";
+import { RateLimit } from "../rate-limit";
 import { ServerNotice } from "../server-notice/server-notice";
 import { type Swap, Swaps } from "../swaps";
 import { Texts } from "../texts/texts";
@@ -46,6 +47,7 @@ export class SwapPage {
   protected readonly texts = inject(Texts);
   protected readonly networks = offer.networks;
   protected readonly tolerance = offer.tolerancePercent;
+  protected readonly isRateLimited = inject(RateLimit).isReached;
   protected readonly isMissing = computed(() => this.watched()?.kind === "missing");
   protected readonly found = computed(() => {
     const watched = this.watched();

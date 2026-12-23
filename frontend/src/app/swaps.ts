@@ -1,9 +1,9 @@
 import { HttpClient, HttpErrorResponse } from "@angular/common/http";
 import { Injectable, inject } from "@angular/core";
-import { catchError, concatMap, map, type Observable, of, repeat, retry, takeWhile, tap, throwError, timeout, timer } from "rxjs";
+import { catchError, concatMap, map, type Observable, of, repeat, retry, takeWhile, throwError, timeout, timer } from "rxjs";
 import type { components } from "./api/schema";
 import { config } from "./config";
-import { ServerStatus } from "./server-status";
+import { RateLimit, retryDelayAfter } from "./rate-limit";
 
 export type Swap = components["schemas"]["SwapBody"];
 export type SwapEvent = components["schemas"]["EventBody"];
@@ -18,13 +18,13 @@ function isUnknown(error: unknown): boolean {
 }
 
 function retried(error: unknown): Observable<unknown> {
-  return isUnknown(error) ? throwError(() => error) : timer(config.serverRetryDelayMs);
+  return isUnknown(error) ? throwError(() => error) : timer(retryDelayAfter(error));
 }
 
 @Injectable({ providedIn: "root" })
 export class Swaps {
   private readonly http = inject(HttpClient);
-  private readonly server = inject(ServerStatus);
+  private readonly rateLimit = inject(RateLimit);
 
   create(swap: NewSwap): Observable<Swap> {
     return this.http.post<Swap>(`${config.backendUrl}/swaps`, swap).pipe(timeout(config.serverRequestTimeoutMs));
@@ -45,7 +45,7 @@ export class Swaps {
     return this.http.get<Swap>(url).pipe(
       concatMap(readNewEvents),
       timeout(config.serverRequestTimeoutMs),
-      tap({ error: () => this.server.check() }),
+      this.rateLimit.noteAnswers(),
       retry({ delay: retried }),
       repeat({ delay: config.swapRefreshMs }),
       takeWhile((watched) => watched.kind === "found" && watched.isLive, true),

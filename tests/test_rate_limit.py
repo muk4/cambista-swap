@@ -71,10 +71,9 @@ async def use_up(app: FastAPI, address: str, peer: str = PROXY) -> None:
 
 
 async def test_the_121st_request_within_a_minute_is_refused(database_url: str) -> None:
-    async with limited(database_url) as (app, _):
-        await use_up(app, VISITOR)
-
-        assert told(await quote(app, VISITOR)) == RATE_LIMITED
+    async with limited(database_url) as (app, _), caller(app, VISITOR) as client:
+        assert await ask(client, 121) == [200] * 120 + [429]
+        assert told(await client.get("/quote", params=QUOTE)) == RATE_LIMITED
 
 
 async def test_the_minute_slides_with_each_request_instead_of_starting_over(database_url: str) -> None:
@@ -109,24 +108,21 @@ async def test_one_visitor_at_the_limit_does_not_block_another(database_url: str
         assert (await quote(app, NEIGHBOUR)).status_code == 200
 
 
+async def one_of_every_kind(client: AsyncClient) -> list[Response]:
+    return [
+        await client.get("/quote", params=QUOTE),
+        await client.get("/health"),
+        await client.post("/swaps", json=ETH_TO_SOL),
+        await client.get("/swaps/unknown"),
+        await client.get("/swaps/unknown/events"),
+        await client.get("/no-such-page"),
+    ]
+
+
 async def test_requests_of_every_kind_count_together(database_url: str) -> None:
     async with limited(database_url, limit=6) as (app, _), caller(app, VISITOR) as client:
-        counted = [
-            await client.get("/quote", params=QUOTE),
-            await client.get("/health"),
-            await client.post("/swaps", json=ETH_TO_SOL),
-            await client.get("/swaps/unknown"),
-            await client.get("/swaps/unknown/events"),
-            await client.get("/no-such-page"),
-        ]
-        refused = [
-            await client.get("/quote", params=QUOTE),
-            await client.get("/health"),
-            await client.post("/swaps", json=ETH_TO_SOL),
-            await client.get("/swaps/unknown"),
-            await client.get("/swaps/unknown/events"),
-            await client.get("/no-such-page"),
-        ]
+        counted = await one_of_every_kind(client)
+        refused = await one_of_every_kind(client)
 
     assert 429 not in [response.status_code for response in counted]
     assert [told(response) for response in refused] == [RATE_LIMITED] * 6
