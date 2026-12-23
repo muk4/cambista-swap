@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: cambista-swap
+    runtime: python
+    plan: free
+    region: frankfurt
+    rootDir: backend
+    buildCommand: uv sync --locked --no-dev
+    startCommand: uv run --no-sync uvicorn cambista.main:create_app_from_environment --factory --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeployTrigger: "off"
+    envVars:
+      - fromGroup: cambista-swap
+      - key: FRONTEND_ORIGIN
+        value: https://cambista-swap.pages.dev
+      - key: WORKERS_START_DELAY_SECONDS
+        value: "180"
+      - key: PYTHON_VERSION
+        value: "3.13.18"
+      - key: UV_VERSION
+        value: "0.14.0"
