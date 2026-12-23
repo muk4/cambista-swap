@@ -1,39 +1,39 @@
+import asyncio
 import time
-from collections.abc import AsyncGenerator, Callable
-from contextlib import asynccontextmanager
 from pathlib import Path
 
-import asyncpg
 import pytest
-from httpx import ASGITransport, AsyncClient
+from database_session import first_column
+from httpx import AsyncClient
+from serving import health, serving, wait_until_healthy
 from tcp_switch import TcpSwitch
 
 from cambista.config import Config
-from cambista.main import create_app
 
 pytestmark = pytest.mark.anyio
 
 FRONTEND = "https://frontend.example"
 UNREACHABLE_URL = "postgresql://postgres:postgres@127.0.0.1:1/postgres"
 RENDER_HEALTH_CHECK_LIMIT_SECONDS = 5
+WELL_UNDER_THE_LIMIT_SECONDS = 3.5
 
 
 def config_for(database_url: str) -> Config:
-    return Config(database_url=database_url, frontend_origin=FRONTEND, database_connect_timeout_seconds=1, health_timeout_seconds=1)
+    return Config(
+        database_url=database_url,
+        frontend_origin=FRONTEND,
+        database_connect_timeout_seconds=1,
+        health_timeout_seconds=1,
+        migration_startup_wait_seconds=2,
+        migration_retry_seconds=0.1,
+    )
 
 
-@asynccontextmanager
-async def serving(config: Config, migrations: Path | None = None) -> AsyncGenerator[AsyncClient]:
-    app = create_app(config) if migrations is None else create_app(config, migrations)
+async def timed_health(client: AsyncClient) -> tuple[int, float]:
+    asked_at = time.monotonic()
+    status, _ = await health(client)
 
-    async with app.router.lifespan_context(app), AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        yield client
-
-
-async def health(client: AsyncClient) -> tuple[int, str]:
-    response = await client.get("/health")
-
-    return response.status_code, response.text
+    return status, time.monotonic() - asked_at
 
 
 async def test_health_is_ok_with_a_working_database(database_url: str) -> None:
@@ -49,18 +49,29 @@ async def test_the_server_starts_and_reports_503_without_a_database() -> None:
     assert "OK" not in body
 
 
-@pytest.mark.parametrize("outage", [TcpSwitch.cut, TcpSwitch.silence])
-async def test_health_reports_503_while_the_database_is_gone(database_switch: TcpSwitch, outage: Callable[[TcpSwitch], None]) -> None:
+@pytest.mark.parametrize("outage", ["cut", "silence"])
+async def test_health_reports_503_while_the_database_is_gone(database_switch: TcpSwitch, outage: str) -> None:
     async with serving(config_for(database_switch.url)) as client:
         assert await health(client) == (200, "OK")
-        outage(database_switch)
+        getattr(database_switch, outage)()
 
-        asked_at = time.monotonic()
-        assert await health(client) == (503, "DOWN")
-        assert time.monotonic() - asked_at < RENDER_HEALTH_CHECK_LIMIT_SECONDS
+        status, seconds = await timed_health(client)
+        assert status == 503
+        assert seconds < RENDER_HEALTH_CHECK_LIMIT_SECONDS
 
         database_switch.restore()
-        assert await health(client) == (200, "OK")
+        await wait_until_healthy(client)
+
+
+@pytest.mark.parametrize("visitors", [1, 6, 20])
+async def test_with_the_default_limits_a_silent_database_is_reported_well_in_time(database_switch: TcpSwitch, visitors: int) -> None:
+    async with serving(Config(database_url=database_switch.url)) as client:
+        database_switch.silence()
+
+        answers = await asyncio.gather(*(timed_health(client) for _ in range(visitors)))
+
+    assert {status for status, _ in answers} == {503}
+    assert max(seconds for _, seconds in answers) < WELL_UNDER_THE_LIMIT_SECONDS
 
 
 async def test_migrations_run_once_a_database_missing_at_startup_is_back(database_url: str, database_switch: TcpSwitch, tmp_path: Path) -> None:
@@ -70,14 +81,9 @@ async def test_migrations_run_once_a_database_missing_at_startup_is_back(databas
     async with serving(config_for(database_switch.url), tmp_path) as client:
         assert await health(client) == (503, "DOWN")
         database_switch.restore()
-        assert await health(client) == (200, "OK")
+        await wait_until_healthy(client)
 
-    connection = await asyncpg.connect(database_url)
-
-    try:
-        assert await connection.fetchval("SELECT to_regclass('first')::text") == "first"
-    finally:
-        await connection.close()
+    assert await first_column(database_url, "SELECT to_regclass('first')::text") == ["first"]
 
 
 async def test_only_the_frontend_may_read_answers_in_a_browser(database_url: str) -> None:

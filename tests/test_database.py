@@ -1,7 +1,9 @@
 import asyncio
+import time
 
 import asyncpg
 import pytest
+from tcp_switch import TcpSwitch
 
 from cambista.config import Config
 from cambista.db.database import Database
@@ -43,5 +45,23 @@ async def test_every_connection_keeps_the_lock_and_statement_timeouts(database_u
         with pytest.raises(asyncpg.QueryCanceledError):
             async with database.connection() as connection:
                 await connection.execute("SELECT pg_sleep(3)")
+    finally:
+        await database.close()
+
+
+async def test_a_query_on_a_database_gone_silent_gives_up_after_the_command_timeout(database_switch: TcpSwitch) -> None:
+    database = Database(Config(database_url=database_switch.url, database_command_timeout_seconds=1))
+    await database.open()
+
+    try:
+        await database.ping()
+        database_switch.silence()
+        asked_at = time.monotonic()
+
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(10):
+                await database.ping()
+
+        assert time.monotonic() - asked_at < 5
     finally:
         await database.close()

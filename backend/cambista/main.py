@@ -1,5 +1,6 @@
 import os
-from collections.abc import AsyncGenerator
+import signal
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -10,23 +11,32 @@ from cambista.api.health import health_router
 from cambista.config import Config, load_config
 from cambista.db.database import MIGRATIONS_DIRECTORY, Database
 from cambista.services.health import Health
+from cambista.services.migrations import Migrations
 
 
-def create_app(config: Config, migrations: Path = MIGRATIONS_DIRECTORY) -> FastAPI:
-    database = Database(config, migrations)
+def stop_this_process() -> None:
+    signal.raise_signal(signal.SIGTERM)
+
+
+def create_app(config: Config, migrations_directory: Path = MIGRATIONS_DIRECTORY, stop_process: Callable[[], None] = stop_this_process) -> FastAPI:
+    database = Database(config, migrations_directory)
+    migrations = Migrations(database, config.migration_retry_seconds, stop_process)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
         await database.open()
 
         try:
+            await migrations.start(config.migration_startup_wait_seconds)
+
             yield
         finally:
+            await migrations.stop(config.database_connect_timeout_seconds)
             await database.close()
 
     app = FastAPI(title="cambista-swap", lifespan=lifespan)
     app.add_middleware(CORSMiddleware, allow_origins=[config.frontend_origin], allow_methods=["GET"])
-    app.include_router(health_router(Health(database, config.health_timeout_seconds)))
+    app.include_router(health_router(Health(database, migrations, config.health_timeout_seconds)))
 
     return app
 

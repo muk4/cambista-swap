@@ -12,6 +12,8 @@ class Config:
     database_statement_timeout_seconds: float = 15
     database_command_timeout_seconds: float = 20
     health_timeout_seconds: float = 2.5
+    migration_startup_wait_seconds: float = 10
+    migration_retry_seconds: float = 5
 
 
 def load_config(environment: Mapping[str, str]) -> Config:

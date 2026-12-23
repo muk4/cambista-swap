@@ -1,6 +1,5 @@
 import asyncio
 import contextlib
-import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -12,18 +11,27 @@ from cambista.config import Config
 from cambista.db.migrator import apply_migrations
 
 MIGRATIONS_DIRECTORY = Path(__file__).parent / "migrations"
-UNREACHABLE = (OSError, TimeoutError, asyncpg.PostgresConnectionError, asyncpg.CannotConnectNowError)
 DATABASE_ERRORS = (OSError, TimeoutError, asyncpg.PostgresError, asyncpg.InterfaceError)
-
-logger = logging.getLogger(__name__)
+TRY_AGAIN_LATER = (
+    OSError,
+    TimeoutError,
+    asyncpg.InterfaceError,
+    asyncpg.PostgresConnectionError,
+    asyncpg.CannotConnectNowError,
+    asyncpg.TooManyConnectionsError,
+    asyncpg.InternalServerError,
+    asyncpg.LockNotAvailableError,
+    asyncpg.AdminShutdownError,
+    asyncpg.CrashShutdownError,
+    asyncpg.DeadlockDetectedError,
+    asyncpg.SerializationError,
+)
 
 
 class Database:
     def __init__(self, config: Config, migrations: Path = MIGRATIONS_DIRECTORY) -> None:
         self._config = config
         self._migrations = migrations
-        self._migration_lock = asyncio.Lock()
-        self._is_migrated = False
         self._pool: asyncpg.Pool | None = None
 
     async def open(self) -> None:
@@ -37,11 +45,6 @@ class Database:
             reset=self._keep_session_settings,
         )
 
-        try:
-            await self.migrate()
-        except UNREACHABLE as error:
-            logger.warning("The database cannot be reached, so migrations will run later: %r", error)
-
     async def close(self) -> None:
         if self._pool is None:
             return
@@ -51,14 +54,8 @@ class Database:
                 await self._pool.close()
 
     async def migrate(self) -> None:
-        async with self._migration_lock:
-            if self._is_migrated:
-                return
-
-            async with self.connection() as connection:
-                await apply_migrations(connection, self._migrations)
-
-            self._is_migrated = True
+        async with self.connection() as connection:
+            await apply_migrations(connection, self._migrations)
 
     async def ping(self) -> None:
         async with self.connection() as connection:
