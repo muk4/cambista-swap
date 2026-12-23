@@ -1,12 +1,13 @@
-import { Component, computed, type ElementRef, inject, signal, viewChild } from "@angular/core";
+import { NgTemplateOutlet } from "@angular/common";
+import { Component, computed, type ElementRef, inject, linkedSignal, viewChild } from "@angular/core";
 import { Router, RouterLink } from "@angular/router";
 import { type Language, Texts } from "../texts/texts";
 
 @Component({
   selector: "app-header",
-  imports: [RouterLink],
+  imports: [NgTemplateOutlet, RouterLink],
   template: `
-    <header (keydown.escape)="dismiss()">
+    <header>
       <a class="brand" href="/" routerLink="/" (click)="isOpen.set(false)">
         <span class="logo" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -15,17 +16,13 @@ import { type Language, Texts } from "../texts/texts";
         </span>
         Cambista Swap
       </a>
-      <nav id="navigation" [class.open]="isOpen()">
-        @for (link of links; track link.path) {
-          <a href="{{ link.path }}" [routerLink]="link.path" [attr.aria-current]="section() === link.path ? 'page' : null" (click)="isOpen.set(false)">{{
-            texts.current().navigation[link.name]
-          }}</a>
-        }
-      </nav>
-      <div class="languages" role="group" [attr.aria-label]="texts.current().languageSwitch">
+      <ng-template #switcher>
         @for (option of languages; track option.code) {
           <button type="button" [attr.aria-pressed]="texts.language() === option.code" (click)="texts.use(option.code)">{{ option.label }}</button>
         }
+      </ng-template>
+      <div class="languages narrow" role="group" [attr.aria-label]="texts.current().languageSwitch">
+        <ng-container [ngTemplateOutlet]="switcher" />
       </div>
       <button
         #menu
@@ -40,16 +37,29 @@ import { type Language, Texts } from "../texts/texts";
           <path d="M5 7h14M5 12h14M5 17h14" />
         </svg>
       </button>
+      <nav id="navigation" [class.open]="isOpen()">
+        @for (link of links; track link.path) {
+          <a href="{{ link.path }}" [routerLink]="link.path" [attr.aria-current]="section() === link.path ? 'page' : null" (click)="isOpen.set(false)">{{
+            texts.current().navigation[link.name]
+          }}</a>
+        }
+      </nav>
+      <div class="languages wide" role="group" [attr.aria-label]="texts.current().languageSwitch">
+        <ng-container [ngTemplateOutlet]="switcher" />
+      </div>
     </header>
   `,
   styleUrl: "./header.css",
+  host: { "(document:keydown.escape)": "dismiss()" },
 })
 export class Header {
   private readonly router = inject(Router);
   private readonly menu = viewChild.required<ElementRef<HTMLButtonElement>>("menu");
 
+  private readonly url = computed(() => this.router.lastSuccessfulNavigation()?.finalUrl?.toString() ?? "");
+
   protected readonly texts = inject(Texts);
-  protected readonly isOpen = signal(false);
+  protected readonly isOpen = linkedSignal({ source: this.url, computation: () => false });
   protected readonly languages: { code: Language; label: string }[] = [
     { code: "pl", label: "PL" },
     { code: "en", label: "EN" },
@@ -60,8 +70,7 @@ export class Header {
     { path: "/about", name: "about" },
   ] as const;
   protected readonly section = computed(() => {
-    const url = this.router.lastSuccessfulNavigation()?.finalUrl?.toString() ?? "";
-    const path = url.split(/[?#]/u)[0] ?? "";
+    const path = this.url().split(/[?#]/u)[0] ?? "";
 
     return path.startsWith("/swap/") ? "/" : path;
   });

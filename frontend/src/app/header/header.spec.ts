@@ -1,5 +1,7 @@
+import { Location } from "@angular/common";
 import { HttpTestingController } from "@angular/common/http/testing";
 import { TestBed } from "@angular/core/testing";
+import { Router } from "@angular/router";
 import { describe, expect, it } from "vitest";
 import { openExplanation } from "../../testing/explanation-page";
 import { useFakeClock } from "../../testing/fake-clock";
@@ -16,6 +18,22 @@ function link(page: HTMLElement, label: string): HTMLAnchorElement {
   ) as HTMLAnchorElement;
 }
 
+function tabOrder(page: HTMLElement, hidden: string): string[] {
+  return [...page.querySelectorAll("app-header a, app-header button")]
+    .filter((element) => !element.closest(hidden))
+    .map((element) => element.getAttribute("aria-label") ?? element.textContent?.trim() ?? "");
+}
+
+async function openMenu(path: string) {
+  const page = await openExplanation("en-US", path);
+  const button = menuButton(page.page);
+
+  button.click();
+  await page.wait(0);
+
+  return { page, button };
+}
+
 describe("Header navigation", () => {
   useFakeClock();
 
@@ -28,6 +46,16 @@ describe("Header navigation", () => {
     expect(page.texts("app-header nav a")).toEqual(labels);
     expect(page.links("app-header nav a")).toEqual(["/", "/how-it-works", "/about"]);
     expect(menuButton(page.page).getAttribute("aria-label")).toBe(menu);
+    expect(page.page.querySelector(`#${menuButton(page.page).getAttribute("aria-controls")}`)).toBe(page.page.querySelector("app-header nav"));
+  });
+
+  it.each([
+    ["on a phone", ".languages.wide", ["Cambista Swap", "PL", "EN", "Menu", "Swap", "How it works", "About"]],
+    ["on a wider screen", ".languages.narrow, .menu", ["Cambista Swap", "Swap", "How it works", "About", "PL", "EN"]],
+  ])("is walked with Tab in the order it is seen %s", async (_screen, hidden, order) => {
+    const page = await openExplanation("en-US", "/about");
+
+    expect(tabOrder(page.page, hidden)).toEqual(order);
   });
 
   it.each([
@@ -84,17 +112,15 @@ describe("Header menu on a phone", () => {
   });
 
   it("closes the menu when the visitor goes to the start page by the name of the service", async () => {
-    const page = await openExplanation("en-US", "/about");
-    const button = menuButton(page.page);
+    const { page, button } = await openMenu("/about");
 
-    button.click();
     (page.page.querySelector("app-header .brand") as HTMLAnchorElement).click();
     await page.wait(0);
 
     expect(button.getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("closes the menu on a second click, on Escape and on the page it already shows", async () => {
+  it("closes the menu on a second click and on the page it already shows", async () => {
     const page = await openExplanation("en-US", "/about");
     const button = menuButton(page.page);
 
@@ -106,17 +132,55 @@ describe("Header menu on a phone", () => {
 
     button.click();
     await page.wait(0);
-    link(page.page, "About").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    link(page.page, "About").click();
+    await page.wait(0);
+
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+  });
+});
+
+describe("Closing the header menu without a choice", () => {
+  useFakeClock();
+
+  it.each(["app-header nav a", "app-header .brand", "body"])("closes the menu on Escape when the focus is on %s", async (focused) => {
+    const { page, button } = await openMenu("/about");
+
+    (document.querySelector(focused) as HTMLElement).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await page.wait(0);
 
     expect(button.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(button);
+  });
 
+  it("leaves the focus where it is on Escape when the menu is closed", async () => {
+    const page = await openExplanation("en-US", "/about");
+    const about = link(page.page, "About");
+
+    document.body.append(page.page);
+    about.focus();
+    about.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await page.wait(0);
+
+    expect(document.activeElement).toBe(about);
+    page.page.remove();
+  });
+
+  it("closes the menu when the visitor goes back in the browser", async () => {
+    const page = await openExplanation("en-US", "/about");
+    const button = menuButton(page.page);
+    const router = TestBed.inject(Router);
+
+    router.setUpLocationChangeListener();
+    await router.navigateByUrl("/how-it-works");
     button.click();
     await page.wait(0);
-    link(page.page, "About").click();
-    await page.wait(0);
 
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+
+    TestBed.inject(Location).back();
+    await page.wait(10);
+
+    expect(page.text("main h1")).toBe("About");
     expect(button.getAttribute("aria-expanded")).toBe("false");
   });
 });
