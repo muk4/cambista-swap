@@ -1,7 +1,10 @@
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, status
 from fastapi.responses import PlainTextResponse
 
-from cambista.services.health import Health
+if TYPE_CHECKING:
+    from cambista.services.health import Health
 
 
 def health_router(health: Health) -> APIRouter:

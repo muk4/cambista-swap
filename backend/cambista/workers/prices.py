@@ -1,7 +1,9 @@
 import asyncio
 import logging
+from typing import TYPE_CHECKING
 
-from cambista.services.prices import Prices
+if TYPE_CHECKING:
+    from cambista.services.prices import Prices
 
 logger = logging.getLogger(__name__)
 

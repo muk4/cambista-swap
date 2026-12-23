@@ -1,5 +1,5 @@
 from decimal import Decimal
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Query, status
 from pydantic import BaseModel, JsonValue
@@ -7,9 +7,11 @@ from pydantic import BaseModel, JsonValue
 from cambista.api.errors import ErrorBody
 from cambista.domain.amounts import plain
 from cambista.domain.fees import RateType
-from cambista.domain.offer import Offer
 from cambista.domain.quote import Quote, QuoteRequest
-from cambista.services.quotes import Quotes
+
+if TYPE_CHECKING:
+    from cambista.domain.offer import Offer
+    from cambista.services.quotes import Quotes
 
 
 class QuoteBody(BaseModel):

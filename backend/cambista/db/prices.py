@@ -1,7 +1,10 @@
-from collections.abc import Mapping
-from decimal import Decimal
+from typing import TYPE_CHECKING
 
-from asyncpg.pool import PoolConnectionProxy
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from decimal import Decimal
+
+    from asyncpg.pool import PoolConnectionProxy
 
 
 async def read_prices(connection: PoolConnectionProxy) -> dict[str, Decimal]:

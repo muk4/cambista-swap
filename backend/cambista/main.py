@@ -1,9 +1,8 @@
 import asyncio
 import os
 import signal
-from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,7 +12,6 @@ from cambista.api.health import health_router
 from cambista.api.quote import quote_router
 from cambista.config import Config, load_config
 from cambista.db.database import MIGRATIONS_DIRECTORY, Database
-from cambista.prices.base import PriceSource
 from cambista.prices.kraken import KrakenPrices
 from cambista.services.health import Health
 from cambista.services.migrations import Migrations
@@ -21,6 +19,12 @@ from cambista.services.prices import Prices
 from cambista.services.quotes import Quotes
 from cambista.workers.prices import refresh_prices_forever
 from cambista.workers.supervisor import keep_running
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator, Callable
+    from pathlib import Path
+
+    from cambista.prices.base import PriceSource
 
 
 def stop_this_process() -> None:

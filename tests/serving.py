@@ -1,16 +1,20 @@
 import asyncio
-from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from decimal import Decimal
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 from httpx import ASGITransport, AsyncClient
 
-from cambista.config import Config
 from cambista.db.database import MIGRATIONS_DIRECTORY
 from cambista.main import create_app
-from cambista.prices.base import PriceSource
 from cambista.prices.memory import MemoryPrices
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator, Awaitable, Callable
+    from pathlib import Path
+
+    from cambista.config import Config
+    from cambista.prices.base import PriceSource
 
 PATIENCE_SECONDS = 15
 

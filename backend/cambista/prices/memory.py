@@ -1,6 +1,9 @@
 import asyncio
-from collections.abc import Mapping
-from decimal import Decimal
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from decimal import Decimal
 
 
 class MemoryPrices:

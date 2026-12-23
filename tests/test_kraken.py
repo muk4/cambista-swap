@@ -1,11 +1,14 @@
-from collections.abc import Callable
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 import httpx
 import pytest
 from pydantic import ValidationError
 
 from cambista.prices.kraken import KrakenPrices, KrakenRefusedError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 pytestmark = pytest.mark.anyio
 

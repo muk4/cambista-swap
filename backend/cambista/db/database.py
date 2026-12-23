@@ -1,14 +1,19 @@
 import asyncio
 import contextlib
-from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import asyncpg
-from asyncpg.pool import PoolConnectionProxy
 
-from cambista.config import Config
 from cambista.db.migrator import apply_migrations
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+
+    from asyncpg.pool import PoolConnectionProxy
+
+    from cambista.config import Config
 
 MIGRATIONS_DIRECTORY = Path(__file__).parent / "migrations"
 DATABASE_ERRORS = (OSError, TimeoutError, asyncpg.PostgresError, asyncpg.InterfaceError)
@@ -26,6 +31,14 @@ TRY_AGAIN_LATER = (
     asyncpg.DeadlockDetectedError,
     asyncpg.SerializationError,
 )
+
+
+class UnreadableDatabaseAddressError(Exception):
+    def __init__(self) -> None:
+        super().__init__(
+            "DATABASE_URL cannot be read. It must look like postgresql://user:password@host:5432/database, "
+            "with special characters in the password percent-encoded.",
+        )
 
 
 class Database:
@@ -67,8 +80,15 @@ class Database:
             message = "The database is not open"
             raise RuntimeError(message)
 
-        async with self._pool.acquire(timeout=self._config.database_connect_timeout_seconds) as connection:
+        try:
+            connection = await self._pool.acquire(timeout=self._config.database_connect_timeout_seconds)
+        except ValueError:
+            raise UnreadableDatabaseAddressError from None
+
+        try:
             yield connection
+        finally:
+            await self._pool.release(connection)
 
     async def _limit_waiting(self, connection: asyncpg.Connection) -> None:
         await connection.execute(

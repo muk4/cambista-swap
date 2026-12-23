@@ -1,11 +1,14 @@
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from cambista.domain.amounts import AmountFormat
 from cambista.domain.assets import Asset
 from cambista.domain.fees import RateType
 from cambista.domain.offer import Offer
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 OFFER = Offer(
     assets=(Asset("ETH", 18), Asset("SOL", 9)),

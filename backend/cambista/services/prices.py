@@ -1,8 +1,11 @@
 import asyncio
+from typing import TYPE_CHECKING
 
-from cambista.db.database import Database
 from cambista.db.prices import save_prices
-from cambista.prices.base import PriceSource
+
+if TYPE_CHECKING:
+    from cambista.db.database import Database
+    from cambista.prices.base import PriceSource
 
 
 class Prices:

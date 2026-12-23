@@ -1,19 +1,24 @@
 import asyncio
-from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 import pytest
 from database_session import session
-from httpx import AsyncClient
 from serving import eventually, serving, wait_until_healthy
 
 from cambista.config import OFFER, Config
 from cambista.db.migrator import MIGRATION_LOCK_KEY
 from cambista.domain.amounts import AmountFormat
-from cambista.domain.offer import Offer
 from cambista.prices.memory import MemoryPrices
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+
+    from httpx import AsyncClient
+
+    from cambista.domain.offer import Offer
 
 pytestmark = pytest.mark.anyio
 

@@ -1,8 +1,11 @@
 import asyncio
 import logging
-from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from cambista.db.database import TRY_AGAIN_LATER, Database
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +49,11 @@ class Migrations:
             try:
                 await self._database.migrate()
             except TRY_AGAIN_LATER as error:
+                task = asyncio.current_task()
+
+                if task is not None and task.cancelling():
+                    raise asyncio.CancelledError from error
+
                 logger.warning("The migrations will be tried again: %r", error)
                 self._first_attempt_failed.set()
                 await asyncio.sleep(self._retry_seconds)

@@ -1,10 +1,13 @@
-from collections.abc import Mapping
 from dataclasses import dataclass
-from decimal import Decimal
+from typing import TYPE_CHECKING
 
-from cambista.domain.amounts import AmountFormat
-from cambista.domain.assets import Asset
-from cambista.domain.fees import RateType
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from decimal import Decimal
+
+    from cambista.domain.amounts import AmountFormat
+    from cambista.domain.assets import Asset
+    from cambista.domain.fees import RateType
 
 
 @dataclass(frozen=True)

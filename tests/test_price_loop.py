@@ -1,8 +1,8 @@
 import asyncio
 import time
-from collections.abc import AsyncGenerator, Callable, Coroutine
 from contextlib import asynccontextmanager
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 import pytest
 from database_session import session
@@ -14,6 +14,9 @@ from cambista.prices.memory import MemoryPrices
 from cambista.services.prices import Prices
 from cambista.workers.prices import refresh_prices_forever
 from cambista.workers.supervisor import keep_running
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator, Callable, Coroutine
 
 pytestmark = pytest.mark.anyio
 

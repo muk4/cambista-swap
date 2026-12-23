@@ -1,13 +1,17 @@
-from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Decimal
+from typing import TYPE_CHECKING
 
 from cambista.domain.amounts import plain, round_down, to_significant_digits
-from cambista.domain.assets import Asset
 from cambista.domain.fees import RateType, payout_amount
 from cambista.domain.limits import Limits, swap_limits
-from cambista.domain.offer import Offer
 from cambista.domain.refusal import InvalidInputError
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from cambista.domain.assets import Asset
+    from cambista.domain.offer import Offer
 
 
 @dataclass(frozen=True)

@@ -1,7 +1,7 @@
 [project]
 name = "cambista"
 version = "0.1.0"
-requires-python = ">=3.13,<3.14"
+requires-python = ">=3.14,<3.15"
 dependencies = [
     "asyncpg>=0.32.0",
     "fastapi>=0.168.4",
@@ -71,6 +71,9 @@ line-length = 150
 select = ["ALL"]
 ignore = ["D", "COM812", "CPY"]
 
+[tool.ruff.lint.flake8-type-checking]
+runtime-evaluated-decorators = ["fastapi.APIRouter.get"]
+
 [tool.ruff.lint.mccabe]
 max-complexity = 10
 
@@ -85,7 +88,6 @@ include = ["cambista", "../tests"]
 extraPaths = [".", "../tests"]
 venvPath = "."
 venv = ".venv"
-pythonVersion = "3.13"
 typeCheckingMode = "strict"
 enableTypeIgnoreComments = false
 reportImportCycles = "error"

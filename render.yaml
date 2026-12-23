@@ -15,6 +15,6 @@ services:
       - key: WORKERS_START_DELAY_SECONDS
         value: "180"
       - key: PYTHON_VERSION
-        value: "3.13.18"
+        value: "3.14.11"
       - key: UV_VERSION
         value: "0.14.0"
