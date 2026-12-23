@@ -12,7 +12,7 @@
     "check:blank-lines-plugin": "node scripts/formatting/generate-blank-lines-plugin.mjs --check",
     "check:dashes": "node scripts/formatting/check-dashes.mjs",
     "check:duplication": "jscpd .",
-    "check:frontend-build": "npm run build --workspace frontend",
+    "check:frontend-build": "npm run build --workspace frontend && node scripts/page/check-index-links.mjs",
     "check:frontend-types": "npm run typecheck --workspace frontend",
     "check:frontend-tests": "npm test --workspace frontend",
     "backend-gate:lint": "uv run --no-sync --directory backend ruff check . ../tests",

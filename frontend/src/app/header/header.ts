@@ -1,5 +1,5 @@
 import { NgTemplateOutlet } from "@angular/common";
-import { Component, computed, type ElementRef, inject, linkedSignal, viewChild } from "@angular/core";
+import { Component, computed, type ElementRef, inject, linkedSignal, output, viewChild } from "@angular/core";
 import { Router, RouterLink } from "@angular/router";
 import { type Language, Texts } from "../texts/texts";
 
@@ -8,7 +8,7 @@ import { type Language, Texts } from "../texts/texts";
   imports: [NgTemplateOutlet, RouterLink],
   template: `
     <header>
-      <a class="brand" href="/" routerLink="/" (click)="isOpen.set(false)">
+      <a class="brand" href="/" routerLink="/" (click)="choose($event)">
         <span class="logo" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M4 8h16m-4-4 4 4-4 4M20 16H4m4-4-4 4 4 4" />
@@ -39,7 +39,7 @@ import { type Language, Texts } from "../texts/texts";
       </button>
       <nav id="navigation" [class.open]="isOpen()">
         @for (link of links; track link.path) {
-          <a href="{{ link.path }}" [routerLink]="link.path" [attr.aria-current]="section() === link.path ? 'page' : null" (click)="isOpen.set(false)">{{
+          <a href="{{ link.path }}" [routerLink]="link.path" [attr.aria-current]="section() === link.path ? 'page' : null" (click)="choose($event)">{{
             texts.current().navigation[link.name]
           }}</a>
         }
@@ -58,6 +58,8 @@ export class Header {
 
   private readonly url = computed(() => this.router.lastSuccessfulNavigation()?.finalUrl?.toString() ?? "");
 
+  readonly pageChosen = output();
+
   protected readonly texts = inject(Texts);
   protected readonly isOpen = linkedSignal({ source: this.url, computation: () => false });
   protected readonly languages: { code: Language; label: string }[] = [
@@ -74,6 +76,14 @@ export class Header {
 
     return path.startsWith("/swap/") ? "/" : path;
   });
+
+  protected choose(click: MouseEvent): void {
+    this.isOpen.set(false);
+
+    if (!(click.ctrlKey || click.metaKey || click.shiftKey || click.altKey)) {
+      this.pageChosen.emit();
+    }
+  }
 
   protected dismiss(): void {
     if (this.isOpen()) {
