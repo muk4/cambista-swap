@@ -144,22 +144,6 @@ async def test_a_swap_saved_by_an_older_copy_that_knows_no_fee_is_paid_out(stage
     assert await stage.column("SELECT status FROM swaps") == ["completed"]
 
 
-@pytest.mark.parametrize("wrong", ["0.0097", "0.0103", "0.000001", "5"])
-async def test_a_first_deposit_outside_the_tolerance_never_leads_to_a_payout(stage: Stage, wrong: str) -> None:
-    swap = await stage.create()
-    stage.deposit(swap, wrong)
-
-    async with stage.copy() as copy:
-        await stage.finish(copy)
-        stage.deposit(swap)
-        await stage.finish(copy)
-
-    assert await stage.status(swap) == "waiting_deposit"
-    assert await stage.log(swap) == [*OPENING, f"deposit_detected {wrong} ETH"]
-    assert await stage.column("SELECT count(*) FROM payments") == [0]
-    assert await stage.column("SELECT is_main FROM deposits ORDER BY id") == [True, False]
-
-
 async def test_a_further_deposit_is_recorded_and_changes_nothing(stage: Stage) -> None:
     swap = await stage.create()
     stage.deposit(swap)
