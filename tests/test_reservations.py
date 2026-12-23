@@ -43,6 +43,14 @@ async def server(stage: Stage, config: Config | None = None, **networks: ChainAd
         yield client
 
 
+@asynccontextmanager
+async def server_and_network(stage: Stage, config: Config | None = None) -> AsyncGenerator[tuple[AsyncClient, InterferingNetwork]]:
+    network = InterferingNetwork(stage.networks["SOL"])
+
+    async with server(stage, config, SOL=network) as client:
+        yield client, network
+
+
 async def quoted(stage: Stage, client: AsyncClient | None = None, **asked: str) -> dict[str, object]:
     params = {"deposit_asset": "ETH", "payout_asset": "SOL", "rate_type": "floating", **asked}
 
@@ -98,10 +106,9 @@ async def test_a_refused_swap_saves_nothing_and_uses_up_no_deposit_index(stage: 
 
 @pytest.mark.parametrize("rate_type", ["floating", "fixed"])
 async def test_two_swaps_at_once_never_reserve_the_same_money(stage: Stage, rate_type: str) -> None:
-    network = InterferingNetwork(stage.networks["SOL"])
     fund(stage, "0.3")
 
-    async with server(stage, SOL=network) as client:
+    async with server_and_network(stage) as (client, network):
         network.after["balance"] = meeting(2)
         answers = await asyncio.gather(create(client, rate_type=rate_type), create(client, rate_type=rate_type))
 
@@ -150,9 +157,7 @@ async def test_swaps_in_opposite_directions_at_once_do_not_block_each_other_for_
 
 
 async def test_no_lock_and_no_connection_is_held_while_the_balance_is_read(stage: Stage) -> None:
-    network = InterferingNetwork(stage.networks["SOL"])
-
-    async with server(stage, Config(database_url="", database_max_connections=1), SOL=network) as client:
+    async with server_and_network(stage, Config(database_url="", database_max_connections=1)) as (client, network):
 
         async def use_everything() -> None:
             async with session(stage.database_url) as other, other.transaction():
@@ -170,9 +175,7 @@ async def test_no_lock_and_no_connection_is_held_while_the_balance_is_read(stage
 
 
 async def test_the_balance_for_the_form_is_read_once_a_minute_and_for_a_new_swap_every_time(stage: Stage) -> None:
-    network = InterferingNetwork(stage.networks["SOL"])
-
-    async with server(stage, SOL=network) as client:
+    async with server_and_network(stage) as (client, network):
         network.after["balance"] = lambda: asyncio.sleep(0.05)
         stage.clock.advance(60)
         network.calls.clear()
@@ -199,9 +202,7 @@ async def test_a_new_swap_in_the_same_minute_lowers_the_maximum_in_the_form(stag
 
 
 async def test_an_unreadable_balance_leaves_the_form_working_and_refuses_new_swaps(stage: Stage) -> None:
-    network = InterferingNetwork(stage.networks["SOL"])
-
-    async with server(stage, SOL=network) as client:
+    async with server_and_network(stage) as (client, network):
         network.before["balance"] = provider_down
         stage.clock.advance(60)
         network.calls.clear()
@@ -219,9 +220,7 @@ async def test_an_unreadable_balance_leaves_the_form_working_and_refuses_new_swa
 
 
 async def test_a_network_that_does_not_answer_about_the_balance_is_given_up_on(stage: Stage) -> None:
-    network = InterferingNetwork(stage.networks["SOL"])
-
-    async with server(stage, Config(database_url="", network_timeout_seconds=0.05), SOL=network) as client:
+    async with server_and_network(stage, Config(database_url="", network_timeout_seconds=0.05)) as (client, network):
         network.before["balance"] = lambda: asyncio.sleep(3600)
         stage.clock.advance(60)
 
@@ -262,10 +261,9 @@ async def complete(stage: Stage, copy: Copy) -> None:
 
 
 async def test_a_payout_confirmed_after_the_balance_was_read_is_still_taken_off_it(stage: Stage) -> None:
-    network = InterferingNetwork(stage.networks["SOL"])
     fund(stage, "0.4")
 
-    async with stage.copy() as copy, server(stage, SOL=network) as client:
+    async with stage.copy() as copy, server_and_network(stage) as (client, network):
         first = await stage.queue_payout(copy)
 
         async def pay_out_meanwhile() -> None:
