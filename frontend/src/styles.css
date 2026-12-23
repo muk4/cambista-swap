@@ -7,6 +7,9 @@
   --edge: #cbd5e1;
   --surface: #f1f5f9;
   --brand: #059669;
+  --field-edge: #7c8aa0;
+  --danger: #b91c1c;
+  --danger-edge: #dc2626;
 }
 
 body {
@@ -14,4 +17,10 @@ body {
   background: #fff;
   color: var(--ink);
   font-family: "Schibsted Grotesk Variable", system-ui, sans-serif;
+}
+
+app-swap-form .p-togglebutton {
+  min-height: 3.25rem;
+  font-size: 0.875rem;
+  font-weight: 600;
 }

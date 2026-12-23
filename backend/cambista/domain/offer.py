@@ -1,0 +1,25 @@
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from decimal import Decimal
+
+    from cambista.domain.amounts import AmountFormat
+    from cambista.domain.assets import Asset
+    from cambista.domain.fees import RateType
+
+
+@dataclass(frozen=True)
+class Offer:
+    assets: tuple[Asset, ...]
+    fees: Mapping[RateType, Decimal]
+    minimum_usd: Decimal
+    maximum_usd: Decimal
+    start_usd: Decimal
+    start_digits: int
+    limit_digits: int
+    amount_format: AmountFormat
+
+    def find(self, code: str) -> Asset | None:
+        return next((asset for asset in self.assets if asset.code == code), None)

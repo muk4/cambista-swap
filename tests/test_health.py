@@ -116,6 +116,10 @@ class HangingDatabase(Database):
         self.ping_was_cancelled = asyncio.Event()
 
     @override
+    async def migrate(self) -> None:
+        pass
+
+    @override
     async def ping(self) -> None:
         try:
             await asyncio.sleep(60)
@@ -127,7 +131,7 @@ class HangingDatabase(Database):
 async def test_health_gives_up_the_question_it_no_longer_waits_for() -> None:
     database = HangingDatabase()
     migrations = Migrations(database, 1, lambda: None)
-    migrations.is_done = True
+    await migrations.start(1)
 
     assert not await Health(database, migrations, 0.1).is_database_up()
 

@@ -1,0 +1,47 @@
+@let form = texts.current().swapForm;
+<h1>{{ form.title }}</h1>
+
+<label for="amount">{{ form.youSend }}</label>
+<div class="row">
+  <input
+    pInputText
+    #amountInput
+    id="amount"
+    type="text"
+    inputmode="decimal"
+    autocomplete="off"
+    aria-describedby="amount-limits"
+    [attr.aria-invalid]="isRejected()"
+    [value]="amountText()"
+    (input)="typeAmount(amountInput)"
+  />
+  <select #depositSelect id="deposit-asset" [attr.aria-label]="form.assetSent" (change)="chooseDeposit(depositSelect.value)">
+    @for (asset of assets; track asset) {
+      <option [value]="asset" [selected]="asset === deposit()">{{ asset }}</option>
+    }
+  </select>
+</div>
+<p id="amount-limits" [class.rejected]="isRejected()">{{ limits() }}</p>
+
+<label for="payout">{{ form.youGet }}</label>
+<div class="row">
+  <input pInputText id="payout" type="text" readonly [value]="payoutText()" />
+  <select #payoutSelect id="payout-asset" [attr.aria-label]="form.assetReceived" (change)="choosePayout(payoutSelect.value)">
+    @for (asset of assets; track asset) {
+      <option [value]="asset" [selected]="asset === payout()">{{ asset }}</option>
+    }
+  </select>
+</div>
+<app-server-notice />
+
+<span class="label" id="rate-label">{{ form.rate }}</span>
+<p-selectbutton
+  ariaLabelledBy="rate-label"
+  optionLabel="label"
+  optionValue="value"
+  [fluid]="true"
+  [options]="rates()"
+  [allowEmpty]="false"
+  [ngModel]="rateType()"
+  (ngModelChange)="rateType.set($event)"
+/>

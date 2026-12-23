@@ -1,3 +1,4 @@
+import asyncio
 import os
 import signal
 from contextlib import asynccontextmanager
@@ -6,43 +7,73 @@ from typing import TYPE_CHECKING
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from cambista.api.errors import add_error_handlers
 from cambista.api.health import health_router
+from cambista.api.quote import quote_router
 from cambista.config import Config, load_config
 from cambista.db.database import MIGRATIONS_DIRECTORY, Database
+from cambista.prices.kraken import KrakenPrices
 from cambista.services.health import Health
 from cambista.services.migrations import Migrations
+from cambista.services.prices import Prices
+from cambista.services.quotes import Quotes
+from cambista.workers.prices import refresh_prices_forever
+from cambista.workers.supervisor import keep_running
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable
     from pathlib import Path
+
+    from cambista.prices.base import PriceSource
 
 
 def stop_this_process() -> None:
     signal.raise_signal(signal.SIGTERM)
 
 
-def create_app(config: Config, migrations_directory: Path = MIGRATIONS_DIRECTORY, stop_process: Callable[[], None] = stop_this_process) -> FastAPI:
+def create_app(
+    config: Config,
+    price_source: PriceSource,
+    migrations_directory: Path = MIGRATIONS_DIRECTORY,
+    stop_process: Callable[[], None] = stop_this_process,
+) -> FastAPI:
     database = Database(config, migrations_directory)
     migrations = Migrations(database, config.migration_retry_seconds, stop_process)
+    prices = Prices(database, price_source, config.price_timeout_seconds)
+
+    async def refresh_prices() -> None:
+        await migrations.wait_until_done()
+        await refresh_prices_forever(prices, config.price_refresh_seconds)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
         await database.open()
 
+        price_loop: asyncio.Task[None] | None = None
+
         try:
             await migrations.start(config.migration_startup_wait_seconds)
+            price_loop = asyncio.create_task(keep_running("price loop", refresh_prices, config.loop_restart_delay_seconds))
 
             yield
         finally:
+            if price_loop is not None:
+                price_loop.cancel()
+                await asyncio.wait({price_loop}, timeout=config.database_connect_timeout_seconds)
+
             await migrations.stop(config.database_connect_timeout_seconds)
             await database.close()
 
     app = FastAPI(title="cambista-swap", lifespan=lifespan)
     app.add_middleware(CORSMiddleware, allow_origins=[config.frontend_origin], allow_methods=["GET"])
+    add_error_handlers(app)
     app.include_router(health_router(Health(database, migrations, config.health_timeout_seconds)))
+    app.include_router(quote_router(Quotes(database, config.offer), config.offer))
 
     return app
 
 
 def create_app_from_environment() -> FastAPI:
-    return create_app(load_config(os.environ))
+    config = load_config(os.environ)
+
+    return create_app(config, KrakenPrices(config.price_url, config.price_timeout_seconds))

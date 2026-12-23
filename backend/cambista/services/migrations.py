@@ -17,7 +17,14 @@ class Migrations:
         self._on_broken = on_broken
         self._task: asyncio.Task[None] | None = None
         self._first_attempt_failed = asyncio.Event()
-        self.is_done = False
+        self._done = asyncio.Event()
+
+    @property
+    def is_done(self) -> bool:
+        return self._done.is_set()
+
+    async def wait_until_done(self) -> None:
+        await self._done.wait()
 
     async def start(self, wait_seconds: float) -> None:
         self._task = asyncio.create_task(self._apply_until_done())
@@ -51,7 +58,7 @@ class Migrations:
                 self._first_attempt_failed.set()
                 await asyncio.sleep(self._retry_seconds)
             else:
-                self.is_done = True
+                self._done.set()
 
                 return
 

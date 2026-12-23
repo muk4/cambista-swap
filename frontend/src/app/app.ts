@@ -1,16 +1,16 @@
 import { Component } from "@angular/core";
 import { Header } from "./header/header";
-import { ServerNotice } from "./server-notice/server-notice";
+import { SwapForm } from "./swap-form/swap-form";
 import { TestNetworkBar } from "./test-network-bar/test-network-bar";
 
 @Component({
   selector: "app-root",
-  imports: [Header, TestNetworkBar, ServerNotice],
+  imports: [Header, TestNetworkBar, SwapForm],
   template: `
     <app-header />
     <app-test-network-bar />
     <main>
-      <app-server-notice />
+      <app-swap-form />
     </main>
   `,
   styles: `

@@ -5,4 +5,6 @@ export const config = {
   serverStartingNoticeAfterMs: 1500,
   serverRetryDelayMs: 3000,
   serverRequestTimeoutMs: 30_000,
+  quoteRefreshMs: 60_000,
+  payoutShownDigits: 6,
 };
