@@ -2,6 +2,8 @@ import asyncio
 import os
 import signal
 from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from fastapi import FastAPI
@@ -10,6 +12,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from cambista.api.errors import add_error_handlers
 from cambista.api.health import health_router
 from cambista.api.quote import quote_router
+from cambista.api.swaps import swaps_router
+from cambista.bot_check.turnstile import TurnstileCheck
+from cambista.chains.eth_address import is_eth_address
+from cambista.chains.memory import MemoryNetwork
+from cambista.chains.sol_address import is_sol_address
 from cambista.config import Config, load_config
 from cambista.db.database import MIGRATIONS_DIRECTORY, Database
 from cambista.prices.kraken import KrakenPrices
@@ -17,13 +24,16 @@ from cambista.services.health import Health
 from cambista.services.migrations import Migrations
 from cambista.services.prices import Prices
 from cambista.services.quotes import Quotes
+from cambista.services.swaps import Swaps
 from cambista.workers.prices import refresh_prices_forever
 from cambista.workers.supervisor import keep_running
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Callable
+    from collections.abc import AsyncGenerator, Callable, Mapping
     from pathlib import Path
 
+    from cambista.bot_check.base import BotCheck
+    from cambista.chains.base import ChainAdapter
     from cambista.prices.base import PriceSource
 
 
@@ -31,15 +41,32 @@ def stop_this_process() -> None:
     signal.raise_signal(signal.SIGTERM)
 
 
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def memory_networks() -> dict[str, ChainAdapter]:
+    return {"ETH": MemoryNetwork("ETH", is_eth_address), "SOL": MemoryNetwork("SOL", is_sol_address)}
+
+
+@dataclass(frozen=True)
+class Outside:
+    prices: PriceSource
+    bot_check: BotCheck
+    networks: Mapping[str, ChainAdapter] = field(default_factory=dict[str, "ChainAdapter"])
+    clock: Callable[[], datetime] = utc_now
+
+
 def create_app(
     config: Config,
-    price_source: PriceSource,
+    outside: Outside,
     migrations_directory: Path = MIGRATIONS_DIRECTORY,
     stop_process: Callable[[], None] = stop_this_process,
 ) -> FastAPI:
     database = Database(config, migrations_directory)
     migrations = Migrations(database, config.migration_retry_seconds, stop_process)
-    prices = Prices(database, price_source, config.price_timeout_seconds)
+    prices = Prices(database, outside.prices, config.price_timeout_seconds)
+    swaps = Swaps(database, config, outside.networks, outside.bot_check, outside.clock)
 
     async def refresh_prices() -> None:
         await migrations.wait_until_done()
@@ -65,10 +92,11 @@ def create_app(
             await database.close()
 
     app = FastAPI(title="cambista-swap", lifespan=lifespan)
-    app.add_middleware(CORSMiddleware, allow_origins=[config.frontend_origin], allow_methods=["GET"])
+    app.add_middleware(CORSMiddleware, allow_origins=[config.frontend_origin], allow_methods=["GET", "POST"])
     add_error_handlers(app)
     app.include_router(health_router(Health(database, migrations, config.health_timeout_seconds)))
     app.include_router(quote_router(Quotes(database, config.offer), config.offer))
+    app.include_router(swaps_router(swaps, config.offer))
 
     return app
 
@@ -76,4 +104,8 @@ def create_app(
 def create_app_from_environment() -> FastAPI:
     config = load_config(os.environ)
 
-    return create_app(config, KrakenPrices(config.price_url, config.price_timeout_seconds))
+    prices = KrakenPrices(config.price_url, config.price_timeout_seconds)
+    bot_check = TurnstileCheck(config.turnstile_url, config.turnstile_secret_key, config.bot_check_timeout_seconds)
+    networks = memory_networks() if config.memory_networks else {}
+
+    return create_app(config, Outside(prices, bot_check, networks))

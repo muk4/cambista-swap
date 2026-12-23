@@ -33,6 +33,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/swaps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Swap */
+        post: operations["post_swap_swaps_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/swaps/{guid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Swap */
+        get: operations["get_swap_swaps__guid__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/swaps/{guid}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Events */
+        get: operations["get_events_swaps__guid__events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -51,7 +102,57 @@ export interface components {
          * ErrorCode
          * @enum {string}
          */
-        ErrorCode: "VALIDATION";
+        ErrorCode: "VALIDATION" | "BOT_CHECK" | "PROVIDER_DOWN" | "NOT_FOUND";
+        /** EventBody */
+        EventBody: {
+            /** Id */
+            id: number;
+            type: components["schemas"]["EventType"];
+            /** Data */
+            data: {
+                [key: string]: string;
+            };
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * EventType
+         * @enum {string}
+         */
+        EventType: "swap_created" | "waiting_for_deposit" | "deposit_detected" | "confirmations" | "deposit_confirmed" | "rate_set" | "payout_sent" | "payout_retrying" | "payout_confirmed" | "swap_completed" | "amount_outside_tolerance" | "late_deposit" | "refund_sent" | "refund_confirmed" | "swap_expired" | "error";
+        /** HTTPValidationError */
+        HTTPValidationError: {
+            /** Detail */
+            detail?: components["schemas"]["ValidationError"][];
+        };
+        /** NewSwapBody */
+        NewSwapBody: {
+            /**
+             * Deposit Asset
+             * @enum {string}
+             */
+            deposit_asset: "ETH" | "SOL";
+            /**
+             * Payout Asset
+             * @enum {string}
+             */
+            payout_asset: "ETH" | "SOL";
+            rate_type: components["schemas"]["RateType"];
+            /** Amount */
+            amount: string;
+            /** Payout Address */
+            payout_address: string;
+            /** Refund Address */
+            refund_address: string;
+            /**
+             * Turnstile Token
+             * @default
+             */
+            turnstile_token: string;
+        };
         /** QuoteBody */
         QuoteBody: {
             /** Deposit Amount */
@@ -76,6 +177,49 @@ export interface components {
          * @enum {string}
          */
         RateType: "floating" | "fixed";
+        /** SwapBody */
+        SwapBody: {
+            /** Id */
+            id: string;
+            status: components["schemas"]["SwapStatus"];
+            /**
+             * Deposit Asset
+             * @enum {string}
+             */
+            deposit_asset: "ETH" | "SOL";
+            /**
+             * Payout Asset
+             * @enum {string}
+             */
+            payout_asset: "ETH" | "SOL";
+            rate_type: components["schemas"]["RateType"];
+            /** Deposit Amount */
+            deposit_amount: string;
+            /** Payout Amount */
+            payout_amount: string;
+            /** Deposit Address */
+            deposit_address: string;
+            /** Seconds Left */
+            seconds_left: number;
+        };
+        /**
+         * SwapStatus
+         * @enum {string}
+         */
+        SwapStatus: "waiting_deposit" | "confirming" | "paying_out" | "completed" | "expired" | "refunding" | "refunded" | "failed";
+        /** ValidationError */
+        ValidationError: {
+            /** Location */
+            loc: (string | number)[];
+            /** Message */
+            msg: string;
+            /** Error Type */
+            type: string;
+            /** Input */
+            input?: unknown;
+            /** Context */
+            ctx?: Record<string, never>;
+        };
     };
     responses: never;
     parameters: never;
@@ -146,6 +290,139 @@ export interface operations {
             };
         };
     };
+    post_swap_swaps_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSwapBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SwapBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_swap_swaps__guid__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                guid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SwapBody"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_events_swaps__guid__events_get: {
+        parameters: {
+            query?: {
+                after?: number;
+            };
+            header?: never;
+            path: {
+                guid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventBody"][];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
 }
 
 export const offer = {
@@ -160,5 +437,16 @@ export const offer = {
   "amountDigits": {
     "whole": 20,
     "fraction": 18
-  }
+  },
+  "networks": {
+    "ETH": {
+      "chain": "Ethereum",
+      "name": "Ethereum Sepolia"
+    },
+    "SOL": {
+      "chain": "Solana",
+      "name": "Solana devnet"
+    }
+  },
+  "tolerancePercent": "2"
 } as const;

@@ -9,3 +9,17 @@ class InvalidInputError(Exception):
         super().__init__(*fields)
         self.fields = fields
         self.params = dict(params or {})
+
+
+class BotCheckError(Exception):
+    pass
+
+
+class ProviderDownError(Exception):
+    def __init__(self, asset: str) -> None:
+        super().__init__(asset)
+        self.asset = asset
+
+
+class SwapNotFoundError(Exception):
+    pass

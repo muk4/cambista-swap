@@ -1,15 +1,30 @@
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from cambista.domain.refusal import InvalidInputError
+from cambista.domain.refusal import BotCheckError, InvalidInputError, ProviderDownError, SwapNotFoundError
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 
 class ErrorCode(StrEnum):
     VALIDATION = "VALIDATION"
+    BOT_CHECK = "BOT_CHECK"
+    PROVIDER_DOWN = "PROVIDER_DOWN"
+    NOT_FOUND = "NOT_FOUND"
+
+
+STATUSES = {
+    ErrorCode.VALIDATION: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    ErrorCode.BOT_CHECK: status.HTTP_403_FORBIDDEN,
+    ErrorCode.PROVIDER_DOWN: status.HTTP_503_SERVICE_UNAVAILABLE,
+    ErrorCode.NOT_FOUND: status.HTTP_404_NOT_FOUND,
+}
 
 
 class ErrorBody(BaseModel):
@@ -18,26 +33,34 @@ class ErrorBody(BaseModel):
     params: dict[str, str]
 
 
-def _validation(fields: list[str], params: dict[str, str]) -> JSONResponse:
-    body = ErrorBody(code=ErrorCode.VALIDATION, fields=fields, params=params)
-
-    return JSONResponse(body.model_dump(mode="json"), status_code=status.HTTP_422_UNPROCESSABLE_CONTENT)
+def error_responses(*codes: ErrorCode) -> dict[int | str, dict[str, type[ErrorBody]]]:
+    return {STATUSES[code]: {"model": ErrorBody} for code in codes}
 
 
-async def _refuse_input(_request: Request, error: Exception) -> JSONResponse:
-    if not isinstance(error, InvalidInputError):
-        raise error
+async def _refuse(_request: Request, error: Exception) -> JSONResponse:
+    fields: list[str] = []
+    params: Mapping[str, str] = {}
 
-    return _validation(list(error.fields), error.params)
+    match error:
+        case InvalidInputError():
+            code, fields, params = ErrorCode.VALIDATION, list(error.fields), error.params
+        case RequestValidationError():
+            names = [[part for part in detail["loc"] if isinstance(part, str)][-1] for detail in error.errors()]
+            code, fields = ErrorCode.VALIDATION, list(dict.fromkeys(names))
+        case BotCheckError():
+            code = ErrorCode.BOT_CHECK
+        case ProviderDownError():
+            code, params = ErrorCode.PROVIDER_DOWN, {"asset": error.asset}
+        case SwapNotFoundError():
+            code = ErrorCode.NOT_FOUND
+        case _:
+            raise error
 
+    body = ErrorBody(code=code, fields=fields, params=dict(params))
 
-async def _refuse_request(_request: Request, error: Exception) -> JSONResponse:
-    if not isinstance(error, RequestValidationError):
-        raise error
-
-    return _validation(list(dict.fromkeys(str(detail["loc"][-1]) for detail in error.errors())), {})
+    return JSONResponse(body.model_dump(mode="json"), status_code=STATUSES[code])
 
 
 def add_error_handlers(app: FastAPI) -> None:
-    app.add_exception_handler(InvalidInputError, _refuse_input)
-    app.add_exception_handler(RequestValidationError, _refuse_request)
+    for refusal in (InvalidInputError, RequestValidationError, BotCheckError, ProviderDownError, SwapNotFoundError):
+        app.add_exception_handler(refusal, _refuse)

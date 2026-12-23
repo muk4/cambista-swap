@@ -38,8 +38,9 @@ import sys
 from pathlib import Path
 
 import uvicorn
+from cambista.bot_check.memory import MemoryBotCheck
 from cambista.config import Config
-from cambista.main import create_app
+from cambista.main import Outside, create_app
 from cambista.prices.memory import MemoryPrices
 
 config = Config(
@@ -48,7 +49,8 @@ config = Config(
     migration_startup_wait_seconds=0.2,
     migration_retry_seconds=0.1,
 )
-uvicorn.run(create_app(config, MemoryPrices({}), Path(sys.argv[2])), host="127.0.0.1", port=int(sys.argv[3]))
+outside = Outside(MemoryPrices({}), MemoryBotCheck(""))
+uvicorn.run(create_app(config, outside, Path(sys.argv[2])), host="127.0.0.1", port=int(sys.argv[3]))
 """
 
 

@@ -1,10 +1,11 @@
 from decimal import Decimal
 from typing import TYPE_CHECKING, Annotated
 
-from fastapi import APIRouter, Query, status
-from pydantic import BaseModel, JsonValue
+from fastapi import APIRouter, Query
+from pydantic import BaseModel
 
-from cambista.api.errors import ErrorBody
+from cambista.api.errors import ErrorCode, error_responses
+from cambista.api.offered import amount_shape, asset_choices
 from cambista.domain.amounts import plain
 from cambista.domain.fees import RateType
 from cambista.domain.quote import Quote, QuoteRequest
@@ -27,9 +28,8 @@ class QuoteBody(BaseModel):
 
 def quote_router(quotes: Quotes, offer: Offer) -> APIRouter:
     router = APIRouter()
-    offered: dict[str, JsonValue] = {"enum": [asset.code for asset in offer.assets]}
-    digits = offer.amount_format
-    shape = rf"^[0-9]{{1,{digits.whole_digits}}}(\.[0-9]{{1,{digits.fraction_digits}}})?$"
+    offered = asset_choices(offer)
+    shape = amount_shape(offer.amount_format)
 
     def body(quote: Quote) -> QuoteBody:
         return QuoteBody(
@@ -43,7 +43,7 @@ def quote_router(quotes: Quotes, offer: Offer) -> APIRouter:
             maximum_usd=plain(offer.maximum_usd),
         )
 
-    @router.get("/quote", responses={status.HTTP_422_UNPROCESSABLE_CONTENT: {"model": ErrorBody}})
+    @router.get("/quote", responses=error_responses(ErrorCode.VALIDATION))
     async def get_quote(
         deposit_asset: Annotated[str, Query(json_schema_extra=offered)],
         payout_asset: Annotated[str, Query(json_schema_extra=offered)],
