@@ -11,6 +11,7 @@ Public demo that swaps crypto between Ethereum, Solana and Bitcoin on test netwo
 
 ## Rules
 
+- When starting a session or a worktree, run `git fetch origin` and, before any work, fast-forward the current branch to its upstream, if it has one, and then to `origin/main`, unless the user names another version or says not to update. If either cannot fast-forward, say so.
 - Before opening a pull request, review the change as `REVIEW.md` says.
 - Never make checks pass by weakening tests or lint rules.
 - The money rules in `docs/spec/architecture.md` ("Sending money") outrank everything else. When code and a rule disagree, the code is wrong.
