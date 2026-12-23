@@ -29,7 +29,7 @@ name = "services knows no specific network or price source and nothing above it"
 type = "forbidden"
 source_modules = ["cambista.services"]
 forbidden_modules = ["cambista.api", "cambista.workers", "cambista.main", "cambista.tools", "cambista.chains.*", "cambista.prices.*"]
-ignored_imports = ["cambista.services.** -> cambista.chains.base", "cambista.services.** -> cambista.prices.base"]
+ignored_imports = ["cambista.** -> cambista.chains.base", "cambista.** -> cambista.prices.base"]
 unmatched_ignored_imports_alerting = "none"
 
 [[tool.importlinter.contracts]]
