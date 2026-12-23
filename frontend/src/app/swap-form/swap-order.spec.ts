@@ -201,6 +201,85 @@ describe("swap order refused", () => {
   });
 });
 
+function short(depositAmount: string, maximum: string | null) {
+  return { ...quoteBody(depositAmount, "0.127943"), maximum: maximum ?? "0", shortage: { asset: "SOL", maximum } };
+}
+
+describe("swap order without enough funds", () => {
+  useFakeClock();
+
+  it.each([
+    ["en-US", "We do not have enough SOL. You can swap at most 0.004 ETH right now."],
+    ["pl-PL", "Mamy za mało SOL. Możesz teraz wymienić maksymalnie 0.004 ETH."],
+  ])("says before the click how much can be swapped, until the amount fits (%s)", async (language, message) => {
+    const order = await orderPage(language);
+
+    await order.type("0.01");
+    await order.answer(await order.question(), short("0.01", "0.004"));
+
+    expect(order.message()).toBe(message);
+    expect([order.isRejected(), order.payout.value]).toEqual([false, "≈ 0.127943"]);
+    expect(order.limits()).toContain("0.004 ETH");
+
+    await order.type("0.004");
+    expect(order.message()).toBe("");
+
+    await order.answer(await order.question(), { ...quoteBody("0.004", "0.0776"), maximum: "0.004" });
+    expect(order.message()).toBe("");
+  });
+
+  it.each([
+    ["en-US", "We are out of SOL for now. Choose another pair."],
+    ["pl-PL", "Chwilowo nie mamy SOL. Wybierz inną parę."],
+  ])("says that a coin is out, without any limits, until another pair is chosen (%s)", async (language, message) => {
+    const order = await orderPage(language);
+
+    await order.wait(config.quoteRefreshMs);
+    await order.answer(await order.question(), short("0.0053", null));
+    expect([order.message(), order.limits()]).toEqual([message, ""]);
+
+    await order.type("0.01");
+    expect(order.message()).toBe(message);
+
+    await order.choose(order.deposit, "SOL");
+    expect(order.message()).toBe("");
+  });
+
+  it("takes the message back on its own once there is enough again", async () => {
+    const order = await orderPage("en-US");
+
+    await order.wait(config.quoteRefreshMs);
+    await order.answer(await order.question(), short("0.0053", null));
+    await order.wait(config.quoteRefreshMs);
+    await order.answer(await order.question(), quoteBody("0.0053", "0.127943"));
+
+    expect(order.message()).toBe("");
+    expect(order.limits()).toBe("From 0.00132 to 0.03299 ETH (2-50 USD)");
+  });
+});
+
+describe("swap order refused because of the limits", () => {
+  useFakeClock();
+
+  it.each([
+    ["en-US", "NO_LIQUIDITY", { asset: "SOL", maximum: "0.004" }, "We do not have enough SOL. You can swap at most 0.004 ETH right now."],
+    ["pl-PL", "NO_LIQUIDITY", { asset: "SOL", maximum: "0.004" }, "Mamy za mało SOL. Możesz teraz wymienić maksymalnie 0.004 ETH."],
+    ["en-US", "NO_LIQUIDITY", { asset: "SOL" }, "We are out of SOL for now. Choose another pair."],
+    ["pl-PL", "NO_LIQUIDITY", { asset: "SOL" }, "Chwilowo nie mamy SOL. Wybierz inną parę."],
+    ["en-US", "SWAP_LIMIT", {}, "Too many swaps at once. Try again in a moment."],
+    ["pl-PL", "SWAP_LIMIT", {}, "Zbyt wiele swapów naraz. Spróbuj ponownie za chwilę."],
+  ])("says so after the click, until another amount is typed (%s, %s, %o)", async (language, code, params, message) => {
+    const order = await orderPage(language);
+
+    await order.refuseWith(await sent(order), 503, code, [], params as Record<string, string>);
+    expect(order.message()).toBe(message);
+    expect(order.button.disabled).toBe(false);
+
+    await order.type("0.002");
+    expect(order.message()).toBe("");
+  });
+});
+
 describe("swap order after a refusal", () => {
   useFakeClock();
 
