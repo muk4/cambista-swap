@@ -1,11 +1,17 @@
 [project]
 name = "cambista"
 version = "0.1.0"
-requires-python = ">=3.13,<3.14"
-dependencies = []
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "asyncpg>=0.32.0",
+    "fastapi>=0.168.4",
+    "uvicorn>=0.58.0",
+]
 
 [dependency-groups]
 dev = [
+    "asyncpg-stubs>=0.32.0",
+    "httpx>=0.29.0",
     "import-linter>=2.18",
     "pyright>=1.1.414",
     "pytest>=9.2.0",
@@ -76,10 +82,9 @@ max-statements = 30
 
 [tool.pyright]
 include = ["cambista", "../tests"]
-extraPaths = ["."]
+extraPaths = [".", "../tests"]
 venvPath = "."
 venv = ".venv"
-pythonVersion = "3.13"
 typeCheckingMode = "strict"
 enableTypeIgnoreComments = false
 reportImportCycles = "error"
@@ -87,6 +92,6 @@ reportUnnecessaryTypeIgnoreComment = "error"
 
 [tool.pytest]
 testpaths = ["../tests"]
-pythonpath = ["."]
+pythonpath = [".", "../tests"]
 addopts = ["--import-mode=importlib"]
 strict = true

@@ -1,0 +1,17 @@
+:root {
+  --ink: #0f172a;
+  --body-ink: #334155;
+  --muted-ink: #475569;
+  --faint-ink: #64748b;
+  --line: #e2e8f0;
+  --edge: #cbd5e1;
+  --surface: #f1f5f9;
+  --brand: #059669;
+}
+
+body {
+  margin: 0;
+  background: #fff;
+  color: var(--ink);
+  font-family: "Schibsted Grotesk Variable", system-ui, sans-serif;
+}
