@@ -1,0 +1,64 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
+  "files": {
+    "includes": ["**", "!**/dist", "!package-lock.json", "!.claude", "!docs", "!scripts/formatting/blank-lines.grit"]
+  },
+  "plugins": ["./scripts/formatting/blank-lines.grit"],
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 150
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "nursery": {
+        "useConsistentFunctionStyle": {
+          "level": "error",
+          "options": {
+            "style": "declaration"
+          }
+        }
+      },
+      "style": {
+        "noNonNullAssertion": "off",
+        "useBlockStatements": {
+          "level": "error",
+          "fix": "safe"
+        },
+        "useNamingConvention": "error",
+        "noNestedTernary": "error",
+        "noParameterAssign": "error"
+      },
+      "complexity": {
+        "noImportantStyles": "off",
+        "noExcessiveCognitiveComplexity": "error",
+        "noExcessiveLinesPerFunction": {
+          "level": "error",
+          "options": {
+            "maxLines": 60
+          }
+        }
+      },
+      "suspicious": {
+        "noDuplicateProperties": "off",
+        "noShadow": "error"
+      }
+    }
+  },
+  "assist": {
+    "enabled": true,
+    "actions": {
+      "source": {
+        "organizeImports": "on"
+      }
+    }
+  }
+}

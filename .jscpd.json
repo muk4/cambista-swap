@@ -1,0 +1,11 @@
+{
+  "threshold": 0,
+  "minTokens": 35,
+  "minLines": 5,
+  "format": ["typescript", "javascript", "python", "css", "markup"],
+  "ignore": [".claude/**", "docs/**", "**/node_modules/**", "**/dist/**", "**/.angular/**", "backend/.venv/**"],
+  "reporters": ["console"],
+  "exitCode": 1,
+  "failOnEmpty": true,
+  "noTips": true
+}

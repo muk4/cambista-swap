@@ -1,0 +1,92 @@
+[project]
+name = "cambista"
+version = "0.1.0"
+requires-python = ">=3.13,<3.14"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "import-linter>=2.18",
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]
+
+[tool.uv]
+package = false
+
+[tool.importlinter]
+root_package = "cambista"
+
+[[tool.importlinter.contracts]]
+name = "domain imports nothing from the rest of the project"
+type = "forbidden"
+source_modules = ["cambista.domain"]
+forbidden_modules = ["cambista.*"]
+
+[[tool.importlinter.contracts]]
+name = "services knows no specific network or price source and nothing above it"
+type = "forbidden"
+source_modules = ["cambista.services"]
+forbidden_modules = ["cambista.api", "cambista.workers", "cambista.main", "cambista.tools", "cambista.chains.*", "cambista.prices.*"]
+ignored_imports = ["cambista.** -> cambista.chains.base", "cambista.** -> cambista.prices.base"]
+unmatched_ignored_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+name = "interfaces import no implementation"
+type = "forbidden"
+source_modules = ["cambista.*.base"]
+forbidden_modules = ["cambista.chains.*", "cambista.prices.*"]
+
+[[tool.importlinter.contracts]]
+name = "api and workers only call services"
+type = "forbidden"
+source_modules = ["cambista.api", "cambista.workers"]
+forbidden_modules = ["cambista.db", "cambista.chains", "cambista.prices", "cambista.main", "cambista.tools"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "api and workers do not call each other"
+type = "independence"
+modules = ["cambista.api", "cambista.workers"]
+
+[[tool.importlinter.contracts]]
+name = "only main knows which networks are turned on"
+type = "protected"
+protected_modules = ["cambista.chains.*"]
+allowed_importers = ["cambista.main"]
+ignored_imports = ["cambista.** -> cambista.chains.base"]
+unmatched_ignored_imports_alerting = "none"
+
+[tool.ruff]
+line-length = 150
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = ["D", "COM812", "CPY"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-args = 5
+max-branches = 10
+max-returns = 4
+max-statements = 30
+
+[tool.pyright]
+include = ["cambista", "../tests"]
+extraPaths = ["."]
+venvPath = "."
+venv = ".venv"
+pythonVersion = "3.13"
+typeCheckingMode = "strict"
+enableTypeIgnoreComments = false
+reportImportCycles = "error"
+reportUnnecessaryTypeIgnoreComment = "error"
+
+[tool.pytest]
+testpaths = ["../tests"]
+pythonpath = ["."]
+addopts = ["--import-mode=importlib"]
+strict = true

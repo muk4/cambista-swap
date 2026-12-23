@@ -1,0 +1,226 @@
+__CANDIDATE_DEFINITIONS__
+
+pattern paddingPolicy($previous, $policy) {
+  $current where {
+    __POLICY__
+  }
+}
+
+pattern skipChunk($source, $size) {
+  $chunk where {
+    $count = $size,
+    $rest = $count % __CHUNK_SIZE__,
+    not $rest == $count,
+    $source <: r"(?s)^.{__CHUNK_SIZE__}(.*)$"($tail),
+    $next = $count - __CHUNK_SIZE__,
+    $source = $tail,
+    $size = $next
+  }
+}
+
+pattern afterStatement($statement, $remainder) {
+  $input where {
+    $source = $input,
+    if ($statement <: r"^[\x00-\x7F]*$") {
+      $size = length(target=$statement)
+    } else {
+      $characters = split(string=text(string=$statement), separator=""),
+      $count = length(target=$characters),
+      $size = $count - 2
+    },
+    $rest = $size % __CHUNK_SIZE__,
+    if ($rest == $size) { true } else {
+      $chunks = split(string="__CHUNKS__", separator="x"),
+      $chunks <: some skipChunk(source=$source, size=$size),
+      $size == $rest
+    },
+    __SKIP_PREFIX__
+    $remainder = $source
+  }
+}
+
+pattern splitUnique($separator, $prefixResult, $suffixResult) {
+  $source where {
+    $delimiter = $separator,
+    $pieces = split(string=$source, separator=$delimiter),
+    $pieces <: [$prefix, $suffix],
+    $delimiter <: r"(?s)^.(.*)$"($tail),
+    $rest = `$tail$suffix`,
+    $overlaps = split(string=$rest, separator=$delimiter),
+    $overlaps <: [`$_`],
+    $prefixResult = $prefix,
+    $suffixResult = $suffix
+  }
+}
+
+pattern directGap($source, $previous, $policy, $newline) {
+  $current where {
+    $currentText = text(string=$current),
+    $previousText = text(string=$previous),
+    $source <: splitUnique(separator=$currentText, prefixResult=$beforeCurrent, suffixResult=$afterCurrent),
+    $beforeCurrent <: splitUnique(separator=$previousText, prefixResult=$beforePrevious, suffixResult=$gap),
+    $gap <: r"(?s)^__TRIVIA__+$",
+    $gap <: r"(?s).*[\r\n\x{2028}\x{2029}].*",
+    $requirement = $policy,
+    if ($requirement == "always") {
+      if ($gap <: r"__BLANK__") {
+        $newline = ""
+      } else {
+        $gap <: r"(?s)^(__NEWLINE__).*$"($ending),
+        $newline = $ending
+      }
+    }
+  }
+}
+
+pattern mark($source, $previous, $index, $last) {
+  $current where {
+    $position = $index,
+    if ($position == 0) { true } else {
+      $current <: paddingPolicy(previous=$previous, policy=$policy),
+      or {
+        $policy == "any",
+        and {
+          $current <: directGap(source=$source, previous=$previous, policy=$policy, newline=$newline),
+          if ($newline == "") { true } else {
+            $previous <: r"(?s)^.*()$"($insertion),
+            $insertion => $newline,
+            register_diagnostic(span=$current, message="Expected blank line before this statement.", fix_kind="safe")
+          }
+        },
+        $last = $position
+      }
+    },
+    $previous = $current,
+    $next = $position + 1,
+    $index = $next
+  }
+}
+
+pattern step($source, $previous, $remaining, $index, $ending, $lastIndex) {
+  $current where {
+    $position = $index,
+    not $position == "done",
+    $last = $lastIndex,
+    $fileNewline = $ending,
+    or {
+      $position == 0,
+      and {
+        $remaining <: afterStatement(statement=$previous, remainder=$afterPrevious),
+        $afterPrevious <: r"(?s)^(__TRIVIA__*)(.*)$"($physicalGap, $tail),
+        $current <: paddingPolicy(previous=$previous, policy=$policy),
+        if (or {
+          $policy == "any",
+          $current <: directGap(source=$source, previous=$previous, policy=$policy, newline=$newlineAlreadyHandled)
+        }) { true } else {
+          or {
+            and {
+              $physicalGap <: r"^[^\r\n\x{2028}\x{2029}]*$",
+              $previous <: r"__LEADING_SEMICOLON__"($beforeSemicolon),
+              $gap = $beforeSemicolon
+            },
+            $gap = $physicalGap
+          },
+          if ($policy == "always") {
+            if ($gap <: not r"__BLANK__") {
+              or {
+                and {
+                  $gap <: r"__AFTER_TRAILING_LINE__"($insertion, $newline),
+                  $insertion => `$insertion$newline`
+                },
+                and {
+                  $gap <: r"__AFTER_TRAILING_INLINE__"($inline),
+                  $inline => `$fileNewline$fileNewline$inline`
+                }
+              },
+              register_diagnostic(span=$current, message="Expected blank line before this statement.", fix_kind="safe")
+            }
+          }
+        },
+        $remaining = $tail
+      }
+    },
+    $previous = $current,
+    if ($position == $last) {
+      $index = "done"
+    } else {
+      $next = $position + 1,
+      $index = $next
+    }
+  }
+}
+
+pattern scan($lineEnding) {
+  $body where {
+    $body <: __CANDIDATE_PAIR__,
+    $previous = $body,
+    $i = 0,
+    $last = 0,
+    $body <: every mark(source=$body, previous=$previous, index=$i, last=$last),
+    if ($last == 0) { true } else {
+      $i = 0,
+      $rest = $body,
+      $body <: some step(source=$body, previous=$previous, remaining=$rest, index=$i, ending=$lineEnding, lastIndex=$last)
+    }
+  }
+}
+
+pattern scanPrologue($directives, $body, $lineEnding) {
+  $container where {
+    if ($directives <: []) {
+      or { $body <: scan(lineEnding=$lineEnding), true }
+    } else {
+      $previous = $body,
+      $i = 0,
+      $last = 0,
+      $directives <: every mark(source=$container, previous=$previous, index=$i, last=$last),
+      $body <: every mark(source=$container, previous=$previous, index=$i, last=$last),
+      if ($last == 0) { true } else {
+        $container <: or {
+          r"__BLOCK_START__"($start),
+          r"__FILE_START__"($start)
+        },
+        $i = 0,
+        $rest = $start,
+        $directives <: some step(source=$container, previous=$previous, remaining=$rest, index=$i, ending=$lineEnding, lastIndex=$last),
+        or {
+          $body <: some step(source=$container, previous=$previous, remaining=$rest, index=$i, ending=$lineEnding, lastIndex=$last),
+          true
+        }
+      }
+    }
+  }
+}
+
+pattern nested($lineEnding) {
+  or {
+    JsFunctionBody(directives=$directives, statements=$body) as $block where {
+      $block <: scanPrologue(directives=$directives, body=$body, lineEnding=$lineEnding)
+    },
+    or {
+      __NESTED_LISTS__
+    } where { $body <: scan(lineEnding=$lineEnding) }
+  }
+}
+
+file(body=$root) where {
+  or {
+    and {
+      $root <: r"(?s)^.*?(\r?\n|\x{2028}|\x{2029}).*$"($firstNewline),
+      $lineEnding = text(string=$firstNewline)
+    },
+    $lineEnding = `__FALLBACK_NEWLINE__`
+  },
+  or {
+    and {
+      $root <: or {
+        JsModule(directives=$directives, items=$top),
+        JsScript(directives=$directives, statements=$top),
+        TsDeclarationModule(directives=$directives, items=$top)
+      },
+      $root <: scanPrologue(directives=$directives, body=$top, lineEnding=$lineEnding)
+    },
+    true
+  },
+  or { $root <: contains and { or { __NESTED_KINDS__ }, nested(lineEnding=$lineEnding) }, true }
+}
