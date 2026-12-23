@@ -1,0 +1,241 @@
+# Architecture: cambista-swap
+
+Version 1.5 - 2026-12-23. English copy of the approved Polish original.
+
+How the system is built. What it has to do is described in the [PRD](prd.md). This version matches PRD 1.6. The layout of the document is a shortened arc42.
+
+## 1. Context and parts of the system
+
+One backend connects the page, the database and three networks.
+
+```mermaid
+flowchart TB
+    user[User]
+    subgraph system[cambista-swap]
+        frontend["Frontend: Angular 21, PrimeNG 21<br/>Cloudflare Pages, static files<br/>asks for the swap state every 5 seconds"]
+        backend["Backend: Python, FastAPI<br/>Render, Frankfurt, one process<br/>API, deposit detection, payouts and refunds"]
+        db[("Database: Postgres<br/>Supabase Free<br/>the whole state of swaps and payouts")]
+    end
+    turnstile["Cloudflare Turnstile<br/>protects the swap and the faucet against bots"]
+    kraken["Kraken<br/>prices of three coins in USD"]
+    alchemy["Alchemy<br/>Ethereum Sepolia, Solana devnet"]
+    mempool["mempool.space<br/>Bitcoin signet, stage 2"]
+    uptime["UptimeRobot<br/>asks /health every 5 minutes"]
+
+    user --> frontend
+    frontend -->|HTTPS, JSON| backend
+    backend -->|SQL through the pooler, session mode| db
+    frontend --> turnstile
+    backend --> turnstile
+    backend --> kraken
+    backend --> alchemy
+    backend --> mempool
+    uptime --> backend
+```
+
+The backend checks the Turnstile token before the faucet sends anything and before a swap is created. Only the backend has the wallet keys, in environment variables. The user's wallet does not connect to the service: the user sends the deposit to the given address on their own. The backend reads the contact address for the "Contact us" link from the `CONTACT_EMAIL` variable and passes it to the frontend through the API, so it is neither in the code nor in the repository.
+
+## 2. Decisions
+
+| Decision | Why |
+|---|---|
+| One process: API and background work together | Fits the free Render plan and needs no queue between services |
+| The whole state in Postgres, no Redis | A restart loses nothing, and a status change, a payout and an event are saved together or not at all |
+| A separate deposit address for every swap | It is clear right away whose deposit it is, with no accounts and no transfer notes |
+| Every network behind the same interface | BTC arrives in stage 2 with no changes to the swap logic |
+| One payment at a time leaves an address | No need to manage transaction numbering (nonce), and the demo has little traffic |
+| An event is a type and data, with no ready text | The frontend builds the text, so it works in Polish and English |
+| Time, networks and prices are passed in from outside | A test plugs in its own and does not wait two hours for a swap to expire |
+
+## 3. Code
+
+### Repository layout
+
+```text
+backend/cambista/
+  domain/      statuses, transitions, amounts, fees, limits
+  services/    operations: create a swap, accept a deposit, pay out, refund
+  chains/      base.py (network interface) + eth, sol, btc, memory
+  prices/      prices from Kraken + a version for tests
+  db/          tables, queries, migrations
+  workers/     background loops
+  api/         endpoints, error codes, rate limit
+  config.py    all values from the PRD and network names
+  main.py      puts everything together and starts it
+  tools/       owner scripts (unstick)
+frontend/      Angular: pages, components, API client, texts in PL and EN
+tests/         scenarios in two modes
+docs/spec/     PRD, this document, user stories
+docs/          test scenarios
+backend/pyproject.toml, uv.lock   dependencies
+.github/workflows/   CI
+render.yaml    deployment configuration
+.env.example   variable names, without values
+AGENTS.md      how the AI works and code rules
+REVIEW.md      review rules after every task
+```
+
+Quality is guarded by Biome (frontend) and by Ruff, Pyright and import-linter (backend). Import-linter checks the rules from the next section. Besides the scenarios there are `domain` tests, one shared set of adapter tests for every network, and a real Postgres wherever locks matter. We also test a lagging node and a restart between saving a transaction and sending it.
+
+### Who may use what
+
+- `domain` imports nothing from the rest of the project. It is pure functions, so its tests take seconds.
+- `services` uses `domain`, `db`, `prices` and the network interface. The names ETH, SOL and BTC do not appear there in any condition. The network interface is in `chains/base.py`, and the price interface in `prices/base.py`. Import-linter forbids `services` from importing specific networks and Kraken.
+- `api` and `workers` only call `services`. They do not change statuses themselves.
+- Only `main.py` knows which networks are turned on. Stage 2 is a new file in `chains/` and an entry in the configuration.
+
+### Network interface
+
+```python
+class ChainAdapter(Protocol):
+    async def check_testnet(self) -> None: ...         # stops the startup when it is not a testnet
+    def is_valid_address(self, address: str) -> bool: ...
+    def deposit_address(self, index: int) -> str: ...  # from the deposit seed, 0 = test wallet
+    def payout_address(self) -> str: ...               # payout wallet
+    async def balance(self, address: str) -> Decimal: ...
+
+    async def find_deposits(self, addresses, cursor) -> tuple[list[Deposit], Cursor]: ...
+    async def deposit_state(self, deposit: Deposit) -> TxState: ...
+
+    async def sign(self, transfer: Transfer) -> SignedTx: ...
+    async def broadcast(self, tx: SignedTx) -> None: ...
+    async def tx_state(self, tx: SignedTx) -> TxState: ...
+
+Deposit(address, tx_hash, amount)
+Transfer(from_index, to_address, amount, deposit)      # from_index None = payout wallet
+SignedTx(tx_hash, raw_tx, chain_data, amount)
+TxState(kind, confirmations)
+
+# TxState.kind:
+#   unknown    the network does not know it, but it may still go through
+#   pending    the network knows it, confirmations are missing (0 = not in a block yet)
+#   confirmed  has as many confirmations as the network configuration requires
+#   reverted   is in a block, but executed with an error
+#   dead       will certainly never go through
+```
+
+- `find_deposits` returns only transfers executed without an error, because a failed transfer is also in a block.
+- `sign` asks the network whether the transfer will go through, and calculates the fee itself. For a refund and for collecting funds it subtracts the fee from the amount, for a payout it does not. It sets the fee 2-3 times higher than the market fee.
+- `broadcast` only sends. Only `tx_state` tells whether a transaction went through. The adapter counts confirmations in its own way: ETH and BTC in blocks, Solana gives 0, and 1 once the level is `finalized`. The rest of the system and the frontend see only x of N.
+- Errors: `ProviderDown` (the provider does not respond), `Rejected` (no funds or the network refused), `AmountBelowFee`.
+
+| Difference | Ethereum | Solana | Bitcoin (stage 2) |
+|---|---|---|---|
+| Finding deposits | consecutive blocks, stepping back when the network replaces a block | the address transaction history since the last known one; a balance change is only a signal; several transfers in one transaction are added up | WebSocket, with reading addresses as a fallback |
+| When `dead` | another transaction with 6 confirmations used its nonce; `reverted` also only after 6 | its blockhash expired at the `finalized` level and it is not in the full history; we check with a margin of blocks, and a read error is never `dead` | another, confirmed transaction spent its funds |
+
+### Tables
+
+| Table | What it holds | Key columns |
+|---|---|---|
+| `swaps` | one swap | `id` (GUID), pair, rate type, `status`, `reason`, amounts, rate, addresses, `deposit_index`, `reserved_amount`, `is_example`, `expires_at`, `watch_until` |
+| `deposits` | every detected deposit | `swap_id`, `tx_hash`, `amount`, `is_main`, `state`, `detected_at`, `confirm_deadline` |
+| `payments` | the intent to send money | `kind`, `swap_id`, `deposit_id`, `asset`, `to_address`, `amount`, `status`, `attempts`, `next_attempt_at`, `confirm_deadline` |
+| `payment_txs` | every signed transaction | `payment_id`, `tx_hash`, `raw_tx`, `chain_data`, `amount`, `state` |
+| `events` | console entries | `id` (increasing), `swap_id`, `type`, `data`, `created_at` |
+| `faucet_claims` | who took coins and when | `ip`, `address`, `asset`, `payment_id`, `created_at` |
+| `chain_state` | state of each network | `asset`, `cursor`, `down_since` |
+
+The database itself guarantees that at most one payout or refund comes out of one deposit, that a payment has at most one transaction, that a swap has at most one payout and one collection of funds, and that the pair `swap_id` and `tx_hash` in `deposits` does not repeat.
+
+The `prices` table holds the last rate of every asset (`asset`, `price_usd`, `updated_at`). A migration inserts initial values, so there is always a rate, and swaps and the form take it only from there.
+
+For `GET /health`, the `health_events` table holds the time of the last event (`code`, `detail`, `last_seen`), one row per code and network: API error codes, swaps with the Failed status and unhandled exceptions. A restart does not clear it, and the response has only codes and networks, without details.
+
+### Names
+
+The same names are used in the database, in the API and in the frontend. The frontend takes its types from OpenAPI.
+
+| Field | Values |
+|---|---|
+| `swaps.status` (order as in the PRD) | `waiting_deposit`, `confirming`, `paying_out`, `completed`, `expired`, `refunding`, `refunded`, `failed` |
+| `swaps.reason` | `wrong_amount`, `late_deposit`, `below_fee`, `no_confirmations`, `payment_failed` |
+| `payments.kind` | `payout`, `refund`, `faucet`, `example_deposit`, `sweep` |
+| `payments.status` | `queued`, `sent`, `retry_wait`, `confirmed`, `failed` |
+| `events.type` | one list in `domain`, in the order from FR-14 |
+| `deposits.state`, `payment_txs.state` | values of `TxState.kind` |
+
+### Background loops
+
+| Loop | How often | What it does |
+|---|---|---|
+| Deposits, separate for every network | every 5 seconds | finds deposits, counts confirmations, and at the end checks deadlines and the collection of funds |
+| Payments, separate for every network | every 5 seconds | signs, sends, checks and retries |
+| Prices | every 60 seconds | fetches prices from Kraken and saves them in the `prices` table |
+
+The whole backend is async. We call blocking libraries in a separate thread, so that they do not stop the API. Every loop catches errors, has timeouts on network calls and records that it is alive; `GET /health` shows a loop that has stopped. A loop that crashed starts again. The database has `lock_timeout` and `statement_timeout`.
+
+## 4. Swap flow
+
+Every swap ends with a payout, a refund, expiry or an error.
+
+```mermaid
+stateDiagram-v2
+    state "Waiting for deposit" as waiting
+    state "Waiting for confirmations" as confirming
+    state "Payout in progress" as payout
+    state "Completed" as completed
+    state "Expired" as expired
+    state "Refund in progress" as refunding
+    state "Refunded" as refunded
+    state "Failed" as failed
+
+    [*] --> waiting
+    waiting --> confirming: amount matches
+    confirming --> payout: deposit confirmed
+    payout --> completed: payout confirmed
+    waiting --> expired: 2 h with no deposit
+    waiting --> refunding: wrong amount
+    expired --> refunding: deposit after the deadline
+    confirming --> refunding: new deposit replaces a lost one, wrong amount (FR-18)
+    refunding --> confirming: new deposit replaces a lost one, amount matches (FR-18)
+    refunding --> refunded: refund confirmed
+    confirming --> failed: 24 h with no confirmations
+    payout --> failed: failed payout
+    refunding --> failed: failed refund, deposit below the fee or 24 h with no confirmations
+```
+
+Final statuses: Completed, Expired, Refunded, Failed.
+
+### Status change
+
+- All transitions are in `domain`. Any other transition raises an exception.
+- A status change and every event start with locking the swap row (`SELECT ... FOR UPDATE`) and checking the status again. A payment is created in the same database transaction. `services` opens the database transaction; functions from `db` get a connection and do not commit on their own. While a lock is held there are no network calls: we ask the network before the lock, and after it we check the status once more. We always take locks in this order: `chain_state`, swap, payment.
+- A new deposit takes the place of the main one (`is_main`) only when the network, asked at that moment, returns `unknown` or `dead` for the main one. A swap that has already expired still goes to a refund.
+
+### Creating a swap
+
+A swap, the faucet and the example swap first lock the asset row in `chain_state`, calculate the free funds and only then save themselves. This way two requests at once will not spend the same money.
+
+Free funds are 90% of the balance minus the sum of `reserved_amount` and minus open faucet payments. Once the rate is set, the reservation gets the actual payout amount, and in a final status 0.
+
+`GET /wallets` shows free funds from the same formula, but locks nothing. We keep the balances for the page in memory for a minute, so the number of visitors does not increase the number of requests to network providers. A decision about a new swap always asks for the balance again.
+
+The test wallet is the first address (index 0) from the deposit seed, separate for ETH and SOL. Swaps get indexes from 1, so deposit finding and fund collection do not touch it. An example swap is a normal swap, and its deposit is an `example_deposit` payment from the ETH test wallet. It is created together with the swap, as long as the test wallet balance minus open example deposits is enough for the amount and the fee.
+
+### Sending money
+
+A payout, a refund, the faucet, an example deposit and a collection of funds all go the same way:
+
+1. The loop takes the oldest payment that is ready to send from `payments` and signs the transaction. A payment waiting for `next_attempt_at` does not block others; payouts and refunds go before the faucet.
+2. It locks the payment row, checks that the payment has no transaction yet, saves it in `payment_txs` and only then sends it.
+3. It asks the network about every open transaction, also after a restart. `unknown` and `pending` are sent again unchanged, `confirmed` closes it.
+
+Rules that must not be broken:
+
+- **One at a time.** The next payment from the same address starts when nothing from the previous one is waiting to get into a block. The nonce is always the next free one according to the network. A stuck ETH or BTC transaction holds back the next ones. As long as the transaction of a `failed` payment is waiting to get into a block, `GET /health` returns `QUEUE_STUCK` with the network. The owner replaces it with the local `tools/unstick` script, which saves nothing to the database.
+- **One payment, one transaction.** We never sign a second one, so the same payment will not go out twice.
+- **Before signing**, `sign` checks that the transfer will go through. When it will not, nothing is created, and the payment waits until `next_attempt_at`: 1, 10 and 60 minutes. Then `failed`.
+- **After signing** we send the same transaction on every loop pass until it is `confirmed`. `reverted`, `dead`, `Rejected` or an hour without confirmation (`confirm_deadline`) give `failed`. An "already known" kind of response is checked with `tx_state`, it is not a failure.
+- **After a `failed` payment** the system sends nothing for it (FR-29). Before a manual payout the owner checks in the explorer that the transaction did not go through.
+- **Fund collection** takes the whole balance of the address of a `completed` swap, once `watch_until` has passed and no deposit is waiting for confirmation or refund. It skips addresses where a refund failed.
+
+### Deadlines and outages
+
+- We check deadlines only at the end of a read that reached the last block, and compare them with the time that read started. After a break we first catch up on deposits, and only then close swaps.
+- We save `cursor` together with the found deposits, in one database transaction.
+- `ProviderDown` records `down_since`. When the network comes back, `confirm_deadline` and `next_attempt_at` of that network are moved by the outage time. An outage does not block the application startup.
+
+### Two copies at once
+
+During a deployment the old and the new copy run side by side for a while. So that both do not send money at once, the loops, except prices, start with a delay of `WORKERS_START_DELAY_SECONDS`: 180 on Render (set in `render.yaml`), 0 locally and in tests. The API works right away. Migrations must not break the old copy, and each copy has at most 6 database connections, because Supabase Free allows 15 by default. We connect to Supabase through the pooler in session mode.
