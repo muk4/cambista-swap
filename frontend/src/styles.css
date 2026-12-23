@@ -27,6 +27,18 @@ app-swap-form .p-togglebutton {
   font-weight: 600;
 }
 
+.text-link {
+  color: var(--action);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  text-underline-offset: 0.1875rem;
+}
+
+.text-link:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
 .primary {
   display: inline-block;
   padding: 0.8125rem 1.25rem;

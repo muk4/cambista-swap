@@ -52,7 +52,10 @@
       [attr.aria-describedby]="errors().network ? 'network-error' : null"
       (change)="confirm(confirmation.checked)"
     />
-    <label for="network-confirmed">{{ order.confirmNetwork(networks[deposit()].name) }}</label>
+    <div>
+      <label for="network-confirmed">{{ order.confirmNetwork(networks[deposit()].name) }}</label>
+      <a class="text-link" href="/how-it-works#test-network" routerLink="/how-it-works" fragment="test-network" target="_blank">{{ order.howToSet }}</a>
+    </div>
   </div>
   @if (errors().network) {
     <p class="error indented" id="network-error" role="alert">{{ order.confirmationMissing }}</p>

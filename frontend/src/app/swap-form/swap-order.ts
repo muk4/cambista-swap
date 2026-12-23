@@ -14,7 +14,7 @@ import {
   viewChild,
 } from "@angular/core";
 import { takeUntilDestroyed, toObservable } from "@angular/core/rxjs-interop";
-import { Router } from "@angular/router";
+import { Router, RouterLink } from "@angular/router";
 import { concatMap, defaultIfEmpty, EMPTY, filter, type Observable, of, takeUntil, throwError, timeout } from "rxjs";
 import { type components, offer } from "../api/schema";
 import { config } from "../config";
@@ -55,7 +55,7 @@ function refusalFrom(body: Partial<ErrorBody> | null): Refusal {
 
 @Component({
   selector: "app-swap-order",
-  imports: [Turnstile],
+  imports: [RouterLink, Turnstile],
   templateUrl: "./swap-order.html",
   styleUrls: ["./fields.css", "./swap-order.css"],
 })
