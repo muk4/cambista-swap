@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 OFFER = Offer(
-    assets=(Asset("ETH", 18), Asset("SOL", 9)),
+    assets=(Asset("ETH", 18, "Ethereum", "Ethereum Sepolia"), Asset("SOL", 9, "Solana", "Solana devnet")),
     fees={RateType.FLOATING: Decimal("0.03"), RateType.FIXED: Decimal("0.04")},
     minimum_usd=Decimal(2),
     maximum_usd=Decimal(50),
@@ -19,6 +19,7 @@ OFFER = Offer(
     start_digits=2,
     limit_digits=4,
     amount_format=AmountFormat(whole_digits=20, fraction_digits=18),
+    deposit_tolerance=Decimal("0.02"),
 )
 
 
@@ -39,6 +40,12 @@ class Config:
     price_refresh_seconds: float = 60
     price_timeout_seconds: float = 10
     loop_restart_delay_seconds: float = 5
+    deposit_window_seconds: float = 7200
+    memory_networks: bool = False
+    turnstile_url: str = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+    turnstile_secret_key: str = field(default="", repr=False)
+    bot_check_timeout_seconds: float = 5
+    max_request_body_bytes: int = 4096
 
 
 def load_config(environment: Mapping[str, str]) -> Config:
@@ -48,4 +55,9 @@ def load_config(environment: Mapping[str, str]) -> Config:
         message = "DATABASE_URL is not set"
         raise ValueError(message)
 
-    return Config(database_url=database_url, frontend_origin=environment.get("FRONTEND_ORIGIN") or Config.frontend_origin)
+    return Config(
+        database_url=database_url,
+        frontend_origin=environment.get("FRONTEND_ORIGIN") or Config.frontend_origin,
+        memory_networks=environment.get("MEMORY_NETWORKS") == "true",
+        turnstile_secret_key=environment.get("TURNSTILE_SECRET_KEY") or "",
+    )

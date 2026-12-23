@@ -7,7 +7,7 @@ describe("swap form quote", () => {
   useFakeClock();
 
   it("starts with ETH to SOL and the amount the server gives for about 8 USD", async () => {
-    const form = openForm("en-US");
+    const form = await openForm("en-US");
     const first = await form.question();
 
     expect(first.request.params.toString()).toBe("deposit_asset=ETH&payout_asset=SOL&rate_type=floating");
@@ -63,7 +63,7 @@ describe("swap form waiting", () => {
   });
 
   it("shows the server notice while there is no answer and recovers on its own", async () => {
-    const form = openForm("en-US");
+    const form = await openForm("en-US");
 
     form.health().flush("OK");
     (await form.question()).error(new ProgressEvent("error"));
@@ -200,7 +200,7 @@ describe("swap form refusal without limits", () => {
   useFakeClock();
 
   it("never writes empty limits, and keeps the ones it already knows", async () => {
-    const form = openForm("en-US");
+    const form = await openForm("en-US");
 
     await form.question();
 

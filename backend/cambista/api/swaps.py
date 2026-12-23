@@ -1,0 +1,90 @@
+from datetime import datetime
+from decimal import Decimal
+from typing import TYPE_CHECKING, Annotated
+
+from fastapi import APIRouter, Query, status
+from pydantic import BaseModel, Field
+
+from cambista.api.errors import ErrorCode, error_responses
+from cambista.api.offered import amount_shape, asset_choices
+from cambista.domain.amounts import plain
+from cambista.domain.events import EventType
+from cambista.domain.fees import RateType
+from cambista.domain.quote import QuoteRequest
+from cambista.domain.swap import SwapRequest, SwapStatus
+
+if TYPE_CHECKING:
+    from cambista.domain.offer import Offer
+    from cambista.services.swaps import Swaps, SwapView
+
+LARGEST_EVENT_ID = 2**63 - 1
+
+
+class EventBody(BaseModel):
+    id: int
+    type: EventType
+    data: dict[str, str]
+    created_at: datetime
+
+
+def swaps_router(swaps: Swaps, offer: Offer, max_body_bytes: int) -> APIRouter:
+    router = APIRouter()
+    offered = asset_choices(offer)
+
+    class NewSwapBody(BaseModel):
+        deposit_asset: Annotated[str, Field(json_schema_extra=offered)]
+        payout_asset: Annotated[str, Field(json_schema_extra=offered)]
+        rate_type: RateType
+        amount: Annotated[str, Field(pattern=amount_shape(offer.amount_format))]
+        payout_address: str
+        refund_address: str
+        turnstile_token: str = ""
+
+    class SwapBody(BaseModel):
+        id: str
+        status: SwapStatus
+        deposit_asset: Annotated[str, Field(json_schema_extra=offered)]
+        payout_asset: Annotated[str, Field(json_schema_extra=offered)]
+        rate_type: RateType
+        deposit_amount: str
+        payout_amount: str
+        deposit_address: str
+        seconds_left: int
+
+    def body(view: SwapView) -> SwapBody:
+        swap = view.swap
+
+        return SwapBody(
+            id=str(swap.id),
+            status=swap.status,
+            deposit_asset=swap.deposit_asset,
+            payout_asset=swap.payout_asset,
+            rate_type=swap.rate_type,
+            deposit_amount=plain(swap.deposit_amount),
+            payout_amount=plain(view.payout_amount),
+            deposit_address=swap.deposit_address,
+            seconds_left=view.seconds_left,
+        )
+
+    @router.post(
+        "/swaps",
+        status_code=status.HTTP_201_CREATED,
+        responses=error_responses(ErrorCode.VALIDATION, ErrorCode.BOT_CHECK, ErrorCode.PROVIDER_DOWN),
+        max_body_size=max_body_bytes,
+    )
+    async def post_swap(new: NewSwapBody) -> SwapBody:
+        quote = QuoteRequest(new.deposit_asset, new.payout_asset, new.rate_type, Decimal(new.amount))
+
+        return body(await swaps.create(SwapRequest(quote, new.payout_address, new.refund_address), new.turnstile_token))
+
+    @router.get("/swaps/{guid}", responses=error_responses(ErrorCode.NOT_FOUND))
+    async def get_swap(guid: str) -> SwapBody:
+        return body(await swaps.read(guid))
+
+    @router.get("/swaps/{guid}/events", responses=error_responses(ErrorCode.NOT_FOUND, ErrorCode.VALIDATION))
+    async def get_events(guid: str, after: Annotated[int, Query(ge=0, le=LARGEST_EVENT_ID)] = 0) -> list[EventBody]:
+        return [
+            EventBody(id=event.id, type=event.type, data=dict(event.data), created_at=event.created_at) for event in await swaps.events(guid, after)
+        ]
+
+    return router

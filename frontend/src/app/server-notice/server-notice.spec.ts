@@ -16,7 +16,7 @@ describe("server notice", () => {
   useFakeClock();
 
   it("is not shown when the server answers quickly", async () => {
-    const { page, wait } = openApp("en-US");
+    const { page, wait } = await openApp("en-US");
 
     healthRequest().flush("OK");
     await wait(config.serverStartingNoticeAfterMs);
@@ -25,7 +25,7 @@ describe("server notice", () => {
   });
 
   it("is shown in the chosen language while there is no answer, until there is one", async () => {
-    const { fixture, page, wait } = openApp("en-US");
+    const { fixture, page, wait } = await openApp("en-US");
     const request = healthRequest();
 
     await wait(config.serverStartingNoticeAfterMs);
@@ -41,7 +41,7 @@ describe("server notice", () => {
   });
 
   it("goes away on its own once a later request succeeds", async () => {
-    const { page, wait } = openApp("en-US");
+    const { page, wait } = await openApp("en-US");
 
     healthRequest().error(new ProgressEvent("error"));
     await wait(0);
@@ -57,7 +57,7 @@ describe("server notice", () => {
   });
 
   it("announces the notice through a live region that exists before the text does", async () => {
-    const { page, wait } = openApp("en-US");
+    const { page, wait } = await openApp("en-US");
     const region = page.querySelector('[role="status"]');
 
     expect(region?.textContent?.trim()).toBe("");
@@ -68,7 +68,7 @@ describe("server notice", () => {
   });
 
   it("asks again when a request hangs", async () => {
-    const { wait } = openApp("en-US");
+    const { wait } = await openApp("en-US");
     const hanging = healthRequest();
 
     await wait(config.serverRequestTimeoutMs + config.serverRetryDelayMs);

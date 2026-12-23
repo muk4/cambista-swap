@@ -7,6 +7,8 @@
   --edge: #cbd5e1;
   --surface: #f1f5f9;
   --brand: #059669;
+  --action: #047857;
+  --caution: #9a3412;
   --field-edge: #7c8aa0;
   --danger: #b91c1c;
   --danger-edge: #dc2626;
@@ -23,4 +25,29 @@ app-swap-form .p-togglebutton {
   min-height: 3.25rem;
   font-size: 0.875rem;
   font-weight: 600;
+}
+
+.primary {
+  display: inline-block;
+  padding: 0.8125rem 1.25rem;
+  border: 0;
+  border-radius: 0.375rem;
+  background: var(--action);
+  color: #fff;
+  font: inherit;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.primary:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+.primary:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
 }

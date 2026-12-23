@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 import pytest
 
 from cambista.config import load_config
@@ -26,3 +28,25 @@ def test_printing_the_configuration_does_not_show_the_database_password() -> Non
 
 def test_prices_are_refreshed_every_60_seconds() -> None:
     assert load_config({"DATABASE_URL": DATABASE_URL}).price_refresh_seconds == 60
+
+
+def test_the_turnstile_secret_comes_from_the_environment_and_is_not_printed() -> None:
+    config = load_config({"DATABASE_URL": DATABASE_URL, "TURNSTILE_SECRET_KEY": "made-up-secret"})
+
+    assert config.turnstile_secret_key == "made-up-secret"  # noqa: S105 - made up for this test, opens nothing
+    assert "made-up-secret" not in repr(config)
+
+
+@pytest.mark.parametrize(("switch", "on"), [("true", True), ("", False), ("1", False), ("false", False), ("True", False)])
+def test_in_memory_networks_need_the_exact_switch(switch: str, on: bool) -> None:  # noqa: FBT001 - a test case value
+    assert load_config({"DATABASE_URL": DATABASE_URL, "MEMORY_NETWORKS": switch}).memory_networks is on
+
+
+def test_in_memory_networks_are_off_without_the_switch() -> None:
+    assert not load_config({"DATABASE_URL": DATABASE_URL}).memory_networks
+
+
+def test_there_are_2_hours_to_deposit_within_2_percent() -> None:
+    config = load_config({"DATABASE_URL": DATABASE_URL})
+
+    assert (config.deposit_window_seconds, config.offer.deposit_tolerance) == (7200, Decimal("0.02"))

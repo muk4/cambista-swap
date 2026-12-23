@@ -13,7 +13,7 @@ describe("ServerStatus", () => {
   useFakeClock();
 
   it("leaves no retry waiting once the app is gone", async () => {
-    openApp("en-US");
+    await openApp("en-US");
     TestBed.inject(HttpTestingController).expectOne(healthUrl).error(new ProgressEvent("error"));
 
     TestBed.resetTestingModule();
@@ -23,7 +23,7 @@ describe("ServerStatus", () => {
   });
 
   it("drops the request and the notice timer once the app is gone", async () => {
-    openApp("en-US");
+    await openApp("en-US");
     const status = TestBed.inject(ServerStatus);
     const request = TestBed.inject(HttpTestingController).expectOne(healthUrl);
 

@@ -20,6 +20,7 @@ class Offer:
     start_digits: int
     limit_digits: int
     amount_format: AmountFormat
+    deposit_tolerance: Decimal
 
     def find(self, code: str) -> Asset | None:
         return next((asset for asset in self.assets if asset.code == code), None)

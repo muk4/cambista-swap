@@ -5,3 +5,5 @@ from dataclasses import dataclass
 class Asset:
     code: str
     decimals: int
+    chain: str
+    network: str

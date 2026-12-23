@@ -21,7 +21,7 @@
     }
   </select>
 </div>
-<p id="amount-limits" [class.rejected]="isRejected()">{{ limits() }}</p>
+<p id="amount-limits" [class.rejected]="isRejected()" [attr.role]="isRejected() ? 'alert' : null">{{ limits() }}</p>
 
 <label for="payout">{{ form.youGet }}</label>
 <div class="row">
@@ -45,3 +45,5 @@
   [ngModel]="rateType()"
   (ngModelChange)="rateType.set($event)"
 />
+
+<app-swap-order [deposit]="deposit()" [payout]="payout()" [rateType]="rateType()" [amount]="amount()" (amountRefused)="isRefused.set(true)" />

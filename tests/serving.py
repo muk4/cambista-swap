@@ -5,8 +5,9 @@ from typing import TYPE_CHECKING
 
 from httpx import ASGITransport, AsyncClient
 
+from cambista.bot_check.memory import MemoryBotCheck
 from cambista.db.database import MIGRATIONS_DIRECTORY
-from cambista.main import create_app
+from cambista.main import Outside, create_app, memory_networks
 from cambista.prices.memory import MemoryPrices
 
 if TYPE_CHECKING:
@@ -17,13 +18,23 @@ if TYPE_CHECKING:
     from cambista.prices.base import PriceSource
 
 PATIENCE_SECONDS = 15
+PRICES = {"BTC": Decimal(50000), "ETH": Decimal(1600), "SOL": Decimal(80)}
+
+
+def outside_world(prices: PriceSource | None = None) -> Outside:
+    return Outside(prices or MemoryPrices(PRICES), MemoryBotCheck("good-token"), memory_networks())
 
 
 @asynccontextmanager
-async def serving(config: Config, migrations: Path | None = None, prices: PriceSource | None = None) -> AsyncGenerator[AsyncClient]:
+async def serving(
+    config: Config,
+    migrations: Path | None = None,
+    prices: PriceSource | None = None,
+    outside: Outside | None = None,
+) -> AsyncGenerator[AsyncClient]:
     stop_requests: list[str] = []
-    source = prices or MemoryPrices({"BTC": Decimal(50000), "ETH": Decimal(1600), "SOL": Decimal(80)})
-    app = create_app(config, source, migrations or MIGRATIONS_DIRECTORY, lambda: stop_requests.append("stop"))
+    world = outside or outside_world(prices)
+    app = create_app(config, world, migrations or MIGRATIONS_DIRECTORY, lambda: stop_requests.append("stop"))
 
     async with app.router.lifespan_context(app), AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         yield client

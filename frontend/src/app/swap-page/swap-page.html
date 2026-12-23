@@ -1,0 +1,33 @@
+@let page = texts.current().swapPage;
+@if (isMissing()) {
+  <h1 class="missing">{{ page.missing.title }}</h1>
+  <p>{{ page.missing.advice }}</p>
+  <a class="primary" href="/" routerLink="/">{{ page.missing.newSwap }}</a>
+} @else if (found(); as found) {
+  @let swap = found.swap;
+  @let isWaiting = swap.status === "waiting_deposit";
+  <div class="summary">
+    <p class="pair">{{ swap.deposit_amount }} {{ swap.deposit_asset }} <span aria-hidden="true">→</span><span class="visually-hidden">{{ page.to }}</span> {{ payoutText() }} {{ swap.payout_asset }}</p>
+    @if (isWaiting) {
+      <p class="time-left">{{ page.expiresIn(timeLeft()) }}</p>
+    }
+  </div>
+  <app-steps [status]="swap.status" />
+  @if (isWaiting) {
+    <p class="warning">{{ page.realCoins(swap.deposit_asset) }}</p>
+    <h1>{{ page.send.before }} <strong>{{ swap.deposit_amount }}</strong> {{ swap.deposit_asset }} {{ page.send.after }}</h1>
+    <p class="tolerance">{{ page.tolerance(tolerance) }}</p>
+    <dl>
+      <div class="deposit-amount">
+        <dt>{{ page.amount }}</dt>
+        <dd>{{ swap.deposit_amount }} {{ swap.deposit_asset }}</dd>
+      </div>
+      <div class="deposit-address">
+        <dt>{{ page.address(networks[swap.deposit_asset].name) }}</dt>
+        <dd>{{ swap.deposit_address }}</dd>
+      </div>
+    </dl>
+  }
+  <app-event-log [events]="found.events" [isLive]="found.isLive" />
+}
+<app-server-notice />

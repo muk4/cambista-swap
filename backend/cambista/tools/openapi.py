@@ -1,9 +1,10 @@
 import json
 import sys
 
+from cambista.bot_check.memory import MemoryBotCheck
 from cambista.config import Config
 from cambista.domain.amounts import plain
-from cambista.main import create_app
+from cambista.main import Outside, create_app
 from cambista.prices.memory import MemoryPrices
 
 
@@ -12,9 +13,12 @@ def describe(config: Config) -> str:
         "assets": [asset.code for asset in config.offer.assets],
         "feePercent": {rate_type.value: plain(fee * 100) for rate_type, fee in config.offer.fees.items()},
         "amountDigits": {"whole": config.offer.amount_format.whole_digits, "fraction": config.offer.amount_format.fraction_digits},
+        "networks": {asset.code: {"chain": asset.chain, "name": asset.network} for asset in config.offer.assets},
+        "tolerancePercent": plain(config.offer.deposit_tolerance * 100),
     }
+    outside = Outside(MemoryPrices({}), MemoryBotCheck(""))
 
-    return json.dumps({"schema": create_app(config, MemoryPrices({})).openapi(), "offer": offer})
+    return json.dumps({"schema": create_app(config, outside).openapi(), "offer": offer})
 
 
 if __name__ == "__main__":

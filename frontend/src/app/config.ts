@@ -1,4 +1,5 @@
 declare const BACKEND_URL: string;
+declare const TURNSTILE_SITE_KEY: string;
 
 export const config = {
   backendUrl: BACKEND_URL,
@@ -7,4 +8,9 @@ export const config = {
   serverRequestTimeoutMs: 30_000,
   quoteRefreshMs: 60_000,
   payoutShownDigits: 6,
+  swapRefreshMs: 5000,
+  addressMaxLength: 128,
+  turnstileTimeoutMs: 30_000,
+  turnstileSiteKey: TURNSTILE_SITE_KEY,
+  turnstileScriptUrl: "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit",
 };
