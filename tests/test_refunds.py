@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from dataclasses import replace
 from decimal import Decimal
 from typing import TYPE_CHECKING
@@ -193,7 +194,7 @@ async def test_a_crash_while_saving_never_leaves_half_a_refund(stage: Stage, tab
     assert await stage.log(swap) == STORY
 
 
-async def test_two_copies_doing_everything_at_once_refund_once(stage: Stage) -> None:
+async def test_two_copies_doing_everything_at_once_refund_once(stage: Stage, caplog: pytest.LogCaptureFixture) -> None:
     networks = [InterferingNetwork(stage.networks["ETH"]) for _ in range(2)]
 
     for call in CALLS:
@@ -210,6 +211,7 @@ async def test_two_copies_doing_everything_at_once_refund_once(stage: Stage) -> 
         await asyncio.gather(old.work(), new.work())
 
     assert [network.calls.count("sign") for network in networks] == [1, 1]
+    assert [record for record in caplog.records if record.levelno >= logging.ERROR] == []
     await assert_refunded_once(stage, swap)
     assert await stage.log(swap) == STORY
 
@@ -357,15 +359,23 @@ async def test_a_refund_that_cannot_be_signed_is_tried_again_and_holds_nothing_b
     assert (await stage.status(refused), stage.refunded(refused)) == ("refunded", ["0.4999"])
 
 
-@pytest.mark.parametrize("status", ["failed", "paying_out", "completed"])
-async def test_a_swap_that_is_no_longer_refunding_is_not_refunded(stage: Stage, status: str) -> None:
+@pytest.mark.parametrize(
+    "change",
+    [
+        "UPDATE swaps SET status = 'failed'",
+        "UPDATE swaps SET status = 'paying_out'",
+        "UPDATE swaps SET status = 'completed'",
+        "UPDATE payments SET status = 'failed'",
+    ],
+)
+async def test_a_refund_that_stopped_being_due_during_the_signing_is_not_sent(stage: Stage, change: str) -> None:
     network = InterferingNetwork(stage.networks["ETH"])
 
-    async def move_the_swap() -> None:
+    async def stop_the_refund() -> None:
         async with session(stage.database_url) as owner:
-            await owner.execute("UPDATE swaps SET status = $1", status)
+            await owner.execute(change)
 
-    network.after["sign"] = move_the_swap
+    network.after["sign"] = stop_the_refund
 
     async with stage.copy(ETH=network) as copy:
         swap = await stage.queue_refund(copy)
