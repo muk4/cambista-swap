@@ -28,6 +28,7 @@ ETH_TO_SOL = {
     "refund_address": REFUND_ETH,
     "turnstile_token": GOOD_TOKEN,
 }
+SOL_TO_ETH = {"deposit_asset": "SOL", "payout_asset": "ETH", "amount": "0.1", "payout_address": REFUND_ETH, "refund_address": PAYOUT_SOL}
 DOUBLE_ETH = {**PRICES, "ETH": Decimal(3200)}
 
 

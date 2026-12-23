@@ -6,7 +6,7 @@ import asyncpg
 import pytest
 from database_session import session
 from interfering_network import InterferingNetwork
-from swapping import PAYOUT_SOL, REFUND_ETH
+from swapping import SOL_TO_ETH
 
 from cambista.chains.base import TxKind, TxState
 from cambista.config import OFFER, Config
@@ -74,7 +74,7 @@ async def test_a_correct_deposit_leads_to_a_payout_in_the_other_coin(stage: Stag
 
 
 async def test_the_other_direction_counts_the_payout_confirmations(stage: Stage) -> None:
-    swap = await stage.create(deposit_asset="SOL", payout_asset="ETH", amount="0.1", payout_address=REFUND_ETH, refund_address=PAYOUT_SOL)
+    swap = await stage.create(**SOL_TO_ETH)
     stage.deposit(swap)
 
     async with stage.copy() as copy:
@@ -218,6 +218,28 @@ async def test_a_lagging_node_never_takes_confirmations_back(stage: Stage) -> No
 
     assert (await stage.read(swap))["confirmations"] == {"count": 3, "required": 6}
     assert (await stage.log(swap))[-1] == "confirmations 3 deposit 6"
+
+
+async def test_a_deposit_that_cannot_be_checked_does_not_hold_back_the_others(stage: Stage) -> None:
+    network = InterferingNetwork(stage.networks["ETH"])
+    unchecked, checked = await stage.create(), await stage.create()
+    stage.deposit(unchecked)
+    stage.deposit(checked)
+    stage.networks["ETH"].mine(6)
+
+    async def fail_once() -> None:
+        network.before.clear()
+        message = "the provider is down"
+        raise ConnectionError(message)
+
+    network.before["deposit_state"] = fail_once
+
+    async with stage.copy(ETH=network) as copy:
+        await copy.find_deposits()
+        assert (await stage.status(unchecked), await stage.status(checked)) == ("confirming", "paying_out")
+
+        await copy.find_deposits()
+        assert await stage.status(unchecked) == "paying_out"
 
 
 async def test_a_deposit_to_a_swap_created_during_the_read_is_found_by_the_next_one(stage: Stage) -> None:

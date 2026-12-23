@@ -7,12 +7,14 @@ import asyncpg
 import pytest
 from database_session import session
 from interfering_network import Crash, InterferingNetwork
-from swapping import ETH_TO_SOL, PAYOUT_SOL, REFUND_ETH
+from swapping import ETH_TO_SOL, PAYOUT_SOL, REFUND_ETH, SOL_TO_ETH
 
 from cambista.chains.base import RejectedError, TxKind, TxState
 from cambista.config import Config
+from cambista.db.payments import read_last_tx_id
 
 if TYPE_CHECKING:
+    from asyncpg.pool import PoolConnectionProxy
     from interfering_network import Interference
     from stage import Copy, Stage
 
@@ -20,6 +22,13 @@ pytestmark = pytest.mark.anyio
 
 OTHER_SOL = "Vote111111111111111111111111111111111111111"
 TXS = "SELECT count(*) FROM payment_txs"
+SAVE_A_TX_OF_THE_FIRST_PAYMENT = """
+    INSERT INTO payment_txs (payment_id, tx_hash, raw_tx, chain_data, amount, state, confirmations)
+    SELECT id, 'the first', '', '{}', amount, 'unknown', 0 FROM payments ORDER BY id LIMIT 1
+"""
+IS_ANOTHER_SESSION_WAITING_FOR_THIS_ONE = """
+    SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))
+"""
 
 
 async def crash() -> None:
@@ -279,6 +288,35 @@ async def test_the_next_payout_waits_until_the_previous_one_is_in_a_block(stage:
         assert (await stage.status(first), stage.paid_out(second)) == ("completed", ["0.194"])
 
 
+async def test_the_next_payout_goes_out_before_the_previous_one_has_all_its_confirmations(stage: Stage) -> None:
+    async with stage.copy() as copy:
+        first = await stage.queue_payout(copy, **SOL_TO_ETH)
+        await stage.queue_payout(copy, **SOL_TO_ETH)
+        await copy.pay_out("ETH")
+        await copy.pay_out("ETH")
+        assert len(stage.networks["ETH"].received(REFUND_ETH)) == 1
+
+        stage.networks["ETH"].mine()
+        await copy.pay_out("ETH")
+
+    assert len(stage.networks["ETH"].received(REFUND_ETH)) == 2
+    assert (await stage.read(first))["confirmations"] == {"count": 1, "required": 6}
+
+
+async def test_a_lagging_node_never_takes_payout_confirmations_back(stage: Stage) -> None:
+    async with stage.copy() as copy:
+        swap = await stage.queue_payout(copy, **SOL_TO_ETH)
+        await copy.pay_out("ETH")
+        stage.networks["ETH"].mine(3)
+        await copy.pay_out("ETH")
+        (tx_hash,) = stage.networks["ETH"].received(REFUND_ETH)
+        stage.networks["ETH"].forced_states[tx_hash] = TxState(TxKind.PENDING, 1)
+        await copy.pay_out("ETH")
+
+    assert (await stage.read(swap))["confirmations"] == {"count": 3, "required": 6}
+    assert (await stage.log(swap))[-1] == "confirmations 3 payout 6"
+
+
 async def test_the_next_payout_waits_while_the_network_does_not_say_what_happened_to_the_previous_one(stage: Stage) -> None:
     network = InterferingNetwork(stage.networks["SOL"])
 
@@ -323,6 +361,56 @@ async def test_a_copy_that_signed_while_another_one_was_sending_throws_its_trans
         await stage.finish(slow)
 
     assert (stage.paid_out(first), stage.paid_out(second)) == (["0.194"], ["0.194"])
+
+
+async def test_a_copy_waits_for_another_one_that_is_saving_a_transaction_and_then_throws_its_own_away(stage: Stage) -> None:
+    stage.networks["SOL"].refused_addresses.add(PAYOUT_SOL)
+
+    async with stage.copy() as copy, session(stage.database_url) as other:
+        await stage.queue_payout(copy)
+        second = await stage.queue_payout(copy, payout_address=OTHER_SOL)
+
+        async with other.transaction():
+            await other.execute("SELECT cursor FROM chain_state WHERE asset = 'SOL' FOR UPDATE")
+            await other.execute(SAVE_A_TX_OF_THE_FIRST_PAYMENT)
+            await other.execute("UPDATE payments SET status = 'sent' WHERE id = (SELECT min(id) FROM payments)")
+            paying = asyncio.create_task(copy.pay_out())
+
+            async with asyncio.timeout(10):
+                while not paying.done() and not await other.fetchval(IS_ANOTHER_SESSION_WAITING_FOR_THIS_ONE):
+                    pass
+
+        await paying
+
+    assert await tx_hashes(stage) == ["the first"]
+    assert stage.paid_out(second) == []
+
+
+async def test_a_copy_reads_its_ledger_from_one_moment(stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None:
+    network = InterferingNetwork(stage.networks["SOL"])
+
+    async def refuse_the_first_payment() -> None:
+        network.before.clear()
+        message = "this node refuses the first payment"
+        raise RejectedError(message)
+
+    network.before["sign"] = refuse_the_first_payment
+
+    async with stage.copy() as other, stage.copy(SOL=network) as slow:
+        first = await stage.queue_payout(other)
+        second = await stage.queue_payout(other, payout_address=OTHER_SOL)
+
+        async def pay_the_first_one_and_read(connection: PoolConnectionProxy, asset: str) -> int | None:
+            monkeypatch.undo()
+            await other.pay_out()
+
+            return await read_last_tx_id(connection, asset)
+
+        monkeypatch.setattr("cambista.db.payments.read_last_tx_id", pay_the_first_one_and_read)
+        await slow.pay_out()
+
+    assert network.calls == ["sign", "sign"]
+    assert (stage.paid_out(first), stage.paid_out(second)) == (["0.194"], [])
 
 
 async def test_a_payout_that_cannot_be_signed_does_not_hold_back_the_others_and_is_tried_again(stage: Stage) -> None:
@@ -481,10 +569,8 @@ async def test_the_database_refuses_a_payout_without_its_swap_or_deposit(stage: 
 
 
 async def test_payouts_of_two_networks_do_not_wait_for_each_other(stage: Stage) -> None:
-    other_way = {"deposit_asset": "SOL", "payout_asset": "ETH", "amount": "0.1", "payout_address": REFUND_ETH, "refund_address": PAYOUT_SOL}
-
     async with stage.copy() as copy:
-        to_sol, to_eth = await stage.queue_payout(copy, **ETH_TO_SOL), await stage.queue_payout(copy, **other_way)
+        to_sol, to_eth = await stage.queue_payout(copy, **ETH_TO_SOL), await stage.queue_payout(copy, **SOL_TO_ETH)
         await copy.pay_out("SOL")
         await copy.pay_out("ETH")
 
