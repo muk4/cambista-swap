@@ -42,7 +42,7 @@ A story or task can start when everything in its "After" column is finished. A c
 | US-26 | All pairs and the rest of the page | US-25 |
 | T-07 | Cleanup after Bitcoin | US-26 |
 
-The numbers under "Tests" are items from the list of test scenarios. In the repository it will be the file `docs/spec/test-scenarios.md`.
+The numbers under "Tests" are items from the list of test scenarios. They are in [test-scenarios.md](test-scenarios.md).
 
 ## Technical tasks
 

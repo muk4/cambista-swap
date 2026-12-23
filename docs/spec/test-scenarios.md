@@ -9,7 +9,7 @@ The rules are in [architecture.md](architecture.md). This file lists the situati
 3. A crash between signing, saving and sending: no double payout after the restart.
 4. The network rejects a repeated send because the transaction has already gone through: this is not a failed attempt.
 5. A node lags behind and does not know a transaction that is already in a block.
-6. Solana: the blockhash expires before the transaction gets into a block: the swap gets the Failed status and no new transaction is signed. `dead` is checked at the `finalized` level with a margin of blocks, and a read error is never `dead`.
+6. Solana: the blockhash expires before the transaction gets into a block: the swap gets the Failed status and no new transaction is signed.
 7. Ethereum: a payment fails while its transaction is still waiting for a block: the queue stays blocked and `GET /health` returns `QUEUE_STUCK` until the owner replaces the transaction with `tools/unstick`.
 8. Ethereum: a payment ends as `failed` with no transaction left waiting: the next one gets the next free nonce and the queue moves on.
 9. A faucet claim or a payout to an address that does not accept transfers: it is rejected, and other payouts do not wait.
