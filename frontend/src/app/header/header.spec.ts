@@ -1,8 +1,7 @@
-import { Location } from "@angular/common";
 import { HttpTestingController } from "@angular/common/http/testing";
 import { TestBed } from "@angular/core/testing";
-import { Router } from "@angular/router";
 import { describe, expect, it } from "vitest";
+import { cascaded } from "../../testing/cascade";
 import { openExplanation } from "../../testing/explanation-page";
 import { useFakeClock } from "../../testing/fake-clock";
 import { ID } from "../../testing/swap-page";
@@ -168,19 +167,67 @@ describe("Closing the header menu without a choice", () => {
   it("closes the menu when the visitor goes back in the browser", async () => {
     const page = await openExplanation("en-US", "/about");
     const button = menuButton(page.page);
-    const router = TestBed.inject(Router);
 
-    router.setUpLocationChangeListener();
-    await router.navigateByUrl("/how-it-works");
+    await page.go("/how-it-works");
     button.click();
     await page.wait(0);
 
     expect(button.getAttribute("aria-expanded")).toBe("true");
 
-    TestBed.inject(Location).back();
-    await page.wait(10);
+    await page.back();
 
     expect(page.text("main h1")).toBe("About");
     expect(button.getAttribute("aria-expanded")).toBe("false");
+  });
+});
+
+describe("Focus after a choice in the header", () => {
+  useFakeClock();
+
+  function main(page: HTMLElement): HTMLElement {
+    return page.querySelector("main") as HTMLElement;
+  }
+
+  it.each(["How it works", "About", "Swap"])("moves to the main content after choosing %s from the menu", async (label) => {
+    const { page } = await openMenu("/about");
+    const chosen = link(page.page, label);
+
+    chosen.focus();
+    chosen.click();
+    await page.wait(0);
+
+    expect(document.activeElement).toBe(main(page.page));
+  });
+
+  it("moves to the main content after choosing the name of the service", async () => {
+    const page = await openExplanation("en-US", "/about");
+
+    (page.page.querySelector("app-header .brand") as HTMLAnchorElement).click();
+    await page.wait(0);
+
+    expect(document.activeElement).toBe(main(page.page));
+    expect(cascaded(main(page.page), "outline")).toBe("none");
+  });
+
+  it.each(["ctrlKey", "metaKey", "shiftKey"])("stays on the link when %s opens it elsewhere", async (key) => {
+    const page = await openExplanation("en-US", "/about");
+    const chosen = link(page.page, "How it works");
+
+    chosen.addEventListener("click", (click) => click.preventDefault());
+    chosen.focus();
+    chosen.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, [key]: true }));
+    await page.wait(0);
+
+    expect(document.activeElement).toBe(chosen);
+  });
+
+  it("is not taken when the visitor goes back in the browser", async () => {
+    const page = await openExplanation("en-US", "/about");
+
+    await page.go("/how-it-works");
+    await page.back();
+
+    expect(page.text("main h1")).toBe("About");
+    expect(document.activeElement).toBe(document.body);
   });
 });

@@ -1,11 +1,7 @@
 import { TestBed } from "@angular/core/testing";
 import { describe, expect, it, vi } from "vitest";
-import { openExplanation } from "../../testing/explanation-page";
+import { chooseLanguage, openExplanation } from "../../testing/explanation-page";
 import { useFakeClock } from "../../testing/fake-clock";
-
-function choose(page: HTMLElement, label: string): void {
-  [...page.querySelectorAll<HTMLButtonElement>("app-header .languages button")].find((button) => button.textContent?.trim() === label)?.click();
-}
 
 async function reopen(browserLanguage: string, path: string) {
   TestBed.resetTestingModule();
@@ -26,7 +22,7 @@ describe("Chosen language", () => {
   ])("is kept by a %s browser for the next page opened after choosing %s", async (browserLanguage, label, title) => {
     const first = await openExplanation(browserLanguage, "/about");
 
-    choose(first.page, label);
+    chooseLanguage(first.page, label);
 
     const next = await reopen(browserLanguage, "/how-it-works#test-network");
 
@@ -60,7 +56,7 @@ describe("Chosen language", () => {
 
     expect(page.text("main h1")).toBe("O projekcie");
 
-    choose(page.page, "EN");
+    chooseLanguage(page.page, "EN");
     await page.wait(0);
 
     expect(page.text("main h1")).toBe("About");
