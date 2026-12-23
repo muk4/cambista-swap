@@ -19,6 +19,7 @@
     "backend-gate:types": "uv run --no-sync --directory backend pyright",
     "backend-gate:imports": "uv run --no-sync --directory backend lint-imports",
     "backend-gate:tests": "uv run --no-sync --directory backend pytest",
+    "plugin:build": "node scripts/formatting/generate-blank-lines-plugin.mjs",
     "format": "concurrently --max-processes 1 --group \"npm:format:*\"",
     "format:backend-fix": "uv run --locked --directory backend ruff check --fix . ../tests",
     "format:backend-style": "uv run --locked --directory backend ruff format . ../tests",
