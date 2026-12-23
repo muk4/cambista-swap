@@ -1,5 +1,5 @@
 import asyncio
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import asyncpg
 import pytest
@@ -7,6 +7,9 @@ from database_session import first_column
 
 from cambista.config import Config
 from cambista.db.database import Database
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 pytestmark = pytest.mark.anyio
 

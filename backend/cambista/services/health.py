@@ -1,8 +1,11 @@
 import asyncio
 import logging
+from typing import TYPE_CHECKING
 
 from cambista.db.database import DATABASE_ERRORS, Database
-from cambista.services.migrations import Migrations
+
+if TYPE_CHECKING:
+    from cambista.services.migrations import Migrations
 
 logger = logging.getLogger(__name__)
 

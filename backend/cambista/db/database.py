@@ -1,14 +1,19 @@
 import asyncio
 import contextlib
-from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import asyncpg
-from asyncpg.pool import PoolConnectionProxy
 
-from cambista.config import Config
 from cambista.db.migrator import apply_migrations
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+
+    from asyncpg.pool import PoolConnectionProxy
+
+    from cambista.config import Config
 
 MIGRATIONS_DIRECTORY = Path(__file__).parent / "migrations"
 DATABASE_ERRORS = (OSError, TimeoutError, asyncpg.PostgresError, asyncpg.InterfaceError)

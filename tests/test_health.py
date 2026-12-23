@@ -1,18 +1,21 @@
 import asyncio
 import time
-from pathlib import Path
-from typing import override
+from typing import TYPE_CHECKING, override
 
 import pytest
 from database_session import first_column
-from httpx import AsyncClient
 from serving import health, serving, wait_until_healthy
-from tcp_switch import TcpSwitch
 
 from cambista.config import Config
 from cambista.db.database import Database
 from cambista.services.health import Health
 from cambista.services.migrations import Migrations
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from httpx import AsyncClient
+    from tcp_switch import TcpSwitch
 
 pytestmark = pytest.mark.anyio
 

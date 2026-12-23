@@ -1,12 +1,15 @@
 import asyncio
 import time
+from typing import TYPE_CHECKING
 
 import asyncpg
 import pytest
-from tcp_switch import TcpSwitch
 
 from cambista.config import Config
 from cambista.db.database import Database
+
+if TYPE_CHECKING:
+    from tcp_switch import TcpSwitch
 
 pytestmark = pytest.mark.anyio
 

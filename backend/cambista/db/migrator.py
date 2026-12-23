@@ -1,7 +1,10 @@
 import asyncio
-from pathlib import Path
+from typing import TYPE_CHECKING
 
-from asyncpg.pool import PoolConnectionProxy
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from asyncpg.pool import PoolConnectionProxy
 
 MIGRATION_LOCK_KEY = 7_201_001
 

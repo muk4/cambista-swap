@@ -5,11 +5,10 @@ import socket
 import sys
 import time
 import uuid
-from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
-from typing import override
+from typing import TYPE_CHECKING, override
 from urllib.parse import urlsplit
 
 import asyncpg
@@ -17,13 +16,17 @@ import pytest
 from database_session import first_column, session
 from httpx import AsyncClient, TransportError
 from serving import PATIENCE_SECONDS, health, serving, wait_until_healthy
-from tcp_switch import TcpSwitch
 
 import cambista
 from cambista.config import Config
 from cambista.db.database import Database
 from cambista.db.migrator import MIGRATION_LOCK_KEY
 from cambista.services.migrations import Migrations
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+
+    from tcp_switch import TcpSwitch
 
 pytestmark = pytest.mark.anyio
 

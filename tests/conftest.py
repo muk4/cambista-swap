@@ -3,12 +3,15 @@ import shutil
 import subprocess
 import time
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 import asyncpg
 import pytest
 from tcp_switch import TcpSwitch
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Iterator
 
 POSTGRES_IMAGE = "postgres:17-alpine"
 POSTGRES_PASSWORD = uuid.uuid4().hex

@@ -1,7 +1,7 @@
 [project]
 name = "cambista"
 version = "0.1.0"
-requires-python = ">=3.13,<3.14"
+requires-python = ">=3.14,<3.15"
 dependencies = [
     "asyncpg>=0.32.0",
     "fastapi>=0.168.4",
@@ -85,7 +85,6 @@ include = ["cambista", "../tests"]
 extraPaths = [".", "../tests"]
 venvPath = "."
 venv = ".venv"
-pythonVersion = "3.13"
 typeCheckingMode = "strict"
 enableTypeIgnoreComments = false
 reportImportCycles = "error"

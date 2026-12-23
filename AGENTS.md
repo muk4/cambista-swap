@@ -2,8 +2,8 @@
 
 Public demo that swaps crypto between Ethereum, Solana and Bitcoin on test networks. No accounts, no real money.
 
-- `backend/` - Python 3.13, FastAPI.
-- `frontend/` - Angular 21, PrimeNG 21.
+- `backend/` - Python, FastAPI.
+- `frontend/` - Angular, PrimeNG.
 - `tests/` - one set of scenarios, run fast (in-memory networks) or full (local networks).
 - `docs/spec/` - `test-scenarios.md` lists the numbered scenarios that issues refer to, `prd.md` says what must work, `architecture.md` says how it is built, `user-stories.md` is the source of the issues, `screens/` shows every screen.
 
