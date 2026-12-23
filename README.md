@@ -18,4 +18,4 @@ The process:
 - Backend: Python 3.13, FastAPI, PostgreSQL
 - Frontend: Angular 21, PrimeNG 21
 - Networks: Ethereum Sepolia, Solana devnet, Bitcoin signet
-- Hosting: Render
+- Hosting: Render (backend), Cloudflare Pages (frontend), Supabase (database)
