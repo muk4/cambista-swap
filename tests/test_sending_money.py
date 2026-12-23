@@ -14,6 +14,8 @@ from cambista.config import Config
 from cambista.db.payments import read_last_tx_id
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from asyncpg.pool import PoolConnectionProxy
     from interfering_network import Interference
     from stage import Copy, Stage
@@ -338,20 +340,20 @@ async def test_the_next_payout_waits_while_the_network_does_not_say_what_happene
     assert (await stage.status(first), await stage.status(second)) == ("completed", "completed")
 
 
-async def test_a_copy_that_signed_while_another_one_was_sending_throws_its_transaction_away(stage: Stage) -> None:
+async def pay_the_first_one_from_another_copy(stage: Stage, meet: Callable[[InterferingNetwork, Copy], None]) -> None:
     network = InterferingNetwork(stage.networks["SOL"])
+
+    async def refuse_the_first_payment() -> None:
+        network.before.clear()
+        message = "this node refuses the first payment"
+        raise RejectedError(message)
+
+    network.before["sign"] = refuse_the_first_payment
 
     async with stage.copy() as other, stage.copy(SOL=network) as slow:
         first = await stage.queue_payout(other)
         second = await stage.queue_payout(other, payout_address=OTHER_SOL)
-
-        async def the_other_copy_pays_the_first_one() -> None:
-            network.before.clear()
-            await other.pay_out()
-            message = "this node refuses the first payment"
-            raise RejectedError(message)
-
-        network.before["sign"] = the_other_copy_pays_the_first_one
+        meet(network, other)
         await slow.pay_out()
 
         assert network.calls == ["sign", "sign"]
@@ -361,6 +363,32 @@ async def test_a_copy_that_signed_while_another_one_was_sending_throws_its_trans
         await stage.finish(slow)
 
     assert (stage.paid_out(first), stage.paid_out(second)) == (["0.194"], ["0.194"])
+
+
+async def test_a_copy_that_signed_while_another_one_was_sending_throws_its_transaction_away(stage: Stage) -> None:
+    def pay_during_the_signing(network: InterferingNetwork, other: Copy) -> None:
+        refuse = network.before["sign"]
+
+        async def pay_and_refuse() -> None:
+            await other.pay_out()
+            await refuse()
+
+        network.before["sign"] = pay_and_refuse
+
+    await pay_the_first_one_from_another_copy(stage, pay_during_the_signing)
+
+
+async def test_a_copy_reads_its_ledger_from_one_moment(stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None:
+    def pay_during_the_read(_network: InterferingNetwork, other: Copy) -> None:
+        async def pay_and_read(connection: PoolConnectionProxy, asset: str) -> int | None:
+            monkeypatch.undo()
+            await other.pay_out()
+
+            return await read_last_tx_id(connection, asset)
+
+        monkeypatch.setattr("cambista.db.payments.read_last_tx_id", pay_and_read)
+
+    await pay_the_first_one_from_another_copy(stage, pay_during_the_read)
 
 
 async def test_a_copy_waits_for_another_one_that_is_saving_a_transaction_and_then_throws_its_own_away(stage: Stage) -> None:
@@ -384,33 +412,6 @@ async def test_a_copy_waits_for_another_one_that_is_saving_a_transaction_and_the
 
     assert await tx_hashes(stage) == ["the first"]
     assert stage.paid_out(second) == []
-
-
-async def test_a_copy_reads_its_ledger_from_one_moment(stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None:
-    network = InterferingNetwork(stage.networks["SOL"])
-
-    async def refuse_the_first_payment() -> None:
-        network.before.clear()
-        message = "this node refuses the first payment"
-        raise RejectedError(message)
-
-    network.before["sign"] = refuse_the_first_payment
-
-    async with stage.copy() as other, stage.copy(SOL=network) as slow:
-        first = await stage.queue_payout(other)
-        second = await stage.queue_payout(other, payout_address=OTHER_SOL)
-
-        async def pay_the_first_one_and_read(connection: PoolConnectionProxy, asset: str) -> int | None:
-            monkeypatch.undo()
-            await other.pay_out()
-
-            return await read_last_tx_id(connection, asset)
-
-        monkeypatch.setattr("cambista.db.payments.read_last_tx_id", pay_the_first_one_and_read)
-        await slow.pay_out()
-
-    assert network.calls == ["sign", "sign"]
-    assert (stage.paid_out(first), stage.paid_out(second)) == (["0.194"], [])
 
 
 async def test_a_payout_that_cannot_be_signed_does_not_hold_back_the_others_and_is_tried_again(stage: Stage) -> None:
