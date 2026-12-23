@@ -15,7 +15,11 @@
           "builder": "@angular/build:application",
           "options": {
             "browser": "src/main.ts",
-            "tsConfig": "tsconfig.app.json"
+            "tsConfig": "tsconfig.app.json",
+            "styles": ["@fontsource-variable/schibsted-grotesk/index.css", "src/styles.css"],
+            "define": {
+              "BACKEND_URL": "'http://localhost:8000'"
+            }
           },
           "configurations": {
             "production": {
