@@ -1,6 +1,6 @@
 # Test scenarios: cambista-swap
 
-Cases found while reviewing the architecture. The rules are in [architecture.md](spec/architecture.md); this file lists the situations that tests must reproduce. Issues refer to them by number, so numbers are never reused.
+The rules are in [architecture.md](architecture.md). This file lists the situations that tests must reproduce. Issues refer to them by number, so numbers are never reused.
 
 ## Money
 
@@ -12,14 +12,14 @@ Cases found while reviewing the architecture. The rules are in [architecture.md]
 6. Solana: the blockhash expires before the transaction gets into a block: the swap gets the Failed status and no new transaction is signed. `dead` is checked at the `finalized` level with a margin of blocks, and a read error is never `dead`.
 7. Ethereum: a payment fails while its transaction is still waiting for a block: the queue stays blocked and `GET /health` returns `QUEUE_STUCK` until the owner replaces the transaction with `tools/unstick`.
 8. Ethereum: a payment ends as `failed` with no transaction left waiting: the next one gets the next free nonce and the queue moves on.
-9. A faucet claim or a payout to an address that does not accept transfers (a contract on Ethereum, the all-ones address on Solana): `Rejected`, and other payouts do not wait. `estimate_gas` on Ethereum, `simulateTransaction` on Solana.
+9. A faucet claim or a payout to an address that does not accept transfers: it is rejected, and other payouts do not wait.
 10. Two swaps reserve the same funds at once: the second one gets NO_LIQUIDITY. The same goes for the faucet and its once-a-day limit.
-11. A refund after the network fee has gone up: the refund amount goes down, and the page shows `payment_txs.amount`.
+11. A refund after the network fee has gone up: the refund amount goes down, and the page shows the amount actually sent.
 
 ## Deposits
 
 12. Ethereum: a failed transfer is in a block (receipt `status` 0) and does not count as a deposit.
-13. Ethereum: the network replaces a block. The cursor holds the number and the hash, and when the hash does not match, it steps back 6 blocks.
+13. Ethereum: the network replaces a block, and no deposit is missed.
 14. Solana: a refund takes out more than a second deposit brings in, so the balance goes down, and the deposit is still detected.
 15. Solana: an address must be left with either zero or at least the rent-exempt minimum, so `sign` adds a smaller remainder to the transfer.
 16. Bitcoin: the user raises the fee (RBF), or cancels and pays again. The new deposit becomes the main one.
@@ -34,16 +34,8 @@ Cases found while reviewing the architecture. The rules are in [architecture.md]
 22. A crash between saving the cursor and saving the deposits: no deposit is lost.
 24. A network provider is down at the start: the application comes up, and the loops of that network start after `check_testnet`.
 25. Console: two events saved at the same time, and the browser sees both.
-26. `POST /faucet` waits up to 30 seconds for `tx_hash`, and after that returns a link to the address in the explorer.
+26. The faucet transaction is delayed: the user gets a link to their address in the explorer.
 
 ## Example
 
 28. Two people click "Create swap" in the example at the same time, and the limit or the ETH test wallet has room for one: one swap is created, and the other person gets `EXAMPLE_LIMIT`.
-
-## To check at the very beginning
-
-- whether the process fits in 512 MB on Render
-- whether Kraken responds from Frankfurt
-- whether phone wallets read the amount from the QR code
-- how long two copies run side by side during a deployment on the free Render plan
-- mempool.space limits (before stage 2)

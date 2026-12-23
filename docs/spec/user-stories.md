@@ -42,7 +42,7 @@ A story or task can start when everything in its "After" column is finished. A c
 | US-26 | All pairs and the rest of the page | US-25 |
 | T-07 | Cleanup after Bitcoin | US-26 |
 
-The numbers under "Tests" are items from the list of test scenarios. In the repository it will be the file `docs/test-scenarios.md`.
+The numbers under "Tests" are items from the list of test scenarios. In the repository it will be the file `docs/spec/test-scenarios.md`.
 
 ## Technical tasks
 
@@ -58,7 +58,7 @@ This is the only task the owner does before the AI starts. Without it the AI get
 
 ### T-02 Repository skeleton
 
-- [ ] The repository has `AGENTS.md` and `REVIEW.md`, and in `docs/` the PRD and architecture (in `docs/spec/`) and the test scenarios.
+- [ ] The repository has `AGENTS.md` and `REVIEW.md`, and in `docs/spec/` the PRD, architecture and test scenarios.
 - [ ] The frontend has the Biome and TypeScript rules from the `yt-anti-repeat` repository.
 - [ ] The backend has Ruff, Pyright in strict mode and import-linter, with set thresholds.
 - [ ] One command, `npm run check`, runs linters, types, duplication checks and fast tests for both languages.

@@ -11,4 +11,4 @@ Every pull request is reviewed by one subagent that has not seen the code being 
 
 Report only findings with proof: a file and line, a quoted requirement or a failing test. No findings is a good result.
 
-Fix the findings that are right, then review once more. There is no third round, see AGENTS.md.
+Fix the findings that are right, then review once more. There is no third round.

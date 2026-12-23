@@ -65,8 +65,7 @@ backend/cambista/
   tools/       owner scripts (unstick)
 frontend/      Angular: pages, components, API client, texts in PL and EN
 tests/         scenarios in two modes
-docs/spec/     PRD, this document, user stories
-docs/          test scenarios
+docs/spec/     PRD, this document, user stories, test scenarios
 backend/pyproject.toml, uv.lock   dependencies
 .github/workflows/   CI
 render.yaml    deployment configuration
