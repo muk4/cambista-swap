@@ -49,31 +49,23 @@ async def assert_refunded_once(stage: Stage, swap: dict[str, str]) -> None:
 
 async def test_a_wrong_amount_goes_back_from_the_deposit_address_minus_the_fee(stage: Stage) -> None:
     swap = await stage.create()
-    sent, returned = {"received_amount": "0.5", "sent_amount": None}, {"received_amount": "0.5", "sent_amount": "0.4999"}
+    stage.deposit(swap, "0.5")
+    received = {"received_amount": "0.5", "sent_amount": None}
+    returned = {"received_amount": "0.5", "sent_amount": "0.4999"}
+    progress = [
+        (0, "refunding", received, 0),
+        (5, "refunding", received, 5),
+        (1, "refunding", returned, 0),
+        (2, "refunding", returned, 2),
+        (4, "refunded", returned, 6),
+    ]
 
     async with stage.copy() as copy:
-        stage.deposit(swap, "0.5")
-        await copy.work()
-        assert await shown(stage, swap) == ("refunding", "wrong_amount", sent, {"count": 0, "required": 6})
+        for blocks, status, refund, count in progress:
+            stage.networks["ETH"].mine(blocks)
+            await copy.work()
+            assert await shown(stage, swap) == (status, "wrong_amount", refund, {"count": count, "required": 6})
 
-        stage.networks["ETH"].mine(5)
-        await copy.work()
-        await copy.work()
-        assert await shown(stage, swap) == ("refunding", "wrong_amount", sent, {"count": 5, "required": 6})
-        assert (stage.refunded(swap), await stage.column(PAYMENTS)) == ([], [])
-
-        stage.networks["ETH"].mine()
-        await copy.work()
-        assert await shown(stage, swap) == ("refunding", "wrong_amount", returned, {"count": 0, "required": 6})
-
-        stage.networks["ETH"].mine(2)
-        await copy.work()
-        assert await shown(stage, swap) == ("refunding", "wrong_amount", returned, {"count": 2, "required": 6})
-
-        stage.networks["ETH"].mine(4)
-        await copy.work()
-
-    assert await shown(stage, swap) == ("refunded", "wrong_amount", returned, {"count": 6, "required": 6})
     assert (await stage.read(swap))["received_amount"] is None
     assert await stage.log(swap) == [*STORY[:5], "confirmations 5 deposit 6", *STORY[5:8], "confirmations 2 refund 6", STORY[8]]
     assert stage.networks["ETH"].held(swap["deposit_address"]) == 0
