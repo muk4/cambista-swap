@@ -26,6 +26,10 @@ class SwapStatus(StrEnum):
     FAILED = "failed"
 
 
+FINAL_STATUSES = frozenset({SwapStatus.COMPLETED, SwapStatus.EXPIRED, SwapStatus.REFUNDED, SwapStatus.FAILED})
+ACTIVE_STATUSES = tuple(status for status in SwapStatus if status not in FINAL_STATUSES)
+
+
 @dataclass(frozen=True)
 class SwapRequest:
     quote: QuoteRequest

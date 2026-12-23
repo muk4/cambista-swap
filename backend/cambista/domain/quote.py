@@ -1,9 +1,9 @@
-from dataclasses import dataclass
-from decimal import ROUND_HALF_EVEN, Decimal
+from dataclasses import dataclass, replace
+from decimal import ROUND_FLOOR, ROUND_HALF_EVEN, Decimal
 from typing import TYPE_CHECKING
 
 from cambista.domain.amounts import plain, round_down, to_significant_digits
-from cambista.domain.fees import RateType, exact_rate, payout_at_rate
+from cambista.domain.fees import RateType, deposit_for, exact_rate, payout_at_rate
 from cambista.domain.limits import Limits, swap_limits
 from cambista.domain.refusal import InvalidInputError
 
@@ -11,7 +11,10 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from cambista.domain.assets import Asset
+    from cambista.domain.funds import Funds
     from cambista.domain.offer import Offer
+
+USD_DECIMALS = 2
 
 
 @dataclass(frozen=True)
@@ -23,6 +26,12 @@ class QuoteRequest:
 
 
 @dataclass(frozen=True)
+class Shortage:
+    asset: str
+    maximum: Decimal | None
+
+
+@dataclass(frozen=True)
 class Quote:
     deposit_amount: Decimal
     payout_amount: Decimal
@@ -30,6 +39,18 @@ class Quote:
     exact_rate: Decimal
     fee: Decimal
     limits: Limits
+    maximum_usd: Decimal
+    shortage: Shortage | None
+
+
+@dataclass(frozen=True)
+class _Trade:
+    deposit: Asset
+    payout: Asset
+    deposit_price: Decimal
+    payout_price: Decimal
+    rate: Decimal
+    fee: Decimal
 
 
 def _pair(offer: Offer, request: QuoteRequest) -> tuple[Asset, Asset]:
@@ -45,34 +66,60 @@ def _pair(offer: Offer, request: QuoteRequest) -> tuple[Asset, Asset]:
     return deposit, payout
 
 
-def make_quote(offer: Offer, prices_usd: Mapping[str, Decimal], request: QuoteRequest) -> Quote:
+def _trade(offer: Offer, prices_usd: Mapping[str, Decimal], request: QuoteRequest) -> _Trade:
     deposit, payout = _pair(offer, request)
     deposit_price = prices_usd[deposit.code]
     payout_price = prices_usd[payout.code]
-    limits = swap_limits(deposit_price, offer.minimum_usd, offer.maximum_usd, decimals=deposit.decimals, digits=offer.limit_digits)
+
+    return _Trade(deposit, payout, deposit_price, payout_price, exact_rate(deposit_price, payout_price), offer.fees[request.rate_type])
+
+
+def _affordable(offer: Offer, trade: _Trade, funds: Funds) -> Decimal:
+    deposit = deposit_for(funds.available(offer, trade.payout_price), trade.rate, trade.fee)
+
+    return to_significant_digits(deposit, offer.limit_digits, trade.deposit.decimals, ROUND_FLOOR)
+
+
+def _shortage(trade: _Trade, limits: Limits, amount: Decimal) -> Shortage | None:
+    if limits.maximum < limits.minimum:
+        return Shortage(trade.payout.code, None)
+
+    return Shortage(trade.payout.code, limits.maximum) if amount > limits.maximum else None
+
+
+def make_quote(offer: Offer, prices_usd: Mapping[str, Decimal], request: QuoteRequest, funds: Funds | None = None) -> Quote:
+    trade = _trade(offer, prices_usd, request)
+    limits = swap_limits(trade.deposit_price, offer.minimum_usd, offer.maximum_usd, decimals=trade.deposit.decimals, digits=offer.limit_digits)
+    lowered, maximum_usd = limits, offer.maximum_usd
+
+    if funds is not None and (affordable := _affordable(offer, trade, funds)) < limits.maximum:
+        lowered = replace(limits, maximum=affordable)
+        maximum_usd = round_down(affordable * trade.deposit_price, USD_DECIMALS)
+
+    is_out = lowered.maximum < lowered.minimum
 
     if request.amount is None:
-        amount = to_significant_digits(offer.start_usd / deposit_price, offer.start_digits, deposit.decimals, ROUND_HALF_EVEN)
+        start = to_significant_digits(offer.start_usd / trade.deposit_price, offer.start_digits, trade.deposit.decimals, ROUND_HALF_EVEN)
+        amount = start if is_out else min(start, lowered.maximum)
     else:
-        amount = round_down(request.amount, deposit.decimals)
+        amount = round_down(request.amount, trade.deposit.decimals)
 
-    if not limits.allows(amount):
+    if not is_out and not limits.allows(amount):
         params = {
-            "minimum": plain(limits.minimum),
-            "maximum": plain(limits.maximum),
+            "minimum": plain(lowered.minimum),
+            "maximum": plain(lowered.maximum),
             "minimum_usd": plain(offer.minimum_usd),
-            "maximum_usd": plain(offer.maximum_usd),
+            "maximum_usd": plain(maximum_usd),
         }
         raise InvalidInputError(fields=("amount",), params=params)
 
-    fee = offer.fees[request.rate_type]
-    rate = exact_rate(deposit_price, payout_price)
-
     return Quote(
         deposit_amount=amount,
-        payout_amount=payout_at_rate(amount, rate, fee, payout.decimals),
-        rate=round_down(rate, payout.decimals),
-        exact_rate=rate,
-        fee=fee,
-        limits=limits,
+        payout_amount=payout_at_rate(amount, trade.rate, trade.fee, trade.payout.decimals),
+        rate=round_down(trade.rate, trade.payout.decimals),
+        exact_rate=trade.rate,
+        fee=trade.fee,
+        limits=lowered,
+        maximum_usd=maximum_usd,
+        shortage=_shortage(trade, lowered, amount),
     )
