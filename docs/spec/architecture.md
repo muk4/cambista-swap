@@ -6,32 +6,7 @@ How the system is built. What it has to do is described in the [PRD](prd.md). Th
 
 ## 1. Context and parts of the system
 
-One backend connects the page, the database and three networks.
-
-```mermaid
-flowchart TB
-    user[User]
-    subgraph system[cambista-swap]
-        frontend["Frontend: Angular 21, PrimeNG 21<br/>Cloudflare Pages, static files<br/>asks for the swap state every 5 seconds"]
-        backend["Backend: Python, FastAPI<br/>Render, Frankfurt, one process<br/>API, deposit detection, payouts and refunds"]
-        db[("Database: Postgres<br/>Supabase Free<br/>the whole state of swaps and payouts")]
-    end
-    turnstile["Cloudflare Turnstile<br/>protects the swap and the faucet against bots"]
-    kraken["Kraken<br/>prices of three coins in USD"]
-    alchemy["Alchemy<br/>Ethereum Sepolia, Solana devnet"]
-    mempool["mempool.space<br/>Bitcoin signet, stage 2"]
-    uptime["UptimeRobot<br/>asks /health every 5 minutes"]
-
-    user --> frontend
-    frontend -->|HTTPS, JSON| backend
-    backend -->|SQL through the pooler, session mode| db
-    frontend --> turnstile
-    backend --> turnstile
-    backend --> kraken
-    backend --> alchemy
-    backend --> mempool
-    uptime --> backend
-```
+![Context and parts of the system](diagrams/system-overview.svg)
 
 The backend checks the Turnstile token before the faucet sends anything and before a swap is created. Only the backend has the wallet keys, in environment variables. The user's wallet does not connect to the service: the user sends the deposit to the given address on their own. The backend reads the contact address for the "Contact us" link from the `CONTACT_EMAIL` variable and passes it to the frontend through the API, so it is neither in the code nor in the repository.
 
@@ -65,14 +40,13 @@ backend/cambista/
   tools/       owner scripts (unstick)
 frontend/      Angular: pages, components, API client, texts in PL and EN
 tests/         scenarios in two modes
-docs/spec/     PRD, this document, user stories
-docs/          test scenarios
+docs/spec/     PRD, this document, user stories, test scenarios
 backend/pyproject.toml, uv.lock   dependencies
 .github/workflows/   CI
 render.yaml    deployment configuration
 .env.example   variable names, without values
-AGENTS.md      how the AI works and code rules
-REVIEW.md      review rules after every task
+AGENTS.md      project layout and rules for the AI
+REVIEW.md      review rules for every pull request
 ```
 
 Quality is guarded by Biome (frontend) and by Ruff, Pyright and import-linter (backend). Import-linter checks the rules from the next section. Besides the scenarios there are `domain` tests, one shared set of adapter tests for every network, and a real Postgres wherever locks matter. We also test a lagging node and a restart between saving a transaction and sending it.
@@ -121,7 +95,7 @@ TxState(kind, confirmations)
 
 | Difference | Ethereum | Solana | Bitcoin (stage 2) |
 |---|---|---|---|
-| Finding deposits | consecutive blocks, stepping back when the network replaces a block | the address transaction history since the last known one; a balance change is only a signal; several transfers in one transaction are added up | WebSocket, with reading addresses as a fallback |
+| Finding deposits | consecutive blocks, stepping back 6 blocks when the hash of the last read block no longer matches | the address transaction history since the last known one; a balance change is only a signal; several transfers in one transaction are added up | WebSocket, with reading addresses as a fallback |
 | When `dead` | another transaction with 6 confirmations used its nonce; `reverted` also only after 6 | its blockhash expired at the `finalized` level and it is not in the full history; we check with a margin of blocks, and a read error is never `dead` | another, confirmed transaction spent its funds |
 
 ### Tables
@@ -167,33 +141,7 @@ The whole backend is async. We call blocking libraries in a separate thread, so 
 
 ## 4. Swap flow
 
-Every swap ends with a payout, a refund, expiry or an error.
-
-```mermaid
-stateDiagram-v2
-    state "Waiting for deposit" as waiting
-    state "Waiting for confirmations" as confirming
-    state "Payout in progress" as payout
-    state "Completed" as completed
-    state "Expired" as expired
-    state "Refund in progress" as refunding
-    state "Refunded" as refunded
-    state "Failed" as failed
-
-    [*] --> waiting
-    waiting --> confirming: amount matches
-    confirming --> payout: deposit confirmed
-    payout --> completed: payout confirmed
-    waiting --> expired: 2 h with no deposit
-    waiting --> refunding: wrong amount
-    expired --> refunding: deposit after the deadline
-    confirming --> refunding: new deposit replaces a lost one, wrong amount (FR-18)
-    refunding --> confirming: new deposit replaces a lost one, amount matches (FR-18)
-    refunding --> refunded: refund confirmed
-    confirming --> failed: 24 h with no confirmations
-    payout --> failed: failed payout
-    refunding --> failed: failed refund, deposit below the fee or 24 h with no confirmations
-```
+![Swap statuses and transitions between them](diagrams/swap-status-flow.svg)
 
 Final statuses: Completed, Expired, Refunded, Failed.
 
