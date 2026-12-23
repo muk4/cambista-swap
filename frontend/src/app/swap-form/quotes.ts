@@ -1,9 +1,10 @@
 import { HttpClient, HttpErrorResponse, HttpParams } from "@angular/common/http";
 import { Injectable, inject } from "@angular/core";
-import { catchError, map, type Observable, of, repeat, retry, tap, throwError, timeout } from "rxjs";
+import { catchError, map, type Observable, of, repeat, retry, throwError, timeout, timer } from "rxjs";
 import type { components, paths } from "../api/schema";
 import { config } from "../config";
-import { ServerStatus } from "../server-status";
+import { RateLimit } from "../rate-limit";
+import { retryDelayAfter } from "../too-many-requests";
 import type { Limits } from "./limits";
 
 type Query = paths["/quote"]["get"]["parameters"]["query"];
@@ -63,15 +64,15 @@ function refused(question: Question, error: unknown): Observable<Answer> {
 @Injectable({ providedIn: "root" })
 export class Quotes {
   private readonly http = inject(HttpClient);
-  private readonly server = inject(ServerStatus);
+  private readonly rateLimit = inject(RateLimit);
 
   watch(question: Question): Observable<Answer> {
     return this.http.get<QuoteBody>(`${config.backendUrl}/quote`, { params: paramsFor(question) }).pipe(
       timeout(config.serverRequestTimeoutMs),
       map((body) => quoted(question, body)),
       catchError((error: unknown) => refused(question, error)),
-      tap({ error: () => this.server.check() }),
-      retry({ delay: config.serverRetryDelayMs }),
+      this.rateLimit.noteAnswers(),
+      retry({ delay: (error: unknown) => timer(retryDelayAfter(error)) }),
       repeat({ delay: config.quoteRefreshMs }),
     );
   }

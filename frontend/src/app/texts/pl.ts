@@ -4,6 +4,7 @@ export const pl: Dictionary = {
   languageSwitch: "Język",
   testNetwork: { lead: "Sieć ", word: "testowa", rest: ": monety nie mają wartości" },
   serverStarting: "Serwer się uruchamia, to potrwa do minuty.",
+  tooManyAttempts: "Zbyt wiele prób. Spróbuj ponownie za minutę.",
   swapForm: {
     title: "Nowy swap",
     youSend: "Wysyłasz",

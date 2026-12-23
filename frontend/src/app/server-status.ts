@@ -1,8 +1,9 @@
 import { HttpClient } from "@angular/common/http";
 import { Injectable, inject, signal } from "@angular/core";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
-import { defer, exhaustMap, finalize, type Observable, retry, Subject, tap, timeout, timer } from "rxjs";
+import { catchError, defer, exhaustMap, finalize, type Observable, of, retry, Subject, tap, throwError, timeout, timer } from "rxjs";
 import { config } from "./config";
+import { isRateLimited } from "./too-many-requests";
 
 @Injectable({ providedIn: "root" })
 export class ServerStatus {
@@ -31,6 +32,7 @@ export class ServerStatus {
 
     return this.http.get(`${config.backendUrl}/health`, { responseType: "text" }).pipe(
       timeout(config.serverRequestTimeoutMs),
+      catchError((error: unknown) => (isRateLimited(error) ? of("") : throwError(() => error))),
       tap({ error: () => this.waiting.set(true) }),
       retry({ delay: config.serverRetryDelayMs }),
       tap(() => this.waiting.set(false)),

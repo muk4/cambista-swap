@@ -10,6 +10,8 @@ from cambista.domain.offer import Offer
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+RENDER_CLIENT_ADDRESS_HEADER = "CF-Connecting-IP"
+
 OFFER = Offer(
     assets=(Asset("ETH", 18, "Ethereum", "Ethereum Sepolia"), Asset("SOL", 9, "Solana", "Solana devnet")),
     fees={RateType.FLOATING: Decimal("0.03"), RateType.FIXED: Decimal("0.04")},
@@ -46,6 +48,11 @@ class Config:
     turnstile_secret_key: str = field(default="", repr=False)
     bot_check_timeout_seconds: float = 5
     max_request_body_bytes: int = 4096
+    request_limit: int = 120
+    request_window_seconds: float = 60
+    request_limit_max_addresses: int = 10_000
+    request_limit_ipv6_prefix_bits: int = 64
+    client_address_header: str = ""
 
 
 def load_config(environment: Mapping[str, str]) -> Config:
@@ -60,4 +67,5 @@ def load_config(environment: Mapping[str, str]) -> Config:
         frontend_origin=environment.get("FRONTEND_ORIGIN") or Config.frontend_origin,
         memory_networks=environment.get("MEMORY_NETWORKS") == "true",
         turnstile_secret_key=environment.get("TURNSTILE_SECRET_KEY") or "",
+        client_address_header=RENDER_CLIENT_ADDRESS_HEADER if environment.get("RENDER") == "true" else "",
     )
