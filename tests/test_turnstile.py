@@ -44,6 +44,8 @@ async def test_the_token_and_the_secret_are_posted_to_cloudflare_and_a_success_p
         httpx.Response(200, json={"success": False, "error-codes": ["invalid-input-response"]}),
         httpx.Response(200, json={"error-codes": []}),
         httpx.Response(200, json={"success": "maybe"}),
+        httpx.Response(200, json={"success": "true"}),
+        httpx.Response(200, json={"success": 1}),
         httpx.Response(200, text="<html>"),
         httpx.Response(500, json={"success": True}),
         httpx.Response(302, json={"success": True}, headers={"location": "https://elsewhere.example"}),
@@ -73,7 +75,7 @@ async def test_a_silent_cloudflare_is_given_up_on() -> None:
     assert time.monotonic() - started_at < 2
 
 
-@pytest.mark.parametrize(("secret", "token"), [("", "token"), (SECRET, ""), (SECRET, "t" * 2049)])
+@pytest.mark.parametrize(("secret", "token"), [("", "token"), (SECRET, ""), (SECRET, "t" * 2049), (SECRET, "tok\u00e9n"), (SECRET, "\ud800")])
 async def test_cloudflare_is_not_asked_without_a_secret_or_a_usable_token(secret: str, token: str) -> None:
     def unexpected(_request: httpx.Request) -> httpx.Response:
         pytest.fail("Cloudflare was asked")

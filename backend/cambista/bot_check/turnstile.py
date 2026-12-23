@@ -26,7 +26,7 @@ class TurnstileCheck:
 
             return False
 
-        if not 0 < len(token) <= LONGEST_TOKEN:
+        if not (0 < len(token) <= LONGEST_TOKEN and token.isascii()):
             return False
 
         try:

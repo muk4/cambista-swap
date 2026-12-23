@@ -1,13 +1,29 @@
 import asyncio
+import json
 import uuid
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
+import asyncpg
+import httpx
 import pytest
 from database_session import first_column, session
 from httpx import ASGITransport, AsyncClient
 from serving import outside_world, serving, wait_until_healthy
-from swapping import DOUBLE_ETH, ETH_TO_SOL, PAYOUT_SOL, REFUND_ETH, Clock, create, moving_prices, price_of_eth, refusal, swapping, told
+from swapping import (
+    DOUBLE_ETH,
+    ETH_TO_SOL,
+    GOOD_TOKEN,
+    PAYOUT_SOL,
+    REFUND_ETH,
+    Clock,
+    create,
+    moving_prices,
+    price_of_eth,
+    refusal,
+    swapping,
+    told,
+)
 
 from cambista import main
 from cambista.bot_check.memory import MemoryBotCheck
@@ -15,7 +31,7 @@ from cambista.bot_check.turnstile import TurnstileCheck
 from cambista.config import Config
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
+    from collections.abc import AsyncGenerator, AsyncIterator
 
     from cambista.prices.memory import MemoryPrices
 
@@ -314,3 +330,118 @@ async def test_only_the_frontend_may_post_a_swap_from_a_browser(database_url: st
 
     assert (response.headers.get("access-control-allow-origin") == origin) is allowed
     assert (response.status_code == 200) is allowed
+
+
+async def test_a_swap_is_not_saved_without_its_events(database_url: str) -> None:
+    async with swapping(database_url) as client:
+        async with session(database_url) as owner:
+            await owner.execute("ALTER TABLE events ADD CONSTRAINT refuses_the_second CHECK (type <> 'waiting_for_deposit')")
+
+        with pytest.raises(asyncpg.CheckViolationError):
+            await create(client)
+
+    assert await swaps_and_events(database_url) == [0, 0]
+
+
+async def test_a_refused_token_uses_up_no_deposit_index(database_url: str) -> None:
+    async with swapping(database_url) as client:
+        await create(client, turnstile_token="")
+        response = await create(client)
+
+    assert response.json()["deposit_address"] == "memory-eth-1"
+
+
+class ReadingBotCheck:
+    def __init__(self) -> None:
+        self.client: AsyncClient | None = None
+        self.statuses: list[int] = []
+
+    async def passes(self, token: str) -> bool:
+        assert token
+        assert self.client is not None
+        response = await self.client.get("/quote", params={"deposit_asset": "ETH", "payout_asset": "SOL", "rate_type": "floating"})
+        self.statuses.append(response.status_code)
+
+        return True
+
+
+async def test_no_database_connection_is_held_while_the_bot_check_runs(database_url: str) -> None:
+    world = outside_world()
+    bot_check = ReadingBotCheck()
+    config = Config(database_url="", database_max_connections=1)
+
+    async with swapping(database_url, outside=main.Outside(world.prices, bot_check, world.networks), config=config) as client:
+        bot_check.client = client
+        response = await create(client)
+
+    assert (bot_check.statuses, response.status_code) == ([200], 201)
+
+
+def passing_turnstile() -> main.Outside:
+    def passes(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"success": True})
+
+    world = outside_world()
+    turnstile = TurnstileCheck("https://challenges.example/siteverify", "made-up-secret", 1, httpx.MockTransport(passes))
+
+    return main.Outside(world.prices, turnstile, world.networks)
+
+
+@pytest.mark.parametrize(
+    ("field", "expected"),
+    [
+        ("turnstile_token", refusal(403, "BOT_CHECK")),
+        *[
+            (field, refusal(422, "VALIDATION", field))
+            for field in ("deposit_asset", "payout_asset", "rate_type", "amount", "payout_address", "refund_address")
+        ],
+    ],
+)
+async def test_a_lone_surrogate_is_refused_in_every_text_field(database_url: str, field: str, expected: tuple[int, object]) -> None:
+    content = json.dumps({**ETH_TO_SOL, field: "\ud800"})
+
+    async with swapping(database_url, outside=passing_turnstile()) as client:
+        response = await client.post("/swaps", content=content, headers={"content-type": "application/json"})
+
+    assert told(response) == expected
+    assert await swaps_and_events(database_url) == [0, 0]
+
+
+async def test_the_longest_token_cloudflare_issues_fits_in_a_body(database_url: str) -> None:
+    async with swapping(database_url, outside=passing_turnstile()) as client:
+        response = await create(client, turnstile_token="t" * 2048)
+
+    assert response.status_code == 201
+
+
+async def a_long_body(chunks_read: list[int]) -> AsyncIterator[bytes]:
+    yield b'{"payout_address": "'
+
+    for number in range(100):
+        chunks_read.append(number)
+        yield b"a" * 1024
+
+
+@pytest.mark.parametrize(("declared", "chunks_read_at_most"), [({"content-length": "102420"}, 0), ({}, 4)])
+async def test_a_body_over_the_limit_is_refused_without_being_read_in_full(
+    database_url: str,
+    declared: dict[str, str],
+    chunks_read_at_most: int,
+) -> None:
+    chunks_read: list[int] = []
+    headers = {"content-type": "application/json", "origin": "http://localhost:4200", **declared}
+
+    async with swapping(database_url, config=Config(database_url="", max_request_body_bytes=4096)) as client:
+        response = await client.post("/swaps", content=a_long_body(chunks_read), headers=headers)
+
+    assert told(response) == refusal(422, "VALIDATION", "body")
+    assert response.headers["access-control-allow-origin"] == "http://localhost:4200"
+    assert len(chunks_read) <= chunks_read_at_most
+    assert await swaps_and_events(database_url) == [0, 0]
+
+
+async def test_the_body_limit_comes_from_the_configuration(database_url: str) -> None:
+    async with swapping(database_url, config=Config(database_url="", max_request_body_bytes=64)) as client:
+        response = await create(client, turnstile_token=GOOD_TOKEN)
+
+    assert told(response) == refusal(422, "VALIDATION", "body")

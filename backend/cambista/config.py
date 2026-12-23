@@ -45,6 +45,7 @@ class Config:
     turnstile_url: str = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
     turnstile_secret_key: str = field(default="", repr=False)
     bot_check_timeout_seconds: float = 5
+    max_request_body_bytes: int = 4096
 
 
 def load_config(environment: Mapping[str, str]) -> Config:

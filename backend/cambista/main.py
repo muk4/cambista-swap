@@ -96,7 +96,7 @@ def create_app(
     add_error_handlers(app)
     app.include_router(health_router(Health(database, migrations, config.health_timeout_seconds)))
     app.include_router(quote_router(Quotes(database, config.offer), config.offer))
-    app.include_router(swaps_router(swaps, config.offer))
+    app.include_router(swaps_router(swaps, config.offer, config.max_request_body_bytes))
 
     return app
 
