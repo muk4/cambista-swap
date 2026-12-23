@@ -1,0 +1,5 @@
+extend = "../backend/pyproject.toml"
+src = ["../backend"]
+
+[lint]
+extend-ignore = ["PLR2004", "S101"]
