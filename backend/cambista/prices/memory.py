@@ -6,7 +6,7 @@ from decimal import Decimal
 class MemoryPrices:
     def __init__(self, prices: Mapping[str, Decimal]) -> None:
         self.prices = prices
-        self.failure: Exception | None = None
+        self.failure: BaseException | None = None
         self.silent_calls = 0
         self.calls = 0
 

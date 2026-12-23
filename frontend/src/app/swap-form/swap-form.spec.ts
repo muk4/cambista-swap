@@ -195,3 +195,26 @@ describe("swap form assets", () => {
     expect((await form.question()).request.params.get("amount")).toBe("0.5");
   });
 });
+
+describe("swap form refusal without limits", () => {
+  useFakeClock();
+
+  it("never writes empty limits, and keeps the ones it already knows", async () => {
+    const form = openForm("en-US");
+
+    await form.question();
+
+    await form.type("0.01");
+    await form.refuseShape(await form.question());
+
+    expect([form.isRejected(), form.limits()]).toEqual([true, ""]);
+
+    await form.type("0.02");
+    await form.answer(await form.question(), quoteBody("0.02", "0.48"));
+    await form.type("0.03");
+    await form.refuseShape(await form.question());
+
+    expect([form.isRejected(), form.limits()]).toEqual([true, "From 0.00132 to 0.03299 ETH (2-50 USD)"]);
+    expect(form.payout.value).toBe("");
+  });
+});

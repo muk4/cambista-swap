@@ -35,6 +35,7 @@ export interface FormPage extends OpenApp {
   question(): Promise<TestRequest>;
   answer(request: TestRequest, body: Record<string, string>): Promise<void>;
   refuse(request: TestRequest): Promise<void>;
+  refuseShape(request: TestRequest): Promise<void>;
   start(): Promise<void>;
   type(text: string): Promise<void>;
   choose(select: HTMLSelectElement, asset: string): Promise<void>;
@@ -79,9 +80,17 @@ function answering(app: OpenApp) {
     await app.wait(0);
   }
 
-  async function refuse(request: TestRequest): Promise<void> {
-    request.flush({ code: "VALIDATION", fields: ["amount"], params: limitParams }, { status: 422, statusText: "Unprocessable Content" });
+  async function refuseWith(request: TestRequest, params: Record<string, string>): Promise<void> {
+    request.flush({ code: "VALIDATION", fields: ["amount"], params }, { status: 422, statusText: "Unprocessable Content" });
     await app.wait(0);
+  }
+
+  function refuse(request: TestRequest): Promise<void> {
+    return refuseWith(request, limitParams);
+  }
+
+  function refuseShape(request: TestRequest): Promise<void> {
+    return refuseWith(request, {});
   }
 
   async function start(): Promise<void> {
@@ -89,7 +98,7 @@ function answering(app: OpenApp) {
     await answer(await question(), quoteBody("0.0053", "0.127943"));
   }
 
-  return { question, answer, refuse, start };
+  return { question, answer, refuse, refuseShape, start };
 }
 
 function acting(app: OpenApp) {

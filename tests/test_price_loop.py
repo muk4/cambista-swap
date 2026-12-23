@@ -1,11 +1,12 @@
 import asyncio
+import time
 from collections.abc import AsyncGenerator, Callable, Coroutine
 from contextlib import asynccontextmanager
 from decimal import Decimal
 
 import pytest
 from database_session import session
-from serving import eventually
+from serving import eventually, serving
 
 from cambista.config import Config
 from cambista.db.database import Database
@@ -145,3 +146,46 @@ async def test_stopping_the_supervisor_stops_its_loop() -> None:
         await asyncio.sleep(OFTEN_SECONDS)
 
     assert stopped.is_set()
+
+
+class Crash(BaseException):
+    pass
+
+
+class SilentPrices:
+    def __init__(self) -> None:
+        self.asked = asyncio.Event()
+        self.cancelled = asyncio.Event()
+
+    async def usd_prices(self) -> dict[str, Decimal]:
+        self.asked.set()
+
+        try:
+            await asyncio.Event().wait()
+        finally:
+            self.cancelled.set()
+
+        return {}
+
+
+async def test_the_running_app_starts_a_crashed_price_loop_again(database_url: str) -> None:
+    source = MemoryPrices(coins("1600"))
+    source.failure = Crash()
+
+    async with serving(Config(database_url=database_url, loop_restart_delay_seconds=OFTEN_SECONDS), prices=source):
+        await eventually(lambda: asyncio.sleep(0, source.calls > 0))
+        source.failure = None
+        await eventually(eth_is(database_url, "1600"))
+
+
+async def test_shutting_down_cancels_a_price_source_that_never_answers(database_url: str) -> None:
+    source = SilentPrices()
+
+    async with serving(Config(database_url=database_url, database_connect_timeout_seconds=5), prices=source):
+        async with asyncio.timeout(5):
+            await source.asked.wait()
+
+        shutting_down_at = time.monotonic()
+
+    assert time.monotonic() - shutting_down_at < 2
+    assert source.cancelled.is_set()

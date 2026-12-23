@@ -2,6 +2,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 
+from cambista.domain.amounts import AmountFormat
 from cambista.domain.assets import Asset
 from cambista.domain.fees import RateType
 
@@ -15,6 +16,7 @@ class Offer:
     start_usd: Decimal
     start_digits: int
     limit_digits: int
+    amount_format: AmountFormat
 
     def find(self, code: str) -> Asset | None:
         return next((asset for asset in self.assets if asset.code == code), None)

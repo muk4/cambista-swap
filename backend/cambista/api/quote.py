@@ -11,8 +11,6 @@ from cambista.domain.offer import Offer
 from cambista.domain.quote import Quote, QuoteRequest
 from cambista.services.quotes import Quotes
 
-AMOUNT = r"^[0-9]{1,20}(\.[0-9]{1,18})?$"
-
 
 class QuoteBody(BaseModel):
     deposit_amount: str
@@ -28,6 +26,8 @@ class QuoteBody(BaseModel):
 def quote_router(quotes: Quotes, offer: Offer) -> APIRouter:
     router = APIRouter()
     offered: dict[str, JsonValue] = {"enum": [asset.code for asset in offer.assets]}
+    digits = offer.amount_format
+    shape = rf"^[0-9]{{1,{digits.whole_digits}}}(\.[0-9]{{1,{digits.fraction_digits}}})?$"
 
     def body(quote: Quote) -> QuoteBody:
         return QuoteBody(
@@ -46,7 +46,7 @@ def quote_router(quotes: Quotes, offer: Offer) -> APIRouter:
         deposit_asset: Annotated[str, Query(json_schema_extra=offered)],
         payout_asset: Annotated[str, Query(json_schema_extra=offered)],
         rate_type: RateType,
-        amount: Annotated[str | None, Query(pattern=AMOUNT)] = None,
+        amount: Annotated[str | None, Query(pattern=shape)] = None,
     ) -> QuoteBody:
         given = None if amount is None else Decimal(amount)
 

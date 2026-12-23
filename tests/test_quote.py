@@ -54,3 +54,13 @@ def test_only_two_different_offered_assets_make_a_pair(deposit: str, payout: str
         make_quote(OFFER, PRICES, asked(deposit, payout))
 
     assert refusal.value.fields == (field,)
+
+
+@pytest.mark.parametrize(
+    ("deposit", "payout", "amount", "expected"),
+    [("ETH", "SOL", "0.01", "0.246706915"), ("SOL", "ETH", "0.1", "0.003813837158657463")],
+)
+def test_the_payout_is_cut_to_the_decimals_of_the_payout_asset(deposit: str, payout: str, amount: str, expected: str) -> None:
+    prices = {"ETH": Decimal("1515.34"), "SOL": Decimal("59.58")}
+
+    assert make_quote(OFFER, prices, asked(deposit, payout, amount=amount)).payout_amount == Decimal(expected)

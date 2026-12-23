@@ -1,3 +1,5 @@
+import { offer } from "./api/schema";
+
 export function formatAmount(amount: string): string {
   if (!amount.includes(".")) {
     return amount;
@@ -6,7 +8,7 @@ export function formatAmount(amount: string): string {
   return amount.replace(/\.?0+$/u, "");
 }
 
-const typedAmount = /^(\d{0,20})(?:\.(\d{0,18}))?$/u;
+const typedAmount = new RegExp(`^(\\d{0,${offer.amountDigits.whole}})(?:\\.(\\d{0,${offer.amountDigits.fraction}}))?$`, "u");
 
 export function withDots(typed: string): string {
   return typed.replaceAll(",", ".");

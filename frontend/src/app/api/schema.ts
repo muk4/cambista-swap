@@ -156,5 +156,9 @@ export const offer = {
   "feePercent": {
     "floating": "3",
     "fixed": "4"
+  },
+  "amountDigits": {
+    "whole": 20,
+    "fraction": 18
   }
 } as const;

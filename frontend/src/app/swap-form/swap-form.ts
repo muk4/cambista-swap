@@ -9,11 +9,17 @@ import { offer } from "../api/schema";
 import { config } from "../config";
 import { ServerNotice } from "../server-notice/server-notice";
 import { Texts } from "../texts/texts";
+import type { Limits } from "./limits";
 import { type Answer, type AssetCode, type Question, Quotes, type RateType } from "./quotes";
 
 interface Suggestion {
   asset: AssetCode;
   amount: string;
+}
+
+interface KnownLimits {
+  asset: AssetCode;
+  limits: Limits;
 }
 
 function isSameQuestion(one: Question, other: Question): boolean {
@@ -34,6 +40,7 @@ export class SwapForm {
   private readonly quotes = inject(Quotes);
   private readonly typed = signal<string | null>(null);
   private readonly suggestion = signal<Suggestion | null>(null);
+  private readonly known = signal<KnownLimits | null>(null);
 
   protected readonly texts = inject(Texts);
   protected readonly assets = offer.assets;
@@ -62,7 +69,10 @@ export class SwapForm {
   private readonly answer = toSignal(
     toObservable(this.question).pipe(
       switchMap((question) => this.quotes.watch(question)),
-      tap((answer) => this.keepSuggestion(answer)),
+      tap((answer) => {
+        this.keepLimits(answer);
+        this.keepSuggestion(answer);
+      }),
     ),
   );
   private readonly fitting = computed(() => {
@@ -77,9 +87,9 @@ export class SwapForm {
   });
 
   protected readonly limits = computed(() => {
-    const answer = this.answer();
+    const known = this.known();
 
-    return answer?.question.deposit === this.deposit() ? this.texts.current().swapForm.limits(answer.limits, this.deposit()) : "";
+    return known?.asset === this.deposit() ? this.texts.current().swapForm.limits(known.limits, known.asset) : "";
   });
   protected readonly isRejected = computed(() => {
     const isNotAnAmount = this.amountText() !== "" && this.amount() === undefined;
@@ -131,6 +141,12 @@ export class SwapForm {
     }
 
     side.set(chosen);
+  }
+
+  private keepLimits({ question, limits }: Answer): void {
+    if (limits) {
+      this.known.set({ asset: question.deposit, limits });
+    }
   }
 
   private keepSuggestion({ question, quote }: Answer): void {

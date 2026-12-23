@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from decimal import Decimal
 
 import pytest
@@ -8,8 +9,10 @@ from database_session import session
 from httpx import AsyncClient
 from serving import eventually, serving, wait_until_healthy
 
-from cambista.config import Config
+from cambista.config import OFFER, Config
 from cambista.db.migrator import MIGRATION_LOCK_KEY
+from cambista.domain.amounts import AmountFormat
+from cambista.domain.offer import Offer
 from cambista.prices.memory import MemoryPrices
 
 pytestmark = pytest.mark.anyio
@@ -19,8 +22,8 @@ ETH_TO_SOL = {"deposit_asset": "ETH", "payout_asset": "SOL", "rate_type": "float
 
 
 @asynccontextmanager
-async def quoting(database_url: str, source: MemoryPrices) -> AsyncGenerator[AsyncClient]:
-    async with serving(Config(database_url=database_url), prices=source) as client:
+async def quoting(database_url: str, source: MemoryPrices, offer: Offer = OFFER) -> AsyncGenerator[AsyncClient]:
+    async with serving(Config(database_url=database_url, offer=offer), prices=source) as client:
 
         async def refreshed() -> bool:
             response = await client.get("/quote", params=ETH_TO_SOL)
@@ -139,3 +142,13 @@ async def test_a_copy_that_waited_for_the_migrations_has_current_prices_right_af
                 return response.json()["rate"] == "20"
 
             await eventually(refreshed)
+
+
+@pytest.mark.parametrize(("amount", "status"), [("0.005", 200), ("0.0050", 200), ("0.00500", 422), ("0000.005", 422)])
+async def test_the_digits_an_amount_may_have_come_from_the_configuration(database_url: str, amount: str, status: int) -> None:
+    offer = replace(OFFER, amount_format=AmountFormat(whole_digits=3, fraction_digits=4))
+
+    async with quoting(database_url, MemoryPrices(PRICES), offer) as client:
+        response = await client.get("/quote", params={**ETH_TO_SOL, "amount": amount})
+
+    assert response.status_code == status

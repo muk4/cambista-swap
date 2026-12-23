@@ -1,6 +1,13 @@
+from dataclasses import dataclass
 from decimal import ROUND_DOWN, Context, Decimal, localcontext
 
 EXACT = Context(prec=80, rounding=ROUND_DOWN)
+
+
+@dataclass(frozen=True)
+class AmountFormat:
+    whole_digits: int
+    fraction_digits: int
 
 
 def step(decimals: int) -> Decimal:

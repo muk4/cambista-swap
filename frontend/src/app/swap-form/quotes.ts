@@ -28,7 +28,7 @@ export interface Quote {
 
 export interface Answer {
   question: Question;
-  limits: Limits;
+  limits: Limits | null;
   quote: Quote | null;
 }
 
@@ -38,7 +38,11 @@ function paramsFor({ deposit, payout, rateType, amount }: Question): HttpParams 
   return amount === undefined ? params : params.set("amount", amount);
 }
 
-function limitsFrom(fields: LimitFields): Limits {
+function limitsFrom(fields: Partial<LimitFields>): Limits | null {
+  if (!(fields.minimum && fields.maximum && fields.minimum_usd && fields.maximum_usd)) {
+    return null;
+  }
+
   return { minimum: fields.minimum, maximum: fields.maximum, minimumUsd: fields.minimum_usd, maximumUsd: fields.maximum_usd };
 }
 
@@ -53,7 +57,7 @@ function refused(question: Question, error: unknown): Observable<Answer> {
     return throwError(() => error);
   }
 
-  return of({ question, limits: limitsFrom(body.params as LimitFields), quote: null });
+  return of({ question, limits: limitsFrom(body.params), quote: null });
 }
 
 @Injectable({ providedIn: "root" })

@@ -2,6 +2,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
 
+from cambista.domain.amounts import AmountFormat
 from cambista.domain.assets import Asset
 from cambista.domain.fees import RateType
 from cambista.domain.offer import Offer
@@ -14,6 +15,7 @@ OFFER = Offer(
     start_usd=Decimal(8),
     start_digits=2,
     limit_digits=4,
+    amount_format=AmountFormat(whole_digits=20, fraction_digits=18),
 )
 
 
