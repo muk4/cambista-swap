@@ -1,7 +1,9 @@
-from decimal import Decimal, localcontext
+from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
 from enum import StrEnum
 
 from cambista.domain.amounts import EXACT, round_down
+
+DIVISION_RESIDUE_REMOVED = Context(prec=60, rounding=ROUND_HALF_EVEN)
 
 
 class RateType(StrEnum):
@@ -9,6 +11,17 @@ class RateType(StrEnum):
     FIXED = "fixed"
 
 
-def payout_amount(deposit: Decimal, deposit_price: Decimal, payout_price: Decimal, fee: Decimal, decimals: int) -> Decimal:
+def exact_rate(deposit_price: Decimal, payout_price: Decimal) -> Decimal:
     with localcontext(EXACT):
-        return round_down(deposit * deposit_price * (1 - fee) / payout_price, decimals)
+        return deposit_price / payout_price
+
+
+def payout_at_rate(deposit: Decimal, rate: Decimal, fee: Decimal, decimals: int) -> Decimal:
+    with localcontext(EXACT):
+        amount = deposit * rate * (1 - fee)
+
+    return round_down(DIVISION_RESIDUE_REMOVED.plus(amount), decimals)
+
+
+def payout_amount(deposit: Decimal, deposit_price: Decimal, payout_price: Decimal, fee: Decimal, decimals: int) -> Decimal:
+    return payout_at_rate(deposit, exact_rate(deposit_price, payout_price), fee, decimals)

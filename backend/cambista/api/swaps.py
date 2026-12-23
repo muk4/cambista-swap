@@ -27,6 +27,11 @@ class EventBody(BaseModel):
     created_at: datetime
 
 
+class ConfirmationsBody(BaseModel):
+    count: int
+    required: int
+
+
 def swaps_router(swaps: Swaps, offer: Offer) -> APIRouter:
     router = APIRouter()
     offered = asset_choices(offer)
@@ -48,11 +53,15 @@ def swaps_router(swaps: Swaps, offer: Offer) -> APIRouter:
         rate_type: RateType
         deposit_amount: str
         payout_amount: str
+        received_amount: str | None
         deposit_address: str
+        payout_address: str
         seconds_left: int
+        confirmations: ConfirmationsBody | None
 
     def body(view: SwapView) -> SwapBody:
         swap = view.swap
+        confirmations = view.confirmations
 
         return SwapBody(
             id=str(swap.id),
@@ -62,8 +71,11 @@ def swaps_router(swaps: Swaps, offer: Offer) -> APIRouter:
             rate_type=swap.rate_type,
             deposit_amount=plain(swap.deposit_amount),
             payout_amount=plain(view.payout_amount),
+            received_amount=None if view.received_amount is None else plain(view.received_amount),
             deposit_address=swap.deposit_address,
+            payout_address=swap.payout_address,
             seconds_left=view.seconds_left,
+            confirmations=None if confirmations is None else ConfirmationsBody(count=confirmations.count, required=confirmations.required),
         )
 
     @router.post(

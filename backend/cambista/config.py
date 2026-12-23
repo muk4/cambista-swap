@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 OFFER = Offer(
-    assets=(Asset("ETH", 18, "Ethereum", "Ethereum Sepolia"), Asset("SOL", 9, "Solana", "Solana devnet")),
+    assets=(Asset("ETH", 18, "Ethereum", "Ethereum Sepolia", 6), Asset("SOL", 9, "Solana", "Solana devnet", 1)),
     fees={RateType.FLOATING: Decimal("0.03"), RateType.FIXED: Decimal("0.04")},
     minimum_usd=Decimal(2),
     maximum_usd=Decimal(50),
@@ -41,7 +41,11 @@ class Config:
     price_timeout_seconds: float = 10
     loop_restart_delay_seconds: float = 5
     deposit_window_seconds: float = 7200
+    network_loop_seconds: float = 5
+    network_timeout_seconds: float = 10
+    workers_start_delay_seconds: float = 0
     memory_networks: bool = False
+    memory_block_seconds: float = 3
     turnstile_url: str = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
     turnstile_secret_key: str = field(default="", repr=False)
     bot_check_timeout_seconds: float = 5
@@ -57,6 +61,7 @@ def load_config(environment: Mapping[str, str]) -> Config:
     return Config(
         database_url=database_url,
         frontend_origin=environment.get("FRONTEND_ORIGIN") or Config.frontend_origin,
+        workers_start_delay_seconds=int(environment.get("WORKERS_START_DELAY_SECONDS") or 0),
         memory_networks=environment.get("MEMORY_NETWORKS") == "true",
         turnstile_secret_key=environment.get("TURNSTILE_SECRET_KEY") or "",
     )

@@ -12,7 +12,7 @@ from cambista.config import Config
 from cambista.db.database import Database
 from cambista.prices.memory import MemoryPrices
 from cambista.services.prices import Prices
-from cambista.workers.prices import refresh_prices_forever
+from cambista.workers.passes import repeat_forever
 from cambista.workers.supervisor import keep_running
 
 if TYPE_CHECKING:
@@ -77,7 +77,7 @@ async def test_prices_are_saved_right_away_and_then_again_and_again(database_url
     async with migrated(database_url) as database:
         prices = Prices(database, source, timeout_seconds=5)
 
-        async with running(refresh_prices_forever(prices, interval_seconds=OFTEN_SECONDS)):
+        async with running(repeat_forever("price loop", prices.refresh, interval_seconds=OFTEN_SECONDS)):
             await eventually(eth_is(database_url, "1600"))
             source.prices = coins("1700")
             await eventually(eth_is(database_url, "1700"))
@@ -88,7 +88,7 @@ async def test_the_last_price_stays_while_the_source_fails_and_is_replaced_once_
 
     async with (
         migrated(database_url) as database,
-        running(refresh_prices_forever(Prices(database, source, timeout_seconds=5), interval_seconds=OFTEN_SECONDS)),
+        running(repeat_forever("price loop", Prices(database, source, timeout_seconds=5).refresh, interval_seconds=OFTEN_SECONDS)),
     ):
         await eventually(eth_is(database_url, "1600"))
         source.prices = coins("1700")
@@ -108,7 +108,7 @@ async def test_a_source_that_never_answers_is_given_up_on_and_asked_again(databa
 
     async with (
         migrated(database_url) as database,
-        running(refresh_prices_forever(Prices(database, source, timeout_seconds=0.05), interval_seconds=OFTEN_SECONDS)),
+        running(repeat_forever("price loop", Prices(database, source, timeout_seconds=0.05).refresh, interval_seconds=OFTEN_SECONDS)),
     ):
         await eventually(eth_is(database_url, "1600"))
 

@@ -26,6 +26,11 @@ class EventType(StrEnum):
     ERROR = "error"
 
 
+class ConfirmedTransfer(StrEnum):
+    DEPOSIT = "deposit"
+    PAYOUT = "payout"
+
+
 @dataclass(frozen=True)
 class NewEvent:
     type: EventType
@@ -38,6 +43,10 @@ class Event:
     type: EventType
     data: Mapping[str, str]
     created_at: datetime
+
+
+def confirmations_event(of: ConfirmedTransfer, count: int, required: int) -> NewEvent:
+    return NewEvent(EventType.CONFIRMATIONS, {"of": of, "count": str(count), "required": str(required)})
 
 
 def opening_events(deposit_asset: str) -> tuple[NewEvent, ...]:
