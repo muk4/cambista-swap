@@ -9,9 +9,11 @@ from typing import TYPE_CHECKING
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from cambista.api.errors import add_error_handlers
+from cambista.api.client_address import ClientAddress
+from cambista.api.errors import ErrorCode, add_error_handlers, error_responses
 from cambista.api.health import health_router
 from cambista.api.quote import quote_router
+from cambista.api.rate_limit import RateLimitMiddleware, RequestLimit
 from cambista.api.swaps import swaps_router
 from cambista.bot_check.turnstile import TurnstileCheck
 from cambista.chains.eth_address import is_eth_address
@@ -91,7 +93,15 @@ def create_app(
             await migrations.stop(config.database_connect_timeout_seconds)
             await database.close()
 
-    app = FastAPI(title="cambista-swap", lifespan=lifespan)
+    requests = RequestLimit(
+        limit=config.request_limit,
+        window_seconds=config.request_window_seconds,
+        max_addresses=config.request_limit_max_addresses,
+        clock=outside.clock,
+    )
+    client_address = ClientAddress(config.client_address_header, config.request_limit_ipv6_prefix_bits)
+    app = FastAPI(title="cambista-swap", lifespan=lifespan, responses=error_responses(ErrorCode.RATE_LIMITED))
+    app.add_middleware(RateLimitMiddleware, requests=requests, client_address=client_address)
     app.add_middleware(CORSMiddleware, allow_origins=[config.frontend_origin], allow_methods=["GET", "POST"])
     add_error_handlers(app)
     app.include_router(health_router(Health(database, migrations, config.health_timeout_seconds)))

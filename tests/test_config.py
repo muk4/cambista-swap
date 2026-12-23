@@ -46,6 +46,17 @@ def test_in_memory_networks_are_off_without_the_switch() -> None:
     assert not load_config({"DATABASE_URL": DATABASE_URL}).memory_networks
 
 
+def test_an_address_gets_120_requests_a_minute() -> None:
+    config = load_config({"DATABASE_URL": DATABASE_URL})
+
+    assert (config.request_limit, config.request_window_seconds) == (120, 60)
+
+
+def test_the_header_of_the_proxy_is_believed_only_when_it_is_named() -> None:
+    assert load_config({"DATABASE_URL": DATABASE_URL}).client_address_header == ""
+    assert load_config({"DATABASE_URL": DATABASE_URL, "CLIENT_ADDRESS_HEADER": "CF-Connecting-IP"}).client_address_header == "CF-Connecting-IP"
+
+
 def test_there_are_2_hours_to_deposit_within_2_percent() -> None:
     config = load_config({"DATABASE_URL": DATABASE_URL})
 
