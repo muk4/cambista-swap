@@ -1,7 +1,7 @@
 import { TestBed } from "@angular/core/testing";
 import { describe, expect, it } from "vitest";
 import { useFakeClock } from "../../testing/fake-clock";
-import { CREATED_AT, eventBody, ID, OPENING, openSwap, swapBody } from "../../testing/swap-page";
+import { CREATED_AT, eventBody, ID, OPENING, openSwap, type Swap, type SwapEvent, swapBody } from "../../testing/swap-page";
 import { config } from "../config";
 import { Texts } from "../texts/texts";
 
@@ -92,6 +92,112 @@ describe("swap page amounts and time", () => {
   });
 });
 
+const settled = Object.fromEntries([
+  ["received_amount", "0.00201"],
+  ["payout_amount", "0.0482390001"],
+]);
+const steps = {
+  confirming: { status: "confirming", confirmations: { count: 2, required: 6 } },
+  payingOut: { status: "paying_out", confirmations: { count: 0, required: 1 }, ...settled },
+  completed: { status: "completed", confirmations: { count: 1, required: 1 }, ...settled },
+} satisfies Record<string, Partial<Swap>>;
+
+describe("swap page after the deposit", () => {
+  useFakeClock();
+
+  it.each([
+    ["en-US", "Wait for deposit confirmations (2/6)", "Usually 1-2 minutes."],
+    ["pl-PL", "Poczekaj na potwierdzenia wpłaty (2/6)", "Zwykle 1-2 minuty."],
+  ])("counts the deposit confirmations (%s)", async (language, title, time) => {
+    const swap = await openSwap(language);
+
+    await swap.answer(swapBody(steps.confirming));
+
+    expect(swap.texts("app-instruction > *")).toEqual([title, time]);
+    expect(swap.text(".pair")).toBe("0.002 ETH → ≈ 0.048 SOL");
+    expect(swap.stepsDone()).toEqual(["done", "current", "ahead", "ahead"]);
+    expect(swap.page.querySelector(".time-left, .deposit-address")).toBeNull();
+  });
+
+  it.each([
+    ["en-US", "Wait for payout confirmations (0/1)", "To address 7Yx3...kQ9d. Usually under a minute."],
+    ["pl-PL", "Poczekaj na potwierdzenia wypłaty (0/1)", "Na adres 7Yx3...kQ9d. Zwykle poniżej minuty."],
+  ])("counts the payout confirmations and shows the actual amounts (%s)", async (language, title, details) => {
+    const swap = await openSwap(language);
+
+    await swap.answer(swapBody(steps.payingOut));
+
+    expect(swap.texts("app-instruction > *")).toEqual([title, details]);
+    expect(swap.text(".pair")).toBe("0.00201 ETH → 0.048239 SOL");
+    expect(swap.stepsDone()).toEqual(["done", "done", "current", "ahead"]);
+  });
+
+  it.each([
+    ["en-US", "Done, check your wallet", "0.048239 SOL is at address 7Yx3...kQ9d."],
+    ["pl-PL", "Gotowe, sprawdź swój portfel", "0.048239 SOL jest na adresie 7Yx3...kQ9d."],
+  ])("says where the coins are at the end (%s)", async (language, title, details) => {
+    const swap = await openSwap(language);
+
+    await swap.answer(swapBody(steps.completed));
+
+    expect(swap.texts(".completed > *")).toEqual([title, details]);
+    expect(swap.text(".pair")).toBe("0.00201 ETH → 0.048239 SOL");
+    expect(swap.stepsDone()).toEqual(["done", "done", "done", "done"]);
+  });
+});
+
+describe("swap page console", () => {
+  useFakeClock();
+
+  it.each([
+    [
+      "en-US",
+      [
+        "Deposit of 0.00201 ETH detected",
+        "Deposit confirmations 2/6",
+        "Deposit confirmed (6/6)",
+        "Rate set, payout 0.048239 SOL",
+        "Payout sent",
+        "Payout confirmations 0/1",
+        "Payout confirmed (1/1)",
+        "Swap completed",
+      ],
+    ],
+    [
+      "pl-PL",
+      [
+        "Wykryto wpłatę 0.00201 ETH",
+        "Potwierdzenia wpłaty 2/6",
+        "Wpłata potwierdzona (6/6)",
+        "Kurs ustalony, wypłata 0.048239 SOL",
+        "Wypłata wysłana",
+        "Potwierdzenia wypłaty 0/1",
+        "Wypłata potwierdzona (1/1)",
+        "Swap zakończony",
+      ],
+    ],
+  ])("tells the whole story in the console (%s)", async (language, lines) => {
+    const swap = await openSwap(language);
+    const story: [SwapEvent["type"], Record<string, string>][] = [
+      ["deposit_detected", { amount: "0.00201", asset: "ETH" }],
+      ["confirmations", { of: "deposit", count: "2", required: "6" }],
+      ["deposit_confirmed", { count: "6", required: "6" }],
+      ["rate_set", { amount: "0.0482390001", asset: "SOL" }],
+      ["payout_sent", {}],
+      ["confirmations", { of: "payout", count: "0", required: "1" }],
+      ["payout_confirmed", { count: "1", required: "1" }],
+      ["swap_completed", {}],
+    ];
+
+    await swap.answer(
+      swapBody(steps.completed),
+      story.map(([type, data], index) => eventBody(index + 1, type, data)),
+    );
+
+    expect(swap.lines()).toEqual(lines.map(atTime));
+  });
+});
+
 describe("swap page refreshing", () => {
   useFakeClock();
 
@@ -121,7 +227,6 @@ describe("swap page refreshing", () => {
 
     expect(swap.requested(`/swaps/${ID}`)).toEqual([]);
     expect(swap.texts("app-event-log header > *")).toEqual(["Events"]);
-    expect(swap.page.querySelector("h1")).toBeNull();
   });
 
   it.each(["confirming", "paying_out", "expired", "refunding"] as const)("goes on while the swap is %s", async (status) => {
@@ -132,7 +237,15 @@ describe("swap page refreshing", () => {
 
     await swap.answer(swapBody({ status }), [], 2);
     expect(swap.texts("app-event-log header > *")).toEqual(["Events", "live"]);
+  });
+
+  it.each(["expired", "refunding", "refunded", "failed"] as const)("gives no instruction yet while the swap is %s", async (status) => {
+    const swap = await openSwap("en-US");
+
+    await swap.answer(swapBody({ status }));
+
     expect(swap.page.querySelector("h1")).toBeNull();
+    expect(swap.page.querySelector("app-steps [aria-current=step]")).toBeNull();
   });
 
   it("keeps what it has and tries again when the server does not answer", async () => {

@@ -36,6 +36,12 @@ export const en = {
     tolerance: (percent: string): string => `In one transaction, within ${percent}%.`,
     amount: "Amount",
     address: (network: string): string => `Address, ${network}`,
+    usualTime: (asset: string): string => (asset === "SOL" ? "Usually under a minute." : "Usually 1-2 minutes."),
+    confirming: (progress: string): string => `Wait for deposit confirmations (${progress})`,
+    payingOut: (progress: string): string => `Wait for payout confirmations (${progress})`,
+    payingTo: (address: string): string => `To address ${address}.`,
+    completed: "Done, check your wallet",
+    paidOut: (amount: string, address: string): string => `${amount} is at address ${address}.`,
     missing: { title: "There is no such swap", advice: "Check the link.", newSwap: "New swap" },
   },
   eventLog: {
@@ -43,6 +49,16 @@ export const en = {
     live: "live",
     swapCreated: "Swap created",
     waitingForDeposit: (asset: string): string => `Waiting for the ${asset} deposit`,
+    depositDetected: (amount: string): string => `Deposit of ${amount} detected`,
+    confirmations: {
+      deposit: (progress: string): string => `Deposit confirmations ${progress}`,
+      payout: (progress: string): string => `Payout confirmations ${progress}`,
+    },
+    depositConfirmed: (progress: string): string => `Deposit confirmed (${progress})`,
+    rateSet: (amount: string): string => `Rate set, payout ${amount}`,
+    payoutSent: "Payout sent",
+    payoutConfirmed: (progress: string): string => `Payout confirmed (${progress})`,
+    swapCompleted: "Swap completed",
   },
 };
 

@@ -35,6 +35,12 @@ export const pl: Dictionary = {
     tolerance: (percent) => `W jednej transakcji, z dokładnością do ${percent}%.`,
     amount: "Kwota",
     address: (network) => `Adres, ${network}`,
+    usualTime: (asset) => (asset === "SOL" ? "Zwykle poniżej minuty." : "Zwykle 1-2 minuty."),
+    confirming: (progress) => `Poczekaj na potwierdzenia wpłaty (${progress})`,
+    payingOut: (progress) => `Poczekaj na potwierdzenia wypłaty (${progress})`,
+    payingTo: (address) => `Na adres ${address}.`,
+    completed: "Gotowe, sprawdź swój portfel",
+    paidOut: (amount, address) => `${amount} jest na adresie ${address}.`,
     missing: { title: "Nie ma takiego swapu", advice: "Sprawdź link.", newSwap: "Nowy swap" },
   },
   eventLog: {
@@ -42,5 +48,15 @@ export const pl: Dictionary = {
     live: "na żywo",
     swapCreated: "Swap utworzony",
     waitingForDeposit: (asset) => `Czekamy na wpłatę ${asset}`,
+    depositDetected: (amount) => `Wykryto wpłatę ${amount}`,
+    confirmations: {
+      deposit: (progress) => `Potwierdzenia wpłaty ${progress}`,
+      payout: (progress) => `Potwierdzenia wypłaty ${progress}`,
+    },
+    depositConfirmed: (progress) => `Wpłata potwierdzona (${progress})`,
+    rateSet: (amount) => `Kurs ustalony, wypłata ${amount}`,
+    payoutSent: "Wypłata wysłana",
+    payoutConfirmed: (progress) => `Wypłata potwierdzona (${progress})`,
+    swapCompleted: "Swap zakończony",
   },
 };
