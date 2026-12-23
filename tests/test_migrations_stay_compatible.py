@@ -5,7 +5,8 @@ import pytest
 from cambista.db.database import MIGRATIONS_DIRECTORY
 
 TABLE = r"(?:IF\s+(?:NOT\s+)?EXISTS\s+)?(?:ONLY\s+)?([\w\".]+)"
-CREATED_TABLE = re.compile(rf"\bCREATE\s+TABLE\s+{TABLE}", re.IGNORECASE)
+CREATED_TABLE = re.compile(r"\bCREATE\s+TABLE\s+(?!IF\s)([\w\".]+)", re.IGNORECASE)
+LITERAL_OR_COMMENT = re.compile(r"('(?:[^']|'')*')|--[^\n]*|/\*.*?\*/", re.DOTALL)
 ALTERED_TABLE = re.compile(rf"ALTER\s+TABLE\s+{TABLE}\s+(.*)", re.IGNORECASE | re.DOTALL)
 UNIQUE_INDEX = re.compile(r"CREATE\s+UNIQUE\s+INDEX\b.*?\bON\s+(?:ONLY\s+)?([\w\".]+)", re.IGNORECASE | re.DOTALL)
 REMOVES_OR_TIGHTENS = re.compile(r"\b(DROP|RENAME|TRUNCATE|SET\s+NOT\s+NULL|ALTER\s+(COLUMN\s+)?\S+\s+(SET\s+DATA\s+)?TYPE)\b", re.IGNORECASE)
@@ -13,6 +14,10 @@ NEXT_ACTION = re.compile(r",(?=\s*(?:ADD|ALTER|DROP|RENAME)\b)", re.IGNORECASE)
 RULE = re.compile(r"\b(CONSTRAINT|CHECK|UNIQUE|PRIMARY|FOREIGN|REFERENCES|EXCLUDE)\b", re.IGNORECASE)
 NOT_NULL = re.compile(r"\bNOT\s+NULL\b", re.IGNORECASE)
 DEFAULT = re.compile(r"\bDEFAULT\b", re.IGNORECASE)
+
+
+def without_comments(sql: str) -> str:
+    return LITERAL_OR_COMMENT.sub(lambda found: found[1] or " ", sql)
 
 
 def table_name(written: str) -> str:
@@ -41,9 +46,10 @@ def statement_breaks(statement: str, new_tables: set[str]) -> bool:
 
 
 def breaks_a_running_copy(sql: str) -> bool:
-    new_tables = {table_name(written) for written in CREATED_TABLE.findall(sql)}
+    code = without_comments(sql)
+    new_tables = {table_name(written) for written in CREATED_TABLE.findall(code)}
 
-    return any(statement_breaks(statement.strip(), new_tables) for statement in sql.split(";"))
+    return any(statement_breaks(statement.strip(), new_tables) for statement in code.split(";"))
 
 
 @pytest.mark.parametrize(
@@ -69,6 +75,13 @@ def breaks_a_running_copy(sql: str) -> bool:
         "CREATE UNIQUE INDEX one_rate ON swaps (rate)",
         "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS one_rate ON public.swaps (rate)",
         "CREATE TABLE rates (id int); CREATE UNIQUE INDEX one_rate ON swaps (rate)",
+        "-- one rate for each swap\nCREATE UNIQUE INDEX one_rate ON swaps (rate)",
+        "/* the rate\n   stays positive */\nALTER TABLE swaps ADD CHECK (rate > 0)",
+        "CREATE TABLE rates (id int); -- and the old table\nALTER TABLE swaps ADD x text NOT NULL",
+        "-- CREATE TABLE swaps came first\nCREATE UNIQUE INDEX one_rate ON swaps (rate)",
+        "INSERT INTO notes VALUES ('--'); DROP TABLE swaps",
+        "CREATE TABLE IF NOT EXISTS swaps (id int); ALTER TABLE swaps ADD CONSTRAINT positive CHECK (id > 0)",
+        "CREATE TABLE IF NOT EXISTS swaps (id int); CREATE UNIQUE INDEX one_id ON swaps (id)",
     ],
 )
 def test_a_change_an_old_copy_cannot_survive_is_recognised(sql: str) -> None:
@@ -83,7 +96,9 @@ def test_a_change_an_old_copy_cannot_survive_is_recognised(sql: str) -> None:
         "CREATE INDEX by_rate ON swaps (rate)",
         "CREATE TABLE rates (id int PRIMARY KEY, price numeric NOT NULL UNIQUE, CHECK (price > 0))",
         "CREATE TABLE rates (id int); CREATE UNIQUE INDEX one_id ON rates (id)",
-        "CREATE TABLE IF NOT EXISTS public.rates (id int); ALTER TABLE rates ADD CONSTRAINT positive CHECK (id > 0)",
+        "CREATE TABLE public.rates (id int); ALTER TABLE rates ADD CONSTRAINT positive CHECK (id > 0)",
+        "CREATE TABLE IF NOT EXISTS rates (id int PRIMARY KEY)",
+        "-- nothing here may DROP or RENAME\nCREATE TABLE rates (id int)",
         "CREATE TABLE rates (id int); ALTER TABLE rates ADD COLUMN price numeric NOT NULL",
     ],
 )

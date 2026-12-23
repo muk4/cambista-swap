@@ -1,6 +1,7 @@
 import asyncio
 import time
 from pathlib import Path
+from typing import override
 
 import pytest
 from database_session import first_column
@@ -9,6 +10,9 @@ from serving import health, serving, wait_until_healthy
 from tcp_switch import TcpSwitch
 
 from cambista.config import Config
+from cambista.db.database import Database
+from cambista.services.health import Health
+from cambista.services.migrations import Migrations
 
 pytestmark = pytest.mark.anyio
 
@@ -101,3 +105,28 @@ async def test_the_frontend_can_read_a_503_too() -> None:
 
     assert response.status_code == 503
     assert response.headers["access-control-allow-origin"] == FRONTEND
+
+
+class HangingDatabase(Database):
+    def __init__(self) -> None:
+        super().__init__(Config(database_url=UNREACHABLE_URL))
+        self.ping_was_cancelled = asyncio.Event()
+
+    @override
+    async def ping(self) -> None:
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            self.ping_was_cancelled.set()
+            raise
+
+
+async def test_health_gives_up_the_question_it_no_longer_waits_for() -> None:
+    database = HangingDatabase()
+    migrations = Migrations(database, 1, lambda: None)
+    migrations.is_done = True
+
+    assert not await Health(database, migrations, 0.1).is_database_up()
+
+    async with asyncio.timeout(1):
+        await database.ping_was_cancelled.wait()

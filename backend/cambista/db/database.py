@@ -28,6 +28,14 @@ TRY_AGAIN_LATER = (
 )
 
 
+class UnreadableDatabaseAddressError(Exception):
+    def __init__(self) -> None:
+        super().__init__(
+            "DATABASE_URL cannot be read. It must look like postgresql://user:password@host:5432/database, "
+            "with special characters in the password percent-encoded.",
+        )
+
+
 class Database:
     def __init__(self, config: Config, migrations: Path = MIGRATIONS_DIRECTORY) -> None:
         self._config = config
@@ -67,8 +75,15 @@ class Database:
             message = "The database is not open"
             raise RuntimeError(message)
 
-        async with self._pool.acquire(timeout=self._config.database_connect_timeout_seconds) as connection:
+        try:
+            connection = await self._pool.acquire(timeout=self._config.database_connect_timeout_seconds)
+        except ValueError:
+            raise UnreadableDatabaseAddressError from None
+
+        try:
             yield connection
+        finally:
+            await self._pool.release(connection)
 
     async def _limit_waiting(self, connection: asyncpg.Connection) -> None:
         await connection.execute(

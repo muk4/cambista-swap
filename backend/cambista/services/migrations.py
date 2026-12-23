@@ -39,6 +39,11 @@ class Migrations:
             try:
                 await self._database.migrate()
             except TRY_AGAIN_LATER as error:
+                task = asyncio.current_task()
+
+                if task is not None and task.cancelling():
+                    raise asyncio.CancelledError from error
+
                 logger.warning("The migrations will be tried again: %r", error)
                 self._first_attempt_failed.set()
                 await asyncio.sleep(self._retry_seconds)

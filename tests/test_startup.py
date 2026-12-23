@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 import socket
 import sys
@@ -6,7 +7,9 @@ import time
 import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
+from typing import override
 from urllib.parse import urlsplit
 
 import asyncpg
@@ -18,11 +21,14 @@ from tcp_switch import TcpSwitch
 
 import cambista
 from cambista.config import Config
+from cambista.db.database import Database
 from cambista.db.migrator import MIGRATION_LOCK_KEY
+from cambista.services.migrations import Migrations
 
 pytestmark = pytest.mark.anyio
 
 AT_ONCE_SECONDS = 0.5
+PASSWORD = "Sup3rS3cret"  # noqa: S105 - made up for this test, opens nothing
 SLOW_MIGRATION = "SELECT pg_sleep(2); CREATE TABLE made (id integer)"
 SERVER = """
 import sys
@@ -161,7 +167,7 @@ async def test_an_operator_ending_the_connection_delays_the_migration(database_u
         await wait_until_healthy(client)
 
 
-@pytest.mark.parametrize("sqlstate", ["XX000", "53300", "55P03", "57P01", "57P02", "40P01", "40001"])
+@pytest.mark.parametrize("sqlstate", ["XX000", "53300", "55P03", "57P01", "57P02", "57P03", "40P01", "40001"])
 async def test_a_passing_database_error_delays_the_migration_instead_of_stopping_the_server(database_url: str, tmp_path: Path, sqlstate: str) -> None:
     write(
         tmp_path,
@@ -254,3 +260,78 @@ async def test_a_broken_migration_found_after_the_start_stops_the_process(databa
 
     assert process.returncode != 0
     assert "UndefinedTableError" in log.decode()
+
+
+@pytest.mark.parametrize(
+    "database_url",
+    [
+        f"postgres//user:{PASSWORD}@db.example:5432/postgres",
+        f"https://user:{PASSWORD}@db.example/postgres",
+        "db.example:5432",
+        f'"postgresql://user:{PASSWORD}@db.example:5432/postgres"',
+        f"postgresql://user:{PASSWORD}@db.example:5432/postgres?sslmode=requre",
+        f"postgresql://user:{PASSWORD}#end@db.example:5432/postgres",
+        f"postgresql://user:{PASSWORD}/end@db.example:5432/postgres",
+        f"postgresql://user:{PASSWORD}@db.example:port/postgres",
+    ],
+)
+async def test_a_mistyped_database_address_fails_the_start_without_printing_the_password(database_url: str, tmp_path: Path) -> None:
+    async with server_process(database_url, tmp_path, free_port()) as process:
+        async with asyncio.timeout(PATIENCE_SECONDS):
+            _, log = await process.communicate()
+
+    assert process.returncode != 0
+    assert "DATABASE_URL" in log.decode()
+    assert PASSWORD not in log.decode()
+
+
+async def test_a_shutdown_ends_the_migration_when_the_database_has_gone_silent(
+    database_url: str,
+    database_switch: TcpSwitch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    write(tmp_path, SLOW_MIGRATION)
+    config = replace(quick_config(database_switch.url), database_command_timeout_seconds=1)
+    sleeping = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND query LIKE 'SELECT pg_sleep%'"
+
+    async with serving(config, tmp_path):
+        async with asyncio.timeout(PATIENCE_SECONDS), session(database_url) as operator:
+            while True:
+                if await operator.fetchval(sleeping):
+                    break
+
+                await asyncio.sleep(0.05)
+
+        database_switch.silence()
+
+    await asyncio.sleep(3)
+    caplog.clear()
+
+    with caplog.at_level(logging.WARNING):
+        await asyncio.sleep(1)
+
+    assert caplog.messages == []
+
+
+class UnreachableDatabase(Database):
+    def __init__(self) -> None:
+        super().__init__(Config(database_url="postgresql://unused"))
+        self.attempts = 0
+
+    @override
+    async def migrate(self) -> None:
+        self.attempts += 1
+        raise ConnectionRefusedError
+
+
+async def test_a_stop_ends_the_attempts_to_migrate() -> None:
+    database = UnreachableDatabase()
+    migrations = Migrations(database, 0.05, lambda: pytest.fail("A database that is away must not stop the server"))
+    await migrations.start(0.2)
+    await migrations.stop(1)
+    attempts = database.attempts
+
+    await asyncio.sleep(0.3)
+
+    assert database.attempts == attempts > 0
