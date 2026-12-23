@@ -2,6 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import { openExplanation } from "../../testing/explanation-page";
 import { useFakeClock } from "../../testing/fake-clock";
 
+function placeTestNetworkLower(this: Element): DOMRect {
+  return new DOMRect(0, this.id === "test-network" ? 500 : 0);
+}
+
 describe("How it works", () => {
   useFakeClock();
 
@@ -46,13 +50,41 @@ describe("How it works", () => {
     expect(page.text("main .coins")).toBe("Free test coins: Sepolia ETH faucets on ethereum.org, devnet SOL from the Solana Faucet.");
     expect(page.links("main a")).toEqual(["https://ethereum.org/developers/docs/networks/#sepolia", "https://faucet.solana.com/"]);
   });
+});
+
+describe("How it works in Polish", () => {
+  useFakeClock();
 
   it("is in Polish in a Polish browser", async () => {
     const page = await openExplanation("pl-PL", "/how-it-works");
 
     expect(page.text("main h1")).toBe("Jak to działa");
-    expect(page.texts("main .swap-steps li")[2]).toBe("Sieć potwierdza wpłatę. Trwa to od kilkudziesięciu sekund do kilku minut.");
+    expect(page.texts("main .swap-steps li")).toEqual([
+      "Wybierasz monety i podajesz dwa adresy: do wypłaty i do ewentualnego zwrotu.",
+      "Wysyłasz testowe monety na adres swapu.",
+      "Sieć potwierdza wpłatę. Trwa to od kilkudziesięciu sekund do kilku minut.",
+      "Wymienione monety trafiają na Twój adres wypłaty.",
+    ]);
+    expect(page.texts("main h2")).toEqual(["Gdy coś pójdzie nie tak", "Ustaw portfel na sieć testową"]);
+    expect(page.text("main .refunds")).toBe("Zła kwota albo wpłata po terminie wraca na adres zwrotu, minus opłata sieciowa.");
+  });
+
+  it("explains the test network setup in Polish in a Polish browser", async () => {
+    const page = await openExplanation("pl-PL", "/how-it-works");
+
     expect(page.texts("main summary")).toEqual(["ETH i SOL, portfel Phantom", "ETH, portfel MetaMask"]);
+    expect(page.texts("main details:nth-of-type(1) li")).toEqual([
+      "Wybierz swój awatar w lewym górnym rogu, otwórz Settings, potem Developer Settings.",
+      "Włącz Testnet Mode.",
+      "Dla Solany wybierz Solana Devnet, dla Ethereum Sepolia.",
+      "Skopiuj swój adres.",
+    ]);
+    expect(page.texts("main details:nth-of-type(2) li")).toEqual([
+      "W rozszerzeniu przeglądarki otwórz menu w prawym górnym rogu i wybierz Networks.",
+      "Na dole listy włącz Show test networks.",
+      "Wybierz Sepolia.",
+      "Skopiuj swój adres.",
+    ]);
     expect(page.text("main .coins")).toBe("Darmowe monety testowe: krany Sepolia ETH na ethereum.org, devnet SOL z Solana Faucet.");
     expect(page.text("main .warning")).toBe("Nigdy nie poprosimy o klucz ani słowa odzyskiwania portfela.");
   });
@@ -71,9 +103,11 @@ describe("Getting to How it works", () => {
   it("scrolls to the test network instructions when the address points at them", async () => {
     const scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
 
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(placeTestNetworkLower);
+
     const page = await openExplanation("en-US", "/how-it-works#test-network");
 
-    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(scroll.mock.calls).toEqual([[{ left: 0, top: 500 }]]);
     expect(page.text("#test-network")).toBe("Set your wallet to a test network");
   });
 
