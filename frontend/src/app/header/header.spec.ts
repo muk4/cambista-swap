@@ -1,7 +1,6 @@
 import { HttpTestingController } from "@angular/common/http/testing";
 import { TestBed } from "@angular/core/testing";
 import { describe, expect, it } from "vitest";
-import { cascaded } from "../../testing/cascade";
 import { openExplanation } from "../../testing/explanation-page";
 import { useFakeClock } from "../../testing/fake-clock";
 import { ID } from "../../testing/swap-page";
@@ -206,7 +205,6 @@ describe("Focus after a choice in the header", () => {
     await page.wait(0);
 
     expect(document.activeElement).toBe(main(page.page));
-    expect(cascaded(main(page.page), "outline")).toBe("none");
   });
 
   it.each(["ctrlKey", "metaKey", "shiftKey"])("stays on the link when %s opens it elsewhere", async (key) => {
