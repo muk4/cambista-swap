@@ -3,7 +3,7 @@
   "minTokens": 35,
   "minLines": 5,
   "format": ["typescript", "javascript", "python", "css", "markup"],
-  "ignore": [".claude/**", "docs/**", "**/node_modules/**", "**/dist/**", "**/.angular/**", "backend/.venv/**"],
+  "ignore": [".claude/**", "docs/**", "**/node_modules/**", "**/dist/**", "**/.angular/**", "backend/.venv/**", "frontend/src/app/api/schema.ts"],
   "reporters": ["console"],
   "exitCode": 1,
   "failOnEmpty": true,

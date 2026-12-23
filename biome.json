@@ -6,7 +6,7 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["**", "!**/dist", "!package-lock.json", "!.claude", "!docs", "!scripts/formatting/blank-lines.grit"]
+    "includes": ["**", "!**/dist", "!package-lock.json", "!.claude", "!docs", "!frontend/src/app/api/schema.ts", "!scripts/formatting/blank-lines.grit"]
   },
   "plugins": ["./scripts/formatting/blank-lines.grit"],
   "formatter": {

@@ -2,21 +2,11 @@ from decimal import Decimal
 
 import pytest
 
-from cambista.domain.assets import Asset
+from cambista.config import OFFER
 from cambista.domain.fees import RateType
-from cambista.domain.offer import Offer
 from cambista.domain.quote import QuoteRequest, make_quote
 from cambista.domain.refusal import InvalidInputError
 
-OFFER = Offer(
-    assets=(Asset("ETH", 18), Asset("SOL", 9)),
-    fees={RateType.FLOATING: Decimal("0.03"), RateType.FIXED: Decimal("0.04")},
-    minimum_usd=Decimal(2),
-    maximum_usd=Decimal(50),
-    start_usd=Decimal(8),
-    start_digits=2,
-    limit_digits=4,
-)
 PRICES = {"ETH": Decimal(1600), "SOL": Decimal(80), "BTC": Decimal(50000)}
 
 
