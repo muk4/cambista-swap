@@ -28,6 +28,7 @@ export const pl: Dictionary = {
     providerDown: (chain) => `Sieć ${chain} chwilowo nie działa. Wybierz inną parę.`,
   },
   swapPage: {
+    to: "na",
     expiresIn: (time) => `Wygasa za ${time}`,
     steps: ["Wpłata", "Potwierdzenia", "Wypłata", "Gotowe"],
     realCoins: (asset) => `Nie wysyłaj prawdziwych ${asset}, nie odzyskasz ich.`,

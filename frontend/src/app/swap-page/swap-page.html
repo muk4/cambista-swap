@@ -7,7 +7,7 @@
   @let swap = found.swap;
   @let isWaiting = swap.status === "waiting_deposit";
   <div class="summary">
-    <p class="pair">{{ swap.deposit_amount }} {{ swap.deposit_asset }} <span aria-hidden="true">→</span> {{ payoutText() }} {{ swap.payout_asset }}</p>
+    <p class="pair">{{ swap.deposit_amount }} {{ swap.deposit_asset }} <span aria-hidden="true">→</span><span class="visually-hidden">{{ page.to }}</span> {{ payoutText() }} {{ swap.payout_asset }}</p>
     @if (isWaiting) {
       <p class="time-left">{{ page.expiresIn(timeLeft()) }}</p>
     }
