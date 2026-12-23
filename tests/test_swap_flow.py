@@ -9,16 +9,29 @@ import pytest
 from cambista.config import OFFER
 from cambista.domain.events import EventType, NewEvent
 from cambista.domain.fees import RateType
-from cambista.domain.flow import ForbiddenTransitionError, complete_swap, confirm_deposit, detect_deposit, move
+from cambista.domain.flow import (
+    ForbiddenTransitionError,
+    complete_refund,
+    complete_swap,
+    confirm_deposit,
+    confirm_deposit_to_refund,
+    detect_deposit,
+    fail_refund_below_fee,
+    move,
+    refund_wrong_amount,
+)
 from cambista.domain.quote import QuoteRequest, make_quote
-from cambista.domain.swap import Swap, SwapStatus
+from cambista.domain.swap import Swap, SwapReason, SwapStatus
 
 PRICES = {"ETH": Decimal(1600), "SOL": Decimal(80)}
 UNEVEN_PRICES = {"ETH": Decimal("1612.37"), "SOL": Decimal("79.13")}
-HAPPY_PATH = {
+ALLOWED = {
     (SwapStatus.WAITING_DEPOSIT, SwapStatus.CONFIRMING),
     (SwapStatus.CONFIRMING, SwapStatus.PAYING_OUT),
     (SwapStatus.PAYING_OUT, SwapStatus.COMPLETED),
+    (SwapStatus.WAITING_DEPOSIT, SwapStatus.REFUNDING),
+    (SwapStatus.REFUNDING, SwapStatus.REFUNDED),
+    (SwapStatus.REFUNDING, SwapStatus.FAILED),
 }
 
 
@@ -41,14 +54,14 @@ def a_swap(status: SwapStatus, *, rate: str | None = None, fee: str | None = "0.
     )
 
 
-@pytest.mark.parametrize(("current", "wanted"), [pair for pair in product(SwapStatus, repeat=2) if pair not in HAPPY_PATH])
-def test_any_transition_outside_the_happy_path_raises(current: SwapStatus, wanted: SwapStatus) -> None:
+@pytest.mark.parametrize(("current", "wanted"), [pair for pair in product(SwapStatus, repeat=2) if pair not in ALLOWED])
+def test_any_other_transition_raises(current: SwapStatus, wanted: SwapStatus) -> None:
     with pytest.raises(ForbiddenTransitionError, match=f"{current} to {wanted}"):
         move(a_swap(current), wanted)
 
 
-@pytest.mark.parametrize(("current", "wanted"), sorted(HAPPY_PATH))
-def test_the_happy_path_is_open(current: SwapStatus, wanted: SwapStatus) -> None:
+@pytest.mark.parametrize(("current", "wanted"), sorted(ALLOWED))
+def test_an_allowed_transition_goes_through(current: SwapStatus, wanted: SwapStatus) -> None:
     assert move(a_swap(current), wanted).status is wanted
 
 
@@ -63,13 +76,43 @@ def test_a_deposit_within_2_percent_starts_the_confirmations(received: str) -> N
     )
 
 
+REFUND_EVENTS = (NewEvent(EventType.AMOUNT_OUTSIDE_TOLERANCE), NewEvent(EventType.CONFIRMATIONS, {"of": "deposit", "count": "0", "required": "6"}))
+
+
 @pytest.mark.parametrize("received", ["0.009799999999999999", "0.010200000000000001", "0.000000000000000001", "1000"])
-def test_a_deposit_outside_2_percent_is_only_noted(received: str) -> None:
-    swap = a_swap(SwapStatus.WAITING_DEPOSIT)
-    step = detect_deposit(OFFER, swap, Decimal(received))
+def test_a_deposit_outside_2_percent_starts_a_refund(received: str) -> None:
+    step = detect_deposit(OFFER, a_swap(SwapStatus.WAITING_DEPOSIT), Decimal(received))
+
+    assert (step.swap.status, step.swap.reason) == (SwapStatus.REFUNDING, SwapReason.WRONG_AMOUNT)
+    assert step.events == (NewEvent(EventType.DEPOSIT_DETECTED, {"amount": received, "asset": "ETH"}), *REFUND_EVENTS)
+
+
+def test_a_wrong_deposit_that_was_noted_before_only_starts_the_refund() -> None:
+    step = refund_wrong_amount(OFFER, a_swap(SwapStatus.WAITING_DEPOSIT))
+
+    assert (step.swap.status, step.swap.reason, step.events) == (SwapStatus.REFUNDING, SwapReason.WRONG_AMOUNT, REFUND_EVENTS)
+
+
+def test_a_confirmed_deposit_to_refund_sets_no_rate_and_no_payout() -> None:
+    swap = a_swap(SwapStatus.REFUNDING)
+    step = confirm_deposit_to_refund(OFFER, swap)
 
     assert step.swap == swap
-    assert step.events == (NewEvent(EventType.DEPOSIT_DETECTED, {"amount": received, "asset": "ETH"}),)
+    assert step.events == (NewEvent(EventType.DEPOSIT_CONFIRMED, {"count": "6", "required": "6"}),)
+
+
+def test_a_confirmed_refund_ends_the_swap_and_counts_in_the_deposit_network() -> None:
+    step = complete_refund(OFFER, a_swap(SwapStatus.REFUNDING))
+
+    assert step.swap.status is SwapStatus.REFUNDED
+    assert step.events == (NewEvent(EventType.REFUND_CONFIRMED, {"count": "6", "required": "6"}),)
+
+
+def test_a_refund_below_the_fee_fails_the_swap_with_its_reason() -> None:
+    step = fail_refund_below_fee(a_swap(SwapStatus.REFUNDING))
+
+    assert (step.swap.status, step.swap.reason) == (SwapStatus.FAILED, SwapReason.BELOW_FEE)
+    assert step.events == (NewEvent(EventType.ERROR, {"reason": "below_fee"}),)
 
 
 @pytest.mark.parametrize(("received", "payout"), [("0.0098", "0.19012"), ("0.01", "0.194"), ("0.0102", "0.19788")])

@@ -2,7 +2,7 @@ from dataclasses import astuple, fields
 from typing import TYPE_CHECKING
 
 from cambista.domain.fees import RateType
-from cambista.domain.swap import Swap, SwapStatus
+from cambista.domain.swap import Swap, SwapReason, SwapStatus
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -10,7 +10,7 @@ if TYPE_CHECKING:
     from asyncpg import Connection, Record
     from asyncpg.pool import PoolConnectionProxy
 
-WATCHED_STATUSES = [SwapStatus.WAITING_DEPOSIT, SwapStatus.CONFIRMING, SwapStatus.PAYING_OUT]
+WATCHED_STATUSES = [SwapStatus.WAITING_DEPOSIT, SwapStatus.CONFIRMING, SwapStatus.PAYING_OUT, SwapStatus.REFUNDING]
 COLUMNS = ", ".join(column.name for column in fields(Swap))
 PLACEHOLDERS = ", ".join(f"${number}" for number in range(1, len(fields(Swap)) + 1))
 
@@ -39,6 +39,7 @@ def _swap(record: Record) -> Swap:
         deposit_index=record["deposit_index"],
         deposit_address=record["deposit_address"],
         expires_at=record["expires_at"],
+        reason=None if record["reason"] is None else SwapReason(record["reason"]),
     )
 
 
@@ -56,7 +57,12 @@ async def lock_swap(connection: PoolConnectionProxy, swap_id: UUID) -> Swap:
 
 async def save_progress(connection: PoolConnectionProxy, swap: Swap) -> None:
     await connection.execute(
-        "UPDATE swaps SET status = $2, payout_amount = $3, rate = $4 WHERE id = $1", swap.id, swap.status, swap.payout_amount, swap.rate
+        "UPDATE swaps SET status = $2, payout_amount = $3, rate = $4, reason = $5 WHERE id = $1",
+        swap.id,
+        swap.status,
+        swap.payout_amount,
+        swap.rate,
+        swap.reason,
     )
 
 

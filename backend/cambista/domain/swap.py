@@ -26,6 +26,11 @@ class SwapStatus(StrEnum):
     FAILED = "failed"
 
 
+class SwapReason(StrEnum):
+    WRONG_AMOUNT = "wrong_amount"
+    BELOW_FEE = "below_fee"
+
+
 @dataclass(frozen=True)
 class SwapRequest:
     quote: QuoteRequest
@@ -49,6 +54,7 @@ class Swap:
     deposit_index: int
     deposit_address: str
     expires_at: datetime
+    reason: SwapReason | None = None
 
     def seconds_left(self, now: datetime) -> int:
         return max(0, int((self.expires_at - now).total_seconds()))
