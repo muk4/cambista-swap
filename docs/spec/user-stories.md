@@ -241,6 +241,7 @@ As the owner I want to deploy a new version at any time, so that I do not have t
 - [ ] A swap in progress finishes correctly after a deployment.
 - [ ] The new copy answers requests right away and has current prices. On Render its loops start after 3 minutes, locally right away.
 - [ ] Two copies together fit within the limit of 15 database connections.
+- [ ] Verified: during a deployment on Render the old copy stops within 3 minutes of the new one starting.
 
 **After:** US-04 - **Requirements:** FR-23 - **Tests:** 2, 3
 
