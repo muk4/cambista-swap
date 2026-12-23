@@ -1,5 +1,7 @@
 import { Component, computed, inject, input } from "@angular/core";
 import { shortenAddress } from "../address";
+import { shortenAmount } from "../amount";
+import { config } from "../config";
 import type { Swap } from "../swaps";
 import { Texts } from "../texts/texts";
 
@@ -22,6 +24,22 @@ import { Texts } from "../texts/texts";
           <p>{{ page.paidOut(payout(), address()) }}</p>
         </div>
       }
+      @case ("refunding") {
+        <h1>{{ page.refunding }}</h1>
+        <p>{{ wrongAmount() }} {{ page.refundTime(swap().deposit_asset) }}</p>
+      }
+      @case ("refunded") {
+        <div class="refunded">
+          <h1>{{ page.refunded }}</h1>
+          <p>{{ wrongAmount() }} {{ page.refundSent(refundSent()) }}</p>
+        </div>
+      }
+      @case ("failed") {
+        <div class="failed">
+          <h1>{{ page.failed }}</h1>
+          <p>{{ swap().reason === "below_fee" ? page.belowFee : "" }} {{ page.depositRecorded }}</p>
+        </div>
+      }
     }
   `,
   styleUrl: "./instruction.css",
@@ -36,5 +54,15 @@ export class Instruction {
     const confirmations = this.swap().confirmations;
 
     return `${confirmations?.count}/${confirmations?.required}`;
+  });
+  protected readonly wrongAmount = computed(() => {
+    const swap = this.swap();
+
+    return this.texts.current().swapPage.wrongAmount(swap.refund?.received_amount ?? "", `${swap.deposit_amount} ${swap.deposit_asset}`);
+  });
+  protected readonly refundSent = computed(() => {
+    const swap = this.swap();
+
+    return `${shortenAmount(swap.refund?.sent_amount ?? "", config.payoutShownDigits)} ${swap.deposit_asset}`;
   });
 }

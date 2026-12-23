@@ -33,6 +33,7 @@ export const en = {
     to: "to",
     expiresIn: (time: string): string => `Expires in ${time}`,
     steps: ["Deposit", "Confirmations", "Payout", "Done"],
+    refundSteps: ["Deposit", "Refund", "Refunded"],
     realCoins: (asset: string): string => `Do not send real ${asset}, you will not get it back.`,
     send: { before: "Send", after: "to the address below" },
     tolerance: (percent: string): string => `In one transaction, within ${percent}%.`,
@@ -44,6 +45,15 @@ export const en = {
     payingTo: (address: string): string => `To address ${address}.`,
     completed: "Done, check your wallet",
     paidOut: (amount: string, address: string): string => `${amount} is at address ${address}.`,
+    refunding: "We are refunding your deposit",
+    wrongAmount: (received: string, asked: string): string => `You sent ${received} instead of ${asked}.`,
+    refundTime: (asset: string): string =>
+      `We send the refund after the deposit is confirmed, usually within ${asset === "SOL" ? "a minute" : "1-2 minutes"}.`,
+    refunded: "We refunded your deposit",
+    refundSent: (amount: string): string => `Refund: ${amount}, after the network fee.`,
+    failed: "The swap failed, contact us",
+    belowFee: "The deposit is smaller than the refund fee, we cannot send it back.",
+    depositRecorded: "Your deposit is recorded, do not send another one.",
     missing: { title: "There is no such swap", advice: "Check the link.", newSwap: "New swap" },
   },
   eventLog: {
@@ -55,12 +65,17 @@ export const en = {
     confirmations: {
       deposit: (progress: string): string => `Deposit confirmations ${progress}`,
       payout: (progress: string): string => `Payout confirmations ${progress}`,
+      refund: (progress: string): string => `Refund confirmations ${progress}`,
     },
     depositConfirmed: (progress: string): string => `Deposit confirmed (${progress})`,
     rateSet: (amount: string): string => `Rate set, payout ${amount}`,
     payoutSent: "Payout sent",
     payoutConfirmed: (progress: string): string => `Payout confirmed (${progress})`,
     swapCompleted: "Swap completed",
+    amountOutsideTolerance: "Amount outside tolerance",
+    refundSent: "Refund sent",
+    refundConfirmed: (progress: string): string => `Refund confirmed (${progress})`,
+    belowFee: "The deposit is smaller than the refund fee, we cannot send it back",
   },
 };
 
