@@ -68,5 +68,8 @@ export class SwapPage {
 
   private readonly seconds = toSignal(toObservable(computed(() => this.found()?.swap)).pipe(switchMap(countdown)));
 
-  protected readonly timeLeft = computed(() => clockTime(this.seconds() ?? this.found()?.swap.seconds_left ?? 0));
+  private readonly secondsLeft = computed(() => this.seconds() ?? this.found()?.swap.seconds_left ?? 0);
+
+  protected readonly timeLeft = computed(() => clockTime(this.secondsLeft()));
+  protected readonly isEnding = computed(() => this.secondsLeft() <= config.expiryWarningSeconds);
 }

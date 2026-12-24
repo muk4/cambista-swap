@@ -10,6 +10,7 @@ export const config = {
   quoteRefreshMs: 60_000,
   payoutShownDigits: 6,
   swapRefreshMs: 5000,
+  expiryWarningSeconds: 600,
   addressMaxLength: 128,
   turnstileTimeoutMs: 30_000,
   turnstileSiteKey: TURNSTILE_SITE_KEY,

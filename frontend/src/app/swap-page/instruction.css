@@ -16,6 +16,7 @@ p {
 }
 
 .completed,
+.expired,
 .refunded,
 .failed {
   padding: 1.5rem 1.4375rem;
@@ -29,15 +30,18 @@ p {
   color: var(--good-ink);
 }
 
+.expired,
 .refunded {
   border-color: var(--caution-edge);
   background: var(--caution-surface);
 }
 
+.expired h1,
 .refunded h1 {
   color: var(--caution-ink);
 }
 
+.expired p,
 .refunded p {
   color: var(--caution);
 }

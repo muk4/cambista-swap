@@ -4,8 +4,7 @@ import { config } from "../config";
 import type { SwapEvent } from "../swaps";
 import type { Dictionary } from "../texts/en";
 import { Texts } from "../texts/texts";
-
-const timeOfDay = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+import { timeOfDay } from "../time-of-day";
 
 function describe(event: SwapEvent, log: Dictionary["eventLog"]): string | null {
   const { amount = "", asset = "", count = "", required = "", of = "", reason = "" } = event.data;
@@ -32,6 +31,10 @@ function describe(event: SwapEvent, log: Dictionary["eventLog"]): string | null 
       return log.swapCompleted;
     case "amount_outside_tolerance":
       return log.amountOutsideTolerance;
+    case "late_deposit":
+      return log.lateDeposit;
+    case "swap_expired":
+      return log.swapExpired;
     case "refund_sent":
       return log.refundSent;
     case "refund_confirmed":
@@ -75,7 +78,7 @@ export class EventLog {
     return this.events().flatMap((event) => {
       const text = describe(event, log);
 
-      return text === null ? [] : [{ id: event.id, at: event.created_at, time: timeOfDay.format(new Date(event.created_at)), text }];
+      return text === null ? [] : [{ id: event.id, at: event.created_at, time: timeOfDay(event.created_at), text }];
     });
   });
 }
