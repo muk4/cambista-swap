@@ -18,10 +18,9 @@ from cambista.chains.sol.saved_progress import UNKNOWN, AddressProgress, Mark, S
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterator
 
-    from cambista.chains.base import Cursor
+    from cambista.chains.base import Cursor, WatchedAddresses
     from cambista.chains.sol.answers import Account
     from cambista.chains.sol.history import SolanaHistory
-    from cambista.chains.sol.outgoing_money import OutgoingMoney
     from cambista.chains.sol.provider import SolanaProvider
     from cambista.config import SolanaConfig
 
@@ -33,15 +32,14 @@ BALANCES_AND_TIME = {**FINALIZED, "encoding": "base64", "dataSlice": UNIX_TIME}
 
 
 class DepositReader:
-    def __init__(self, provider: SolanaProvider, history: SolanaHistory, outgoing: OutgoingMoney, config: SolanaConfig) -> None:
+    def __init__(self, provider: SolanaProvider, history: SolanaHistory, config: SolanaConfig) -> None:
         self._provider = provider
         self._history = history
-        self._outgoing = outgoing
         self._config = config
         self._last_read: dict[str, int] = {}
         self._reads = 0
 
-    async def read(self, addresses: Collection[str], cursor: Cursor | None) -> Reading:
+    async def read(self, addresses: WatchedAddresses, cursor: Cursor | None) -> Reading:
         if cursor is not None and not addresses:
             return Reading([], cursor, is_complete=True)
 
@@ -55,8 +53,11 @@ class DepositReader:
             message = "The provider did not answer in time"
             raise ProviderUnavailableError(message) from None
 
+        payments = await addresses.payments()
         whole = RequestAllowance(self._config.requests_for_read)
-        readers = [self._reader(address, start, now, whole) for address, now in balances.items()]
+        for_one = self._config.requests_for_address
+        histories = [AddressHistory(self._history, address, payments.get(address, ()), RequestAllowance(for_one, whole)) for address in balances]
+        readers = [self._reader(history, start, now) for history, now in zip(histories, balances.values(), strict=True)]
         due = self._in_turn([reader for reader in readers if reader.is_due])
 
         with contextlib.suppress(TimeoutError):
@@ -103,11 +104,9 @@ class DepositReader:
 
         return int.from_bytes(clock.data[0], "little", signed=True)
 
-    def _reader(self, address: str, start: SavedProgress, now: Mark, whole: RequestAllowance) -> AddressReader:
-        allowance = RequestAllowance(self._config.requests_for_address, whole)
-        history = AddressHistory(self._history, self._outgoing, address, allowance)
-        known = start.addresses.get(address, AddressProgress(Mark(0 if now.lamports == 0 else UNKNOWN, start.slot)))
-        stayed_empty = known.reached.lamports == 0 and now.lamports == 0 and not known.ahead
+    def _reader(self, history: AddressHistory, start: SavedProgress, now: Mark) -> AddressReader:
+        known = start.addresses.get(history.address, AddressProgress(Mark(0 if now.lamports == 0 else UNKNOWN, start.slot)))
+        stayed_empty = known.reached.lamports == 0 and now.lamports == 0 and not known.ahead and known.has_passed(history.payments)
 
         return AddressReader(replace(known, reached=now) if stayed_empty else known, now, history, self._config)
 

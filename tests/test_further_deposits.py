@@ -18,6 +18,7 @@ from deposit_steps import (
     swap_at,
 )
 from interfering_network import InterferingNetwork, provider_down, two_meeting_networks
+from paid_from import unpaid
 from stage import wait_until_blocked
 
 from cambista.chains.base import RejectedError, TxKind, TxState
@@ -428,7 +429,7 @@ async def test_stamping_the_watch_deadlines_never_deadlocks_with_the_read_of_ano
 
 
 async def move_the_cursor_of_an_older_copy_to_the_newest_block(stage: Stage) -> None:
-    newest = (await stage.networks["ETH"].find_deposits([], None)).cursor
+    newest = (await stage.networks["ETH"].find_deposits(unpaid(), None)).cursor
 
     async with session(stage.database_url) as older_copy:
         await older_copy.execute("UPDATE chain_state SET cursor = $1 WHERE asset = 'ETH'", newest)

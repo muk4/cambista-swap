@@ -7,17 +7,16 @@ from cambista.chains.sol.answers import BALANCE, EPOCH, NUMBER, SIGNATURE, STATU
 from cambista.chains.sol.deposit_reader import DepositReader
 from cambista.chains.sol.history import Entry, SolanaHistory
 from cambista.chains.sol.lamports import from_lamports, to_lamports
-from cambista.chains.sol.outgoing_money import OutgoingMoney
 from cambista.chains.sol.provider import CONFIRMED, FINALIZED, FailedSimulationError
 from cambista.chains.sol.refusal import is_refusal
 from cambista.chains.sol.sent import Sent
 from cambista.chains.sol.signer import Payment, SolanaSigner
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Mapping
+    from collections.abc import Callable, Mapping
     from decimal import Decimal
 
-    from cambista.chains.base import Cursor, Deposit, Reading, SignedTx, Transfer
+    from cambista.chains.base import Cursor, Deposit, Reading, SignedTx, Transfer, WatchedAddresses
     from cambista.chains.sol.answers import Status
     from cambista.chains.sol.keys import SolanaKeys
     from cambista.chains.sol.provider import SolanaProvider
@@ -40,8 +39,7 @@ class SolanaNetwork(OwnAddresses["SolanaKeys"]):
         self._provider = provider
         self._config = config
         self._history = SolanaHistory(provider, config.signatures_at_once)
-        self._outgoing = OutgoingMoney()
-        self._deposits = DepositReader(provider, self._history, self._outgoing, config)
+        self._deposits = DepositReader(provider, self._history, config)
         self._signer = SolanaSigner(provider, config)
         self._last_confirmed_slot = 0
 
@@ -62,7 +60,6 @@ class SolanaNetwork(OwnAddresses["SolanaKeys"]):
 
     async def broadcast(self, tx: SignedTx) -> None:
         sent = Sent.read(tx.chain_data)
-        self._outgoing.expect(sent.sender, sent.signature)
         settings = {"encoding": "base64", "preflightCommitment": "confirmed", "minContextSlot": sent.slot}
 
         try:
@@ -74,7 +71,7 @@ class SolanaNetwork(OwnAddresses["SolanaKeys"]):
             if error.problem != ALREADY_THERE:
                 raise
 
-    async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> Reading:
+    async def find_deposits(self, addresses: WatchedAddresses, cursor: Cursor | None) -> Reading:
         return await self._deposits.read(addresses, cursor)
 
     async def close(self) -> None:
@@ -103,10 +100,7 @@ class SolanaNetwork(OwnAddresses["SolanaKeys"]):
         state = await self._known_state(sent.signature)
 
         if state.kind is TxKind.UNKNOWN and await self._can_never_go_through(sent):
-            state = TxState(TxKind.DEAD)
-
-        if state.kind in {TxKind.CONFIRMED, TxKind.REVERTED, TxKind.DEAD}:
-            self._outgoing.expect(sent.sender, sent.signature, self._last_confirmed_slot)
+            return TxState(TxKind.DEAD)
 
         return state
 

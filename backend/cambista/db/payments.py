@@ -10,6 +10,7 @@ from cambista.domain.payment import Payment, PaymentKind, PaymentStatus
 from cambista.domain.swap import SwapStatus
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
     from datetime import datetime
     from decimal import Decimal
     from uuid import UUID
@@ -116,6 +117,22 @@ async def read_last_txs(connection: PoolConnectionProxy, asset: str) -> dict[int
     )
 
     return {record["from_index"]: LastTx(record["last_id"], json.loads(record["chain_data"])) for record in records}
+
+
+async def read_payments_from(connection: PoolConnectionProxy, asset: str, addresses: Collection[str]) -> dict[str, set[str]]:
+    records = await connection.fetch(
+        f"""
+        SELECT swaps.deposit_address, array_agg(payment_txs.tx_hash) AS tx_hashes
+        FROM {PAYMENTS} JOIN payment_txs ON payment_txs.payment_id = payments.id
+        WHERE payments.asset = $1 AND swaps.deposit_address = ANY($2) AND payment_txs.state <> $3
+        GROUP BY swaps.deposit_address
+        """,  # noqa: S608 - fixed parts of the query
+        asset,
+        list(addresses),
+        TxKind.DEAD,
+    )
+
+    return {record["deposit_address"]: set(record["tx_hashes"]) for record in records}
 
 
 async def read_ledger(connection: PoolConnectionProxy, asset: str, now: datetime) -> Ledger:

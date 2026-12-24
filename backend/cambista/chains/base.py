@@ -1,10 +1,11 @@
 import asyncio
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Collection, Mapping
+    from collections.abc import Awaitable, Callable
     from decimal import Decimal
 
     from cambista.seed_keys import SeedKeys
@@ -102,6 +103,10 @@ class OwnAddresses[OwnKeys: SeedKeys]:
         return self._payout_keys.address(0)
 
 
+class WatchedAddresses(Collection[str], Protocol):
+    async def payments(self) -> Mapping[str, Collection[str]]: ...
+
+
 class ChainAdapter(Protocol):
     async def check_testnet(self) -> None: ...
 
@@ -113,7 +118,7 @@ class ChainAdapter(Protocol):
 
     async def balance(self, address: str) -> Decimal: ...
 
-    async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> Reading: ...
+    async def find_deposits(self, addresses: WatchedAddresses, cursor: Cursor | None) -> Reading: ...
 
     async def deposit_state(self, deposit: Deposit) -> TxState: ...
 

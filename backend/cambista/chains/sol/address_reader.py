@@ -38,11 +38,11 @@ class AddressReader:
         if self.progress.reached == self._now or self.progress.deposits >= self._config.deposits_for_address:
             return False
 
-        slot = self.progress.reached.slot
-        is_long_ago = self._now.slot - slot >= self._config.full_read_slots
-        may_have_paid = self._history.may_have_payments(slot)
+        is_long_ago = self._now.slot - self.progress.reached.slot >= self._config.full_read_slots
 
-        return is_long_ago or may_have_paid or bool(self.progress.ahead) or not self._is_still(self._now.lamports)
+        return (
+            is_long_ago or not self.progress.has_passed(self._history.payments) or bool(self.progress.ahead) or not self._is_still(self._now.lamports)
+        )
 
     async def read(self) -> None:
         while not self.is_done:
@@ -98,7 +98,7 @@ class AddressReader:
         goal = self.progress.ahead[-1]
         has_nothing = self._is_still(goal.lamports)
 
-        if self._is_flooded and has_nothing and not self._history.may_have_payments(self.progress.reached.slot):
+        if self._is_flooded and has_nothing and self.progress.has_passed(self._history.payments):
             self._arrive(goal)
             return
 
@@ -111,7 +111,7 @@ class AddressReader:
 
         part = self._listed[: places[0] + 1]
         is_long = len(part) > self._config.transactions_one_by_one
-        has_payment = any(self._history.is_payment(entry.signature) for entry in part)
+        has_payment = any(entry.signature in self._history.payments for entry in part)
 
         if has_nothing and (is_long or self._is_flooded) and not has_payment:
             self._arrive(goal)
@@ -125,7 +125,7 @@ class AddressReader:
 
         if is_last or len(new) < len(entries):
             goal = self.progress.ahead[-1]
-            waiting = [entry for entry in reversed(new) if not entry.has_failed]
+            waiting = [entry for entry in reversed(new) if not entry.has_failed or entry.signature in self._history.payments]
             self._listed = [*waiting, Entry(goal.signature, goal.slot)]
         elif new:
             self._put_ahead(await self._mark(new[-1]))
@@ -135,6 +135,9 @@ class AddressReader:
         change = effect.received if known == UNKNOWN else abs(goal.lamports - known)
         was_flooded = self._is_flooded
         self._arrive(goal)
+
+        if goal.signature in self._history.payments:
+            self.progress = replace(self.progress, payments=(*self.progress.payments, goal.signature))
 
         if 0 < change < self._large:
             self.progress = replace(self.progress, small_transfers=self.progress.small_transfers + 1)
@@ -165,7 +168,6 @@ class AddressReader:
     def _finish(self) -> None:
         self.progress = replace(self.progress, reached=Mark(self._now.lamports, self._now.slot), ahead=())
         self.is_done = True
-        self._history.finish()
 
     def _leave_for_later(self) -> None:
         logger.warning("The history of %s does not explain its balance yet, so it is read again", self.address)

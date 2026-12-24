@@ -26,6 +26,7 @@ from cambista.domain.flow import (
     refund_wrong_amount,
 )
 from cambista.domain.swap import FURTHER_REFUND_STATUSES, SwapStatus
+from cambista.services.swap_addresses import SwapAddresses
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -67,7 +68,7 @@ class Deposits:
             await set_missing_watch_deadlines(connection, self._context.asset, read_started + self._watch_window)
             watched = await read_watched_addresses(connection, self._context.asset)
 
-        reading = await self._context.answer(self._context.network.find_deposits(watched.keys(), cursor))
+        reading = await self._context.answer(self._context.network.find_deposits(SwapAddresses(self._context, watched.keys()), cursor))
 
         async with self._context.database.connection() as connection, connection.transaction():
             is_cursor_unchanged = await lock_chain_state(connection, self._context.asset) == cursor

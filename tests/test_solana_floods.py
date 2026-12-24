@@ -1,19 +1,19 @@
 import json
 import random
-from collections import Counter
+from collections import Counter, defaultdict
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
+from paid_from import PaidFrom
 from scripted_ledger import ScriptedLedger
 from scripted_provider import API_KEY, SILENCE, ScriptedProvider, scripted_provider
 from scripted_reader import started_reader
 
 from cambista.chains.sol.lamports import from_lamports, to_lamports
-from cambista.chains.sol.outgoing_money import OutgoingMoney
 from cambista.chains.sol.provider import SolanaProvider
-from cambista.chains.sol.saved_progress import SavedProgress
+from cambista.chains.sol.saved_progress import AddressProgress, Mark, SavedProgress
 from cambista.config import SOLANA
 
 if TYPE_CHECKING:
@@ -35,19 +35,26 @@ class Watching:
     def __init__(self, provider: ScriptedProvider, ledger: ScriptedLedger, config: SolanaConfig) -> None:
         self.provider = provider
         self.ledger = ledger
-        self.outgoing = OutgoingMoney()
+        self.payments: defaultdict[str, set[str]] = defaultdict(set)
         self.cursor = json.dumps({"slot": ledger.slot, "addresses": {}})
         self.found: list[Deposit] = []
+        self.is_complete = False
         self._config = config
         self._asked = SolanaProvider(f"{provider.url}/{API_KEY}", config.call_seconds)
         self.restart()
 
     def restart(self) -> None:
-        self._reader = started_reader(self._asked, self._config, self.outgoing)
+        self._reader = started_reader(self._asked, self._config)
+
+    def refund(self, address: str, lamports: int, slot: int | None = None) -> str:
+        signature = self.ledger.move(address, -lamports, slot)
+        self.payments[address].add(signature)
+
+        return signature
 
     async def read(self, *addresses: str) -> Reading:
-        reading = await self._reader.read(addresses, self.cursor)
-        self.cursor = reading.cursor
+        reading = await self._reader.read(PaidFrom({address: self.payments[address] for address in addresses}), self.cursor)
+        self.cursor, self.is_complete = reading.cursor, reading.is_complete
         self.found += reading.deposits
 
         return reading
@@ -201,26 +208,117 @@ async def test_a_payment_out_of_a_flooded_address_hides_no_deposit_of_the_same_a
     watching.ledger.flood("flooded", 300, lamports=small)
     second = watching.ledger.move("flooded", HONEST)
     watching.ledger.flood("flooded", 300, lamports=small)
-    refund = watching.ledger.move("flooded", -HONEST)
+    watching.refund("flooded", HONEST)
     watching.ledger.flood("flooded", 1500, lamports=small)
-    watching.outgoing.expect("flooded", refund, watching.ledger.slot)
     await watching.read_to_the_end("flooded")
 
     assert [tx for tx in watching.found_at("flooded") if tx in {first, second}] == [first, second]
 
 
-@pytest.mark.parametrize(("second", "mentions"), [(HONEST, 0), (HONEST // 2, 300)])
-async def test_a_payment_that_nobody_remembers_after_a_restart_hides_no_deposit(watching: Watching, second: int, mentions: int) -> None:
+@pytest.mark.parametrize("more", [0, LARGE - 100_000, LARGE])
+@pytest.mark.parametrize(("small", "mentions"), [(0, 0), (0, 5), (0, 300), (9, 0), (10, 0), (10, 300)])
+async def test_the_same_amount_sent_again_after_a_refund_is_found_by_a_reader_that_saw_nothing_else(
+    watching: Watching, small: int, mentions: int, more: int
+) -> None:
     first = watching.ledger.move("address", HONEST)
+    dust = watching.ledger.flood("address", small, slots=max(small, 1))
+    second = watching.ledger.move("address", HONEST)
     await watching.read_to_the_end("address")
-    deposit = watching.ledger.move("address", second)
+    watching.refund("address", HONEST)
     watching.ledger.flood("address", mentions, lamports=0)
-    watching.ledger.move("address", -HONEST)
-    watching.outgoing = OutgoingMoney()
+    third = watching.ledger.move("address", HONEST + more)
     watching.restart()
     await watching.read_to_the_end("address")
 
-    assert watching.found_at("address") == [first, deposit]
+    assert watching.found_at("address") == [first, *dust, second, third]
+
+
+async def test_a_refund_in_the_slot_where_a_read_stopped_hides_no_deposit_after_it(watching: Watching) -> None:
+    before = watching.ledger.flood("address", SOLANA.small_transfers)
+    stop = watching.ledger.move("address", HONEST)
+    slot = watching.ledger.slot
+    refund = watching.refund("address", HONEST, slot)
+    deposit = watching.ledger.move("address", HONEST, slot)
+    mark = AddressProgress(Mark(HONEST + len(before), slot, stop), small_transfers=len(before))
+    watching.cursor = SavedProgress(slot, {"address": mark}).cursor
+    await watching.read_to_the_end("address")
+
+    assert watching.found_at("address") == [deposit]
+    assert SavedProgress.read(watching.cursor).addresses["address"].payments == (refund,)
+
+
+async def test_a_refund_saved_and_sent_while_the_balances_are_on_their_way_hides_no_deposit(watching: Watching) -> None:
+    watching.ledger.flood("address", SOLANA.small_transfers)
+    first = watching.ledger.move("address", HONEST)
+    await watching.read_to_the_end("address")
+    again: list[str] = []
+
+    def accounts_after_a_refund(asked: list[str], question: object) -> object:
+        watching.refund("address", HONEST)
+        again.append(watching.ledger.move("address", HONEST))
+
+        return watching.ledger.accounts(asked, question)
+
+    watching.provider.answers["getMultipleAccounts"] = accounts_after_a_refund
+    assert (await watching.read("address")).is_complete
+    assert len(again) == 1
+    assert watching.found_at("address")[SOLANA.small_transfers :] == [first, *again]
+
+
+@pytest.mark.parametrize("small", [0, SOLANA.small_transfers])
+async def test_a_refund_that_is_not_in_the_network_costs_one_request_until_it_is_dead_and_holds_no_read_back(watching: Watching, small: int) -> None:
+    watching.ledger.flood("address", small)
+    watching.ledger.move("address", HONEST)
+    await watching.read_to_the_end("address")
+    watching.payments["address"].add("not sent yet")
+
+    for _ in range(3):
+        watching.ledger.slot += 1
+        assert await watching.requests_for("address") == Counter({"getMultipleAccounts": 1, "getSignaturesForAddress": 1})
+        assert watching.is_complete
+
+    watching.payments["address"].clear()
+    watching.ledger.slot += 1
+    assert await watching.requests_for("address") == Counter({"getMultipleAccounts": 1})
+
+
+async def test_an_address_costs_nothing_more_once_its_refund_was_seen(watching: Watching) -> None:
+    watching.ledger.move("address", HONEST)
+    await watching.read_to_the_end("address")
+    refund = watching.refund("address", HONEST // 2)
+    await watching.read_to_the_end("address")
+    watching.restart()
+    watching.ledger.slot += 1
+
+    assert await watching.requests_for("address") == Counter({"getMultipleAccounts": 1})
+    assert SavedProgress.read(watching.cursor).addresses["address"].payments == (refund,)
+
+
+async def test_a_refund_found_by_the_other_copy_is_passed_also_when_the_address_is_empty_again(watching: Watching) -> None:
+    await watching.read("address")
+    before = watching.cursor
+    deposit = watching.ledger.move("address", HONEST)
+    await watching.read("address")
+    refund = watching.refund("address", HONEST)
+    watching.cursor = before
+    await watching.read_to_the_end("address")
+    watching.ledger.slot += 1
+
+    assert watching.found_at("address") == [deposit, deposit]
+    assert SavedProgress.read(watching.cursor).addresses["address"].payments == (refund,)
+    assert await watching.requests_for("address") == Counter({"getMultipleAccounts": 1})
+
+
+async def test_a_refund_that_failed_in_a_block_is_seen_too(watching: Watching) -> None:
+    watching.ledger.move("address", HONEST)
+    await watching.read_to_the_end("address")
+    watching.payments["address"].add(watching.ledger.move("address", -HONEST, err="InsufficientFunds"))
+    later = watching.ledger.move("address", HONEST)
+    await watching.read_to_the_end("address")
+    watching.ledger.slot += 1
+
+    assert await watching.requests_for("address") == Counter({"getMultipleAccounts": 1})
+    assert watching.found_at("address")[1:] == [later]
 
 
 async def test_large_deposits_and_mentions_do_not_make_small_ones_overlooked(watching: Watching) -> None:
@@ -343,7 +441,7 @@ def live_on(watching: Watching, chance: random.Random, address: str, refunded: s
             for deposit in watching.found:
                 if deposit.address == address and deposit.tx_hash not in refunded:
                     refunded.add(deposit.tx_hash)
-                    watching.outgoing.expect(address, ledger.move(address, -to_lamports(deposit.amount)), ledger.slot)
+                    watching.refund(address, to_lamports(deposit.amount))
                     break
 
     return expected

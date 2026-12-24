@@ -1,5 +1,7 @@
 from typing import TYPE_CHECKING
 
+from paid_from import unpaid
+
 from cambista.chains.base import Deposit, Transfer
 
 if TYPE_CHECKING:
@@ -12,7 +14,7 @@ def every_call(address: str, tx: SignedTx) -> dict[str, Callable[[ChainAdapter],
     return {
         "check_testnet": lambda network: network.check_testnet(),
         "balance": lambda network: network.balance(address),
-        "find_deposits": lambda network: network.find_deposits([address], None),
+        "find_deposits": lambda network: network.find_deposits(unpaid(address), None),
         "deposit_state": lambda network: network.deposit_state(Deposit(address, tx.tx_hash, tx.amount)),
         "sign": lambda network: network.sign(Transfer(None, address, tx.amount)),
         "broadcast": lambda network: network.broadcast(tx),

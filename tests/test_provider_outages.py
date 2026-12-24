@@ -8,6 +8,7 @@ import pytest
 import test_ethereum_provider
 import test_solana_provider
 from local_ethereum import DEPOSIT_SEED, PAYOUT_SEED, SOMEBODY
+from paid_from import unpaid
 from provider_calls import every_call
 from scripted_provider import API_KEY, PLENTY_SECONDS, Failure, ScriptedProvider, config_on, scripted_provider
 
@@ -100,7 +101,7 @@ async def test_what_the_in_memory_network_saved_is_named_as_such(provider: Scrip
     [address, tx] = OWN[asset]
 
     with pytest.raises(OtherNetworkDataError, match="empty database"):
-        await network.find_deposits([address], "5f2c:7")
+        await network.find_deposits(unpaid(address), "5f2c:7")
 
     with pytest.raises(OtherNetworkDataError, match="empty database"):
         await network.tx_state(replace(tx, chain_data={}))

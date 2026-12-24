@@ -3,10 +3,10 @@ import contextlib
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Collection
+    from collections.abc import Awaitable, Callable
     from decimal import Decimal
 
-    from cambista.chains.base import ChainAdapter, Cursor, Deposit, Reading, SignedTx, Transfer, TxState
+    from cambista.chains.base import ChainAdapter, Cursor, Deposit, Reading, SignedTx, Transfer, TxState, WatchedAddresses
 
 type Interference = Callable[[], Awaitable[None]]
 
@@ -79,7 +79,7 @@ class InterferingNetwork:
 
         return balance if self.outdated_balance is None else self.outdated_balance
 
-    async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> Reading:
+    async def find_deposits(self, addresses: WatchedAddresses, cursor: Cursor | None) -> Reading:
         return await self._around("find_deposits", lambda: self._network.find_deposits(addresses, cursor))
 
     async def deposit_state(self, deposit: Deposit) -> TxState:

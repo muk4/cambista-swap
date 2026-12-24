@@ -8,6 +8,7 @@ import asyncpg
 import pytest
 from database_session import session
 from interfering_network import NETWORK_CALLS, InterferingNetwork, crash, meeting, two_meeting_networks
+from paid_from import unpaid
 from stage import wait_until_blocked
 from swapping import REFUND_ETH, SOL_TO_ETH
 
@@ -380,7 +381,7 @@ async def test_further_deposits_go_back_and_change_nothing_in_the_refund_of_the_
 async def test_a_wrong_deposit_noted_by_an_older_copy_is_refunded(stage: Stage) -> None:
     swap = await stage.create()
     tx_hash = stage.deposit(swap, "0.5")
-    cursor = (await stage.networks["ETH"].find_deposits([], None)).cursor
+    cursor = (await stage.networks["ETH"].find_deposits(unpaid(), None)).cursor
 
     await stage.note_deposit_as_an_older_copy(swap, tx_hash, "0.5", is_main=True)
 

@@ -1,17 +1,18 @@
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+
     from cambista.chains.sol.history import Effect, Page, SolanaHistory
-    from cambista.chains.sol.outgoing_money import OutgoingMoney
     from cambista.chains.sol.request_allowance import RequestAllowance
 
 
 class AddressHistory:
-    def __init__(self, history: SolanaHistory, outgoing: OutgoingMoney, address: str, allowance: RequestAllowance) -> None:
+    def __init__(self, history: SolanaHistory, address: str, payments: Collection[str], allowance: RequestAllowance) -> None:
         self.address = address
+        self.payments = payments
         self._allowance = allowance
         self._history = history
-        self._outgoing = outgoing
         self._effects: dict[str, Effect] = {}
 
     async def page(self, since_slot: int, before: str | None = None) -> Page:
@@ -25,12 +26,3 @@ class AddressHistory:
             self._effects[signature] = await self._history.effect(self.address, signature)
 
         return self._effects[signature]
-
-    def may_have_payments(self, after_slot: int) -> bool:
-        return self._outgoing.may_have_left(self.address, after_slot)
-
-    def is_payment(self, signature: str) -> bool:
-        return self._outgoing.has_payment(self.address, signature)
-
-    def finish(self) -> None:
-        self._outgoing.was_read(self.address)

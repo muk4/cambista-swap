@@ -6,6 +6,8 @@ from cambista.chains.base import OtherNetworkDataError
 from cambista.chains.sol.sent import NETWORK
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+
     from cambista.chains.base import Cursor
 
 UNKNOWN = -1
@@ -24,6 +26,10 @@ class AddressProgress:
     small_transfers: int = 0
     deposits: int = 0
     ahead: tuple[Mark, ...] = ()
+    payments: tuple[str, ...] = ()
+
+    def has_passed(self, payments: Collection[str]) -> bool:
+        return all(payment in self.payments for payment in payments)
 
 
 @dataclass(frozen=True)
@@ -38,8 +44,8 @@ class SavedProgress:
 
         saved = json.loads(cursor)
         addresses = {
-            address: AddressProgress(Mark(*reached), small_transfers, deposits, tuple(Mark(*mark) for mark in ahead))
-            for address, [reached, small_transfers, deposits, ahead] in saved["addresses"].items()
+            address: AddressProgress(Mark(*reached), small_transfers, deposits, tuple(Mark(*mark) for mark in ahead), tuple(payments))
+            for address, [reached, small_transfers, deposits, ahead, payments] in saved["addresses"].items()
         }
 
         return cls(saved["slot"], addresses)
