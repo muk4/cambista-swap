@@ -24,6 +24,9 @@ from cambista.chains.eth.provider import EthereumProvider
 from cambista.chains.eth.replacement import EthereumReplacement, Replacement
 from cambista.chains.eth_address import is_eth_address
 from cambista.chains.memory import MemoryNetwork
+from cambista.chains.sol.keys import SolanaKeys
+from cambista.chains.sol.network import SolanaNetwork
+from cambista.chains.sol.provider import SolanaProvider
 from cambista.chains.sol_address import is_sol_address
 from cambista.config import ETHEREUM, MEMORY_NETWORK_FEES, MEMORY_WALLET_FUNDS, OFFER, Config, EthereumConfig, load_config, required
 from cambista.db.database import MIGRATIONS_DIRECTORY, Database
@@ -79,6 +82,14 @@ def ethereum_network(config: Config) -> EthereumNetwork:
     return EthereumNetwork(provider, payout_keys, deposit_keys, is_eth_address, config.ethereum)
 
 
+def solana_network(config: Config) -> SolanaNetwork:
+    provider = SolanaProvider(f"{config.solana.provider_url}/{config.alchemy_api_key}", config.solana.call_seconds)
+    payout_keys = SolanaKeys("PAYOUT_SEED", config.payout_seed)
+    deposit_keys = SolanaKeys("DEPOSIT_SEED", config.deposit_seed)
+
+    return SolanaNetwork(provider, payout_keys, deposit_keys, is_sol_address, config.solana)
+
+
 async def replace_stuck_ethereum(
     environment: Mapping[str, str], transaction: str, deposit_index: int | None, config: EthereumConfig = ETHEREUM
 ) -> Replacement:
@@ -105,7 +116,7 @@ def outside_networks(config: Config) -> dict[str, ChainAdapter]:
     if config.memory_networks:
         return {**memory_networks()}
 
-    return {"ETH": ethereum_network(config)} if config.alchemy_api_key else {}
+    return {"ETH": ethereum_network(config), "SOL": solana_network(config)} if config.alchemy_api_key else {}
 
 
 def network_work(database: Database, config: Config, outside: Outside) -> dict[str, Callable[[], Awaitable[None]]]:
@@ -209,6 +220,6 @@ def create_app_from_environment() -> FastAPI:
     prices = KrakenPrices(config.price_url, config.price_timeout_seconds)
     bot_check = TurnstileCheck(config.turnstile_url, config.turnstile_secret_key, config.bot_check_timeout_seconds)
     networks = outside_networks(config)
-    close = tuple(network.close for network in networks.values() if isinstance(network, EthereumNetwork))
+    close = tuple(network.close for network in networks.values() if isinstance(network, EthereumNetwork | SolanaNetwork))
 
     return create_app(config, Outside(prices, bot_check, networks, close=close))

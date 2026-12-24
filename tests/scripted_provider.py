@@ -10,12 +10,13 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
 API_KEY = "not-a-real-key-Zx81"
+DEVNET_GENESIS_HASH = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"
 
 
 @dataclass
 class ScriptedProvider:
     url: str = ""
-    answers: dict[str, object] = field(default_factory=lambda: {"eth_chainId": "0xaa36a7"})
+    answers: dict[str, object] = field(default_factory=lambda: {"eth_chainId": "0xaa36a7", "getGenesisHash": DEVNET_GENESIS_HASH})
     status: int = 200
     raw_answer: str | None = None
     delay_seconds: float = 0
@@ -40,10 +41,11 @@ class ScriptedProvider:
 class Failure:
     code: int
     message: str
+    data: object = None
 
     @property
     def content(self) -> dict[str, object]:
-        return {"code": self.code, "message": self.message}
+        return {"code": self.code, "message": self.message, "data": self.data}
 
 
 @asynccontextmanager

@@ -1,0 +1,184 @@
+import asyncio
+import json
+import logging
+from dataclasses import dataclass, field
+from itertools import batched
+from typing import TYPE_CHECKING
+
+from cambista.chains.base import Deposit, ProviderUnavailableError, Reading
+from cambista.chains.sol.answers import ACCOUNTS, NUMBER
+from cambista.chains.sol.lamports import from_lamports
+from cambista.chains.sol.provider import FINALIZED
+
+if TYPE_CHECKING:
+    from collections.abc import Collection, Mapping, Sequence
+
+    from cambista.chains.base import Cursor
+    from cambista.chains.sol.history import Effect, Entry, SolanaHistory
+    from cambista.chains.sol.provider import SolanaProvider
+    from cambista.config import SolanaConfig
+
+logger = logging.getLogger(__name__)
+
+UNSETTLED = -1
+ONLY_BALANCES = {**FINALIZED, "encoding": "base64", "dataSlice": {"offset": 0, "length": 0}}
+
+
+@dataclass(frozen=True)
+class _Account:
+    lamports: int
+    slot: int
+
+
+@dataclass(frozen=True)
+class _Saved:
+    slot: int
+    accounts: dict[str, _Account] = field(default_factory=dict[str, _Account])
+
+    @classmethod
+    def read(cls, cursor: Cursor) -> _Saved:
+        saved = json.loads(cursor)
+
+        return cls(saved["slot"], {address: _Account(*account) for address, account in saved["accounts"].items()})
+
+    @property
+    def cursor(self) -> Cursor:
+        accounts = {address: [account.lamports, account.slot] for address, account in self.accounts.items()}
+
+        return json.dumps({"slot": self.slot, "accounts": accounts})
+
+
+@dataclass(frozen=True)
+class _Unread:
+    address: str
+    known: _Account
+    now: _Account
+
+    @property
+    def is_changed(self) -> bool:
+        return self.known.lamports != self.now.lamports
+
+
+class _Progress:
+    def __init__(self, start: _Saved, now: dict[str, _Account]) -> None:
+        self._now = now
+        self._reached = dict(now)
+        self._slot = min((account.slot for account in now.values()), default=start.slot)
+        self.has_read_any = False
+        self.found: list[Deposit] = []
+        self.unread: list[_Unread] = []
+
+        for address, account in now.items():
+            known = start.accounts.get(address)
+
+            if account.lamports > 0 or (known is not None and known.lamports != 0):
+                self._reached[address] = known or _Account(UNSETTLED, start.slot)
+                self.unread.append(_Unread(address, self._reached[address], account))
+
+    @property
+    def reading(self) -> Reading:
+        return Reading(self.found, _Saved(self._slot, self._reached).cursor, is_complete=self._reached == self._now)
+
+    def add(self, address: str, reached: _Account, deposits: list[Deposit]) -> None:
+        self.has_read_any = True
+        self._reached[address] = reached
+        self.found += deposits
+
+
+class DepositReader:
+    def __init__(self, provider: SolanaProvider, history: SolanaHistory, config: SolanaConfig) -> None:
+        self._provider = provider
+        self._history = history
+        self._config = config
+
+    async def read(self, addresses: Collection[str], cursor: Cursor | None) -> Reading:
+        if cursor is not None and not addresses:
+            return Reading([], cursor, is_complete=True)
+
+        progress: _Progress | None = None
+        errors: list[BaseException] = []
+
+        try:
+            async with asyncio.timeout(self._config.call_seconds):
+                start = await self._first_start() if cursor is None else _Saved.read(cursor)
+                progress = _Progress(start, await self._balances(addresses, start))
+                due = self._due(progress.unread)
+
+                for some in batched(due, self._config.histories_at_once, strict=False):
+                    errors += await self._read_some(some, progress)
+        except TimeoutError:
+            errors.append(ProviderUnavailableError("The provider did not answer in time"))
+
+        if progress is None or (errors and not progress.has_read_any):
+            raise errors[0]
+
+        if errors:
+            logger.warning("Some Solana addresses were not read to the end and will be tried again: %r", errors[0])
+
+        return progress.reading
+
+    async def _first_start(self) -> _Saved:
+        slot = await self._provider.ask(NUMBER, "getSlot", FINALIZED)
+
+        return _Saved(max(0, slot - self._config.first_read_slots))
+
+    async def _balances(self, addresses: Collection[str], start: _Saved) -> dict[str, _Account]:
+        balances: dict[str, _Account] = {}
+
+        for some in batched(addresses, self._config.accounts_at_once, strict=False):
+            read_through = max([start.slot, *(start.accounts[address].slot for address in some if address in start.accounts)])
+            seen = await self._provider.seen(ACCOUNTS, "getMultipleAccounts", some, ONLY_BALANCES, since_slot=read_through)
+
+            for address, account in zip(some, seen.value, strict=True):
+                balances[address] = _Account(0 if account is None else account.lamports, seen.context.slot)
+
+        return balances
+
+    def _due(self, unread: list[_Unread]) -> list[_Unread]:
+        is_full_read = any(account.now.slot - account.known.slot >= self._config.full_read_slots for account in unread if not account.is_changed)
+        due = [account for account in unread if account.is_changed or is_full_read]
+
+        return sorted(due, key=lambda account: account.known.slot)
+
+    async def _read_some(self, some: Sequence[_Unread], progress: _Progress) -> list[BaseException]:
+        errors: list[BaseException] = []
+        histories = await asyncio.gather(*map(self._read_history, some), return_exceptions=True)
+
+        for account, history in zip(some, histories, strict=True):
+            if isinstance(history, BaseException):
+                errors.append(history)
+            else:
+                progress.add(account.address, *history)
+
+        return errors
+
+    async def _read_history(self, account: _Unread) -> tuple[_Account, list[Deposit]]:
+        entries = await self._history.between(account.address, account.known.slot, account.now.slot)
+        part, reached = self._first_part(entries.new, account.now)
+        effects = {entry: await self._history.effect(account.address, entry) for entry in part if not entry.has_failed}
+        deposits = [
+            Deposit(account.address, entry.signature, from_lamports(effect.received)) for entry, effect in effects.items() if effect.received > 0
+        ]
+
+        if reached == account.now and account.is_changed and not await self._is_explained(account, entries.newest, effects):
+            logger.warning("The history of %s does not explain its balance yet, so it is read again", account.address)
+            reached = account.known
+
+        return reached, deposits
+
+    async def _is_explained(self, account: _Unread, newest: Entry | None, effects: Mapping[Entry, Effect]) -> bool:
+        if newest is None:
+            return account.now.lamports == 0
+
+        effect = effects.get(newest) or await self._history.effect(account.address, newest)
+
+        return effect.balance_after == account.now.lamports
+
+    def _first_part(self, entries: list[Entry], now: _Account) -> tuple[list[Entry], _Account]:
+        if len(entries) <= self._config.transactions_at_once:
+            return entries, now
+
+        next_slot = entries[self._config.transactions_at_once].slot
+        part = [entry for entry in entries if entry.slot < next_slot] or [entry for entry in entries if entry.slot == next_slot]
+
+        return part, _Account(UNSETTLED, part[-1].slot)
