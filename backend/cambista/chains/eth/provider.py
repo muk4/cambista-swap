@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 HEX_NUMBER = re.compile("0x[0-9a-fA-F]+")
 TEXT_FIELDS = {
     "eth_getTransactionReceipt": ("blockNumber", "blockHash", "status"),
-    "eth_getBlockByNumber": ("hash", "parentHash"),
+    "eth_getBlockByNumber": ("hash", "parentHash", "timestamp"),
     "eth_getTransactionByHash": ("hash",),
 }
 
@@ -57,12 +57,14 @@ class EthereumProvider:
         self._open: set[asyncio.Task[Mapping[str, Any] | ProviderUnavailableError]] = set()
         self._http = AsyncHTTPProvider(url, {"timeout": ClientTimeout(total=timeout_seconds)}, exception_retry_configuration=None)
 
-    async def in_time[Answer](self, call: Awaitable[Answer]) -> Answer:
+    async def in_time[Answer](self, call: Awaitable[Answer], seconds: float | None = None) -> Answer:
+        limit = seconds or self._timeout_seconds
+
         try:
-            async with asyncio.timeout(self._timeout_seconds):
+            async with asyncio.timeout(limit):
                 return await call
         except TimeoutError:
-            message = f"The provider did not answer in {self._timeout_seconds} seconds"
+            message = f"The provider did not answer in {limit} seconds"
             raise ProviderUnavailableError(message) from None
 
     async def ask(self, method: str, *question: object) -> Any:  # noqa: ANN401 - the answer of a provider can be anything

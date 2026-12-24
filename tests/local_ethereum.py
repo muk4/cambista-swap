@@ -14,7 +14,7 @@ from cambista.chains.eth_address import is_eth_address
 from cambista.config import MEMORY_WALLET_FUNDS, EthereumConfig
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Generator
+    from collections.abc import AsyncGenerator, Generator, Mapping
     from decimal import Decimal
 
     from cambista.chains.base import Deposit, SignedTx, Transfer, TxState
@@ -77,11 +77,20 @@ class LaggingProvider(EthereumProvider):
         self.forgotten: set[str] = set()
         self.lost_answers: set[str] = set()
         self.extra_gas = 0
+        self.block_age_seconds = 0
+        self.answers_between_outages = 0
+        self._answers = 0
 
     @override
     async def ask(self, method: str, *question: object) -> Any:
         if question and str(question[0]) in self.forgotten:
             return None
+
+        self._answers += 1
+
+        if self.answers_between_outages and self._answers % self.answers_between_outages == 0:
+            message = "the provider is down for a moment"
+            raise ProviderUnavailableError(message)
 
         if self.outdated_head is None:
             return await self._ask_now(method, question)
@@ -110,7 +119,10 @@ class LaggingProvider(EthereumProvider):
         answer = await super().ask(method, *question)
         is_newer = is_record(answer) and method.startswith("eth_getTransaction") and int(answer["blockNumber"] or "0x0", 16) > head
 
-        return None if is_newer else answer
+        return None if is_newer else self._aged(answer) if method == "eth_getBlockByNumber" else answer
+
+    def _aged(self, block: Mapping[str, Any]) -> dict[str, Any]:
+        return {**block, "timestamp": hex(int(block["timestamp"], 16) - self.block_age_seconds)}
 
     def _known_block(self, method: str, asked: str, head: int) -> str:
         if asked in {"latest", "pending"}:
@@ -213,6 +225,7 @@ async def local_ethereum(url: str, settings: EthereumConfig = SETTINGS) -> Async
     network = LocalEthereum(url, settings)
     network.anvil.ask("anvil_reset")
     network.funds = MEMORY_WALLET_FUNDS
+    network.mine()
 
     try:
         yield network

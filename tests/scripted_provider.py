@@ -12,25 +12,34 @@ if TYPE_CHECKING:
 API_KEY = "not-a-real-key-Zx81"
 
 
+SILENCE = object()
+
+
 @dataclass
 class ScriptedProvider:
     url: str = ""
     answers: dict[str, object] = field(default_factory=lambda: {"eth_chainId": "0xaa36a7"})
     status: int = 200
     raw_answer: str | None = None
-    delay_seconds: float = 0
+    is_silent: bool = False
     asked: Counter[str] = field(default_factory=Counter[str])
+    closing: asyncio.Event = field(default_factory=asyncio.Event)
 
     async def answer(self, request: web.Request) -> web.Response:
         question = await request.json()
         method = question["method"]
         self.asked[method] += 1
-        await asyncio.sleep(self.delay_seconds)
+        found = self.answers.get(method)
+
+        if callable(found):
+            found = found(*question["params"])
+
+        if self.is_silent or found is SILENCE:
+            await self.closing.wait()
 
         if self.raw_answer is not None:
             return web.Response(text=self.raw_answer, status=self.status, content_type="application/json")
 
-        found = self.answers[method]
         answer = {"error": found.content} if isinstance(found, Failure) else {"result": found}
 
         return web.json_response({"jsonrpc": "2.0", "id": question["id"], **answer}, status=self.status)
@@ -60,4 +69,5 @@ async def scripted_provider() -> AsyncGenerator[ScriptedProvider]:
     try:
         yield provider
     finally:
+        provider.closing.set()
         await runner.cleanup()
