@@ -161,8 +161,8 @@ async def test_the_network_line_survives_a_caller_that_asks_nothing(is_reset: bo
 
             await asyncio.sleep(0.05)
 
-        found, _ = await DistantNetwork("ETH", networks["ETH"], port).find_deposits([], None)
-        assert found == []
+        reading = await DistantNetwork("ETH", networks["ETH"], port).find_deposits([], None)
+        assert reading.deposits == []
 
 
 async def stop_during_a_request_that_never_ends(database_url: str) -> None:

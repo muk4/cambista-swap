@@ -375,7 +375,7 @@ async def test_two_copies_return_a_further_deposit_once(stage: Stage, caplog: py
 
 
 async def move_the_cursor_of_an_older_copy_to_the_newest_block(stage: Stage) -> None:
-    _, newest = await stage.networks["ETH"].find_deposits([], None)
+    newest = (await stage.networks["ETH"].find_deposits([], None)).cursor
 
     async with session(stage.database_url) as older_copy:
         await older_copy.execute("UPDATE chain_state SET cursor = $1 WHERE asset = 'ETH'", newest)

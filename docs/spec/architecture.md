@@ -68,7 +68,7 @@ class ChainAdapter(Protocol):
     def payout_address(self) -> str: ...               # payout wallet
     async def balance(self, address: str) -> Decimal: ...
 
-    async def find_deposits(self, addresses, cursor) -> tuple[list[Deposit], Cursor]: ...
+    async def find_deposits(self, addresses, cursor) -> Reading: ...
     async def deposit_state(self, deposit: Deposit) -> TxState: ...
 
     async def sign(self, transfer: Transfer) -> SignedTx: ...
@@ -76,6 +76,7 @@ class ChainAdapter(Protocol):
     async def tx_state(self, tx: SignedTx) -> TxState: ...
 
 Deposit(address, tx_hash, amount)
+Reading(deposits, cursor, is_complete)
 Transfer(from_index, to_address, amount, deposit)      # from_index None = payout wallet
 SignedTx(tx_hash, raw_tx, chain_data, amount)
 TxState(kind, confirmations)
@@ -90,6 +91,7 @@ TxState(kind, confirmations)
 
 - `balance` counts only transactions with all the required confirmations, so it changes at the same moment as `tx_state` becomes `confirmed`. The shared adapter tests check this.
 - `find_deposits` returns only transfers executed without an error, because a failed transfer is also in a block.
+- A read may stop before the newest block. `deposits` holds every deposit up to `cursor`, both are always saved, and the next read goes on from there. `is_complete` is true only when the read reached the newest block the network had when the read started. Only then does `read_through` move, do overdue swaps close and can a watch end. A read that leaves a gap raises instead.
 - `sign` asks the network whether the transfer will go through, and calculates the fee itself. For a refund and for collecting funds it subtracts the fee from the amount, for a payout it does not. It sets the fee 2-3 times higher than the market fee.
 - `broadcast` only sends. Only `tx_state` tells whether a transaction went through. The adapter counts confirmations in its own way: ETH and BTC in blocks, Solana gives 0, and 1 once the level is `finalized`. The rest of the system and the frontend see only x of N.
 - Errors: `ProviderDown` (the provider does not respond), `Rejected` (no funds or the network refused), `AmountBelowFee`.

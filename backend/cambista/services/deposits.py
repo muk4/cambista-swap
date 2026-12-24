@@ -67,21 +67,23 @@ class Deposits:
             cursor = await read_cursor(connection, self._context.asset)
             watched = await read_watched_addresses(connection, self._context.asset)
 
-        found, next_cursor = await self._context.answer(self._context.network.find_deposits(watched.keys(), cursor))
+        reading = await self._context.answer(self._context.network.find_deposits(watched.keys(), cursor))
 
         async with self._context.database.connection() as connection, connection.transaction():
             is_cursor_unchanged = await lock_chain_state(connection, self._context.asset) == cursor
 
-            for deposit in found:
+            for deposit in reading.deposits:
                 if deposit.amount > 0:
                     await self._accept(connection, watched[deposit.address], deposit)
 
             watched_now = await read_watched_addresses(connection, self._context.asset)
 
             if is_cursor_unchanged and watched_now.keys() <= watched.keys():
-                await save_cursor(connection, self._context.asset, next_cursor, read_started)
+                read_through = read_started if reading.is_complete else None
+                await save_cursor(connection, self._context.asset, reading.cursor, read_through)
 
-            await self._close_overdue(connection, watched.values(), read_started)
+            if reading.is_complete:
+                await self._close_overdue(connection, watched.values(), read_started)
 
     async def _accept(self, connection: PoolConnectionProxy, swap_id: UUID, deposit: Deposit) -> None:
         swap = await lock_swap(connection, swap_id)
