@@ -61,8 +61,12 @@ describe("swap page of an example", () => {
     expect(swap.stepsDone()).toEqual(["failed", "ahead", "ahead", "ahead"]);
     expect(swap.lines().map((line) => line.replace(/^\S+ /u, ""))).toEqual([retrying, failed]);
   });
+});
 
-  it("does not blame the deposit when the example failed for another reason before any confirmation", async () => {
+describe("swap page of an example that failed after the deposit", () => {
+  useFakeClock();
+
+  it("does not blame the deposit when the reason is another one and nothing is confirmed", async () => {
     const swap = await openSwap("en-US");
 
     await swap.answer(swapBody({ ...notDeposited, reason: "below_fee" }));

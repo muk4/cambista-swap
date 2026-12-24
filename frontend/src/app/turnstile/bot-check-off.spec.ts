@@ -54,20 +54,6 @@ describe("the page with the bot check off", () => {
     expect(faucet.turnstile.widgets).toEqual([]);
   });
 
-  it("creates an example at once, without a widget, a token or Cloudflare's script", async () => {
-    const load = vi.fn();
-
-    TestBed.overrideProvider(TURNSTILE, { useValue: load });
-    const example = await openExample("en-US");
-
-    await example.answer();
-    const posts = await example.submit();
-
-    expect(posts.map((request) => request.request.body.turnstile_token)).toEqual([""]);
-    expect(load).not.toHaveBeenCalled();
-    expect(find<HTMLElement>(example.page, "app-turnstile").hidden).toBe(true);
-  });
-
   it("shows a refusal and sends again with the next click", async () => {
     const order = await orderPage("en-US");
 
@@ -82,5 +68,27 @@ describe("the page with the bot check off", () => {
     await order.submit();
 
     expect(order.posts()).toHaveLength(1);
+  });
+});
+
+describe("the example with the bot check off", () => {
+  useFakeClock();
+
+  beforeEach(() => {
+    TestBed.overrideProvider(IS_BOT_CHECK_ON, { useValue: false });
+  });
+
+  it("creates an example at once, without a widget, a token or Cloudflare's script", async () => {
+    const load = vi.fn();
+
+    TestBed.overrideProvider(TURNSTILE, { useValue: load });
+    const example = await openExample("en-US");
+
+    await example.answer();
+    const posts = await example.submit();
+
+    expect(posts.map((request) => request.request.body.turnstile_token)).toEqual([""]);
+    expect(load).not.toHaveBeenCalled();
+    expect(find<HTMLElement>(example.page, "app-turnstile").hidden).toBe(true);
   });
 });

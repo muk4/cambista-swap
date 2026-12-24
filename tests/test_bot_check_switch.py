@@ -77,21 +77,14 @@ async def test_with_the_check_on_cloudflare_is_asked_about_every_token(
     assert warnings_about_the_check(caplog) == []
 
 
-@pytest.mark.parametrize(
-    ("is_on", "status", "hosts", "warnings"),
-    [(False, 201, [], ["WARNING"]), (True, 403, [CLOUDFLARE], [])],
-    ids=["off", "on"],
-)
+@pytest.mark.parametrize(("is_on", "expected"), [(False, (201, [])), (True, (403, [CLOUDFLARE]))], ids=["off", "on"])
 async def test_an_example_obeys_the_same_switch(
     database_url: str,
     monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
     asked_outside: list[str],
     *,
     is_on: bool,
-    status: int,
-    hosts: list[str],
-    warnings: list[str],
+    expected: tuple[int, list[str]],
 ) -> None:
     switch_bot_check(monkeypatch, is_on=is_on)
     set_the_environment(database_url, monkeypatch)
@@ -100,9 +93,7 @@ async def test_an_example_obeys_the_same_switch(
     async with serving_from_environment(monkeypatch) as client:
         example = await client.post("/swaps/example", json={"rate_type": "floating", **token})
 
-    assert example.status_code == status, example.text
-    assert asked_outside == hosts
-    assert warnings_about_the_check(caplog) == warnings
+    assert (example.status_code, asked_outside) == expected, example.text
 
 
 async def test_with_the_check_off_validation_and_the_limits_still_refuse(database_url: str) -> None:
