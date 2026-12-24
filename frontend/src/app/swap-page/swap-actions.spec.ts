@@ -102,6 +102,19 @@ describe("new swap from a swap that is over", () => {
     expect(swap.text("h1")).toBe(title);
     expect(document.activeElement).toBe(swap.page.querySelector("main"));
   });
+
+  it.each(["ctrlKey", "metaKey", "shiftKey", "altKey"])("keeps the focus on the link when it is opened elsewhere (%s)", async (held) => {
+    const swap = await shown("en-US", { status: "expired" });
+    const link = swap.page.querySelector("app-swap-actions a") as HTMLAnchorElement;
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true, [held]: true });
+
+    link.addEventListener("click", (event) => event.preventDefault());
+    link.focus();
+    link.dispatchEvent(click);
+    await swap.wait(0);
+
+    expect(document.activeElement).toBe(link);
+  });
 });
 
 describe("explorer link after a payout or a refund", () => {
@@ -121,6 +134,12 @@ describe("explorer link after a payout or a refund", () => {
 
     expect([link.target, link.rel]).toEqual(["_blank", "noopener"]);
     expect(link.closest(".completed, .refunded")).not.toBeNull();
+  });
+
+  it("keeps whatever the server names as the hash inside its own part of the address", async () => {
+    const swap = await shown("en-US", { status: "completed", ...Object.fromEntries([["payment_tx_hash", "a/b?c#d"]]) });
+
+    expect(explorerLinks(swap)).toEqual([["See the payout in the explorer", "https://explorer.solana.com/tx/a%2Fb%3Fc%23d?cluster=devnet"]]);
   });
 
   it.each([

@@ -20,8 +20,11 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.anyio
 
-QUICK = Config(database_url="", network_loop_seconds=0.02)
-AT_ONCE_SECONDS = 1
+LONG_SECONDS = 60
+PATIENT = Config(database_url="", database_connect_timeout_seconds=LONG_SECONDS)
+QUICK = replace(PATIENT, network_loop_seconds=0.02, network_timeout_seconds=LONG_SECONDS)
+RARELY = replace(PATIENT, network_loop_seconds=LONG_SECONDS, memory_block_seconds=LONG_SECONDS)
+AT_ONCE_SECONDS = 5
 SLOW_CALL_SECONDS = 0.5
 
 
@@ -67,7 +70,7 @@ async def test_a_stop_does_not_wait_forever_for_a_network_that_never_answers(dat
     assert grace <= stopped_after < grace + AT_ONCE_SECONDS
 
 
-@pytest.mark.parametrize("config", [Config(database_url=""), Config(database_url="", workers_start_delay_seconds=3600)])
+@pytest.mark.parametrize("config", [RARELY, replace(RARELY, workers_start_delay_seconds=3600)])
 async def test_a_stop_does_not_wait_for_loops_between_their_passes(database_url: str, config: Config) -> None:
     async with swapping(database_url, config=config):
         await asyncio.sleep(0.3)

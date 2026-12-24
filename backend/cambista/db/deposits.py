@@ -1,9 +1,9 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from cambista.chains.base import Deposit, TxKind, TxState
+from cambista.chains.base import FOUND_KINDS, Deposit, TxKind, TxState
 from cambista.domain.confirm_window import ConfirmWindow
-from cambista.domain.swap import FURTHER_REFUND_STATUSES, SwapStatus
+from cambista.domain.swap import FURTHER_REFUND_STATUSES, UNSETTLED_STATUSES
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -13,7 +13,6 @@ if TYPE_CHECKING:
     from asyncpg import Record
     from asyncpg.pool import PoolConnectionProxy
 
-UNSETTLED_STATUSES = [SwapStatus.WAITING_DEPOSIT, SwapStatus.CONFIRMING, SwapStatus.REFUNDING]
 DEPOSITS = """
     SELECT deposits.id, deposits.swap_id, deposits.tx_hash, deposits.amount, deposits.is_main, deposits.state, deposits.confirmations,
         deposits.detected_at, deposits.confirm_deadline, deposits.answered_at, deposits.gone_since, swaps.deposit_address
@@ -90,7 +89,7 @@ async def read_deposits_to_confirm(
         FURTHER_REFUND_STATUSES,
         at,
         lost_before,
-        [TxKind.PENDING, TxKind.CONFIRMED],
+        FOUND_KINDS,
         limit,
     )
 

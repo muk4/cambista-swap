@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 from cambista.api.errors import ErrorCode, error_responses
 from cambista.api.offered import amount_shape, asset_choices
-from cambista.domain.amounts import plain
+from cambista.domain.amounts import plain, plain_or_none
 from cambista.domain.events import EventType
 from cambista.domain.fees import RateType
 from cambista.domain.quote import QuoteRequest
@@ -35,10 +35,6 @@ class ConfirmationsBody(BaseModel):
 class RefundBody(BaseModel):
     received_amount: str
     sent_amount: str | None
-
-
-def plain_or_none(amount: Decimal | None) -> str | None:
-    return None if amount is None else plain(amount)
 
 
 def swaps_router(swaps: Swaps, offer: Offer, contact_email: str, max_body_bytes: int) -> APIRouter:

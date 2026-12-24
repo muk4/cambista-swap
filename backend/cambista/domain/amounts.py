@@ -32,6 +32,10 @@ def plain(amount: Decimal) -> str:
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 
+def plain_or_none(amount: Decimal | None) -> str | None:
+    return None if amount is None else plain(amount)
+
+
 def to_smallest_units(amount: Decimal, decimals: int) -> int:
     with localcontext(EXACT):
         units = amount.scaleb(decimals)

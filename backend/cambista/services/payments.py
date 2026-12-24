@@ -3,7 +3,7 @@ from dataclasses import replace
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from cambista.chains.base import AmountBelowFeeError, ProviderUnavailableError, RejectedError, Transfer, TxKind, TxState
+from cambista.chains.base import OPEN_KINDS, AmountBelowFeeError, ProviderUnavailableError, RejectedError, Transfer, TxKind, TxState
 from cambista.db.chain_state import lock_chain_state
 from cambista.db.events import add_event
 from cambista.db.payments import (
@@ -58,7 +58,7 @@ UNSENT_STATUSES = {PaymentStatus.QUEUED, PaymentStatus.RETRY_WAIT}
 
 
 def _may_wait_for_a_block(state: TxState) -> bool:
-    return state.kind in {TxKind.UNKNOWN, TxKind.PENDING} and state.confirmations == 0
+    return state.kind in OPEN_KINDS and state.confirmations == 0
 
 
 class Payments:
@@ -126,7 +126,7 @@ class Payments:
 
                 return False
 
-            if state.kind in {TxKind.UNKNOWN, TxKind.PENDING}:
+            if state.kind in OPEN_KINDS:
                 if counted > known:
                     await add_event(connection, swap.id, self._confirmations(payment, counted), self._context.clock())
 

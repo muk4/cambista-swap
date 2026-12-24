@@ -4,10 +4,9 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from cambista.chains.base import TxKind, TxState
+from cambista.chains.base import FOUND_KINDS, TxKind, TxState
 from cambista.db.chain_state import lock_chain_state, save_cursor
 from cambista.db.deposits import (
-    UNSETTLED_STATUSES,
     hand_over_the_main_place,
     insert_deposit,
     read_deposits_to_confirm,
@@ -34,7 +33,7 @@ from cambista.domain.flow import (
     refund_wrong_amount,
     stop_returning_deposits,
 )
-from cambista.domain.swap import FURTHER_REFUND_STATUSES, SwapStatus
+from cambista.domain.swap import FURTHER_REFUND_STATUSES, UNSETTLED_STATUSES, SwapStatus
 from cambista.services.swap_addresses import SwapAddresses
 
 if TYPE_CHECKING:
@@ -53,7 +52,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 GONE_KINDS = {TxKind.UNKNOWN, TxKind.DEAD}
-FOUND_KINDS = {TxKind.PENDING, TxKind.CONFIRMED}
 
 
 def known_gone_since(deposit: SavedDeposit) -> datetime | None:
@@ -147,7 +145,7 @@ class Deposits:
             for swap_id, deposits in found.items():
                 await self._accept(connection, swap_id, deposits)
 
-            await self._leave_the_full(connection, watched.values())
+            await self._stop_returning_at_the_limit(connection, watched.values())
             watched_now = await read_watched_addresses(connection, self._context.asset)
 
             if is_cursor_unchanged and watched_now.keys() <= watched.keys():
@@ -174,7 +172,7 @@ class Deposits:
                 await save_step(connection, step, now)
                 swap = step.swap
 
-    async def _leave_the_full(self, connection: PoolConnectionProxy, watched: Collection[UUID]) -> None:
+    async def _stop_returning_at_the_limit(self, connection: PoolConnectionProxy, watched: Collection[UUID]) -> None:
         for swap_id in await read_swaps_at_the_limit(connection, watched, self._limits.further_deposits):
             swap = await lock_swap(connection, swap_id)
 

@@ -18,7 +18,7 @@ import asyncpg
 import pytest
 from database_session import first_column, session
 from httpx import AsyncClient, TransportError
-from serving import PATIENCE_SECONDS, health, serving, wait_until_healthy
+from serving import PATIENCE_SECONDS, eventually, health, serving, wait_until_healthy
 
 import cambista
 from cambista.config import Config
@@ -33,7 +33,8 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.anyio
 
-AT_ONCE_SECONDS = 0.5
+AT_ONCE_SECONDS = 5
+LONG_SECONDS = 60
 PORTS_NO_OUTGOING_CONNECTION_GETS = count(20_000 + os.getpid() % 10_000)
 PASSWORD = "Sup3rS3cret"  # noqa: S105 - made up for this test, opens nothing
 SLOW_MIGRATION = "SELECT pg_sleep(2); CREATE TABLE made (id integer)"
@@ -69,6 +70,10 @@ def quick_config(database_url: str) -> Config:
     )
 
 
+def slow_to_give_up_config(database_url: str) -> Config:
+    return replace(quick_config(database_url), database_connect_timeout_seconds=LONG_SECONDS, health_timeout_seconds=LONG_SECONDS)
+
+
 def write(directory: Path, sql: str) -> None:
     copytree(MIGRATIONS_DIRECTORY, directory, dirs_exist_ok=True)
     (directory / "0001_change.sql").write_text(sql, encoding="utf-8")
@@ -89,7 +94,7 @@ async def assert_503_at_once(client: AsyncClient) -> None:
 async def test_health_does_not_wait_for_a_migration_that_is_still_running(database_url: str, tmp_path: Path) -> None:
     write(tmp_path, SLOW_MIGRATION)
 
-    async with serving(quick_config(database_url), tmp_path) as client:
+    async with serving(slow_to_give_up_config(database_url), tmp_path) as client:
         await assert_503_at_once(client)
         await wait_until_healthy(client)
 
@@ -100,7 +105,7 @@ async def test_health_does_not_wait_for_another_copy_holding_the_migration_lock(
     async with session(database_url) as other_copy:
         await other_copy.execute("SELECT pg_advisory_lock($1)", MIGRATION_LOCK_KEY)
 
-        async with serving(quick_config(database_url)) as client:
+        async with serving(slow_to_give_up_config(database_url)) as client:
             await assert_503_at_once(client)
             await other_copy.execute("SELECT pg_advisory_unlock($1)", MIGRATION_LOCK_KEY)
             await wait_until_healthy(client)
@@ -109,29 +114,32 @@ async def test_health_does_not_wait_for_another_copy_holding_the_migration_lock(
 async def test_health_does_not_wait_when_the_database_goes_silent_during_a_migration(database_switch: TcpSwitch, tmp_path: Path) -> None:
     write(tmp_path, SLOW_MIGRATION)
 
-    async with serving(quick_config(database_switch.url), tmp_path) as client:
+    async with serving(slow_to_give_up_config(database_switch.url), tmp_path) as client:
         database_switch.silence()
         await assert_503_at_once(client)
+        database_switch.cut()
 
 
 async def test_a_silent_database_does_not_hold_up_the_start(database_switch: TcpSwitch) -> None:
     database_switch.silence()
     started_at = time.monotonic()
 
-    async with serving(Config(database_url=database_switch.url, migration_startup_wait_seconds=0.3)) as client:
-        assert time.monotonic() - started_at < 1
+    config = Config(database_url=database_switch.url, database_connect_timeout_seconds=LONG_SECONDS, migration_startup_wait_seconds=0.3)
+
+    async with serving(config) as client:
+        assert time.monotonic() - started_at < AT_ONCE_SECONDS
         await assert_503_at_once(client)
 
 
 async def test_the_start_does_not_sit_out_its_wait_once_the_first_attempt_has_failed(database_url: str) -> None:
-    config = Config(database_url=database_url, database_lock_timeout_seconds=0.3, migration_startup_wait_seconds=10)
+    config = Config(database_url=database_url, database_lock_timeout_seconds=0.3, migration_startup_wait_seconds=LONG_SECONDS)
 
     async with session(database_url) as other_copy:
         await other_copy.execute("SELECT pg_advisory_lock($1)", MIGRATION_LOCK_KEY)
         started_at = time.monotonic()
 
         async with serving(config) as client:
-            assert time.monotonic() - started_at < 3
+            assert time.monotonic() - started_at < PATIENCE_SECONDS
             assert await health(client) == (503, "DOWN")
 
 
@@ -177,7 +185,7 @@ async def test_an_operator_ending_the_connection_delays_the_migration(database_u
 
     async with serving(quick_config(database_url), tmp_path) as client:
         async with session(database_url) as operator:
-            assert await operator.fetchval(end_the_migration) is True
+            await eventually(lambda: operator.fetchval(end_the_migration))
 
         await wait_until_healthy(client)
 

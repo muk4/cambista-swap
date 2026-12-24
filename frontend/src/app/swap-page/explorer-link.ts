@@ -27,5 +27,5 @@ export class ExplorerLink {
   readonly asset = input.required<Swap["deposit_asset"]>();
   readonly hash = input.required<string>();
 
-  protected readonly address = computed(() => offer.networks[this.asset()].explorer.replace("{path}", `tx/${this.hash()}`));
+  protected readonly address = computed(() => offer.networks[this.asset()].explorer.replace("{path}", `tx/${encodeURIComponent(this.hash())}`));
 }
