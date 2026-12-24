@@ -2,12 +2,13 @@ import logging
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
+from httpx2 import HTTPStatusError, NetworkError, RemoteProtocolError
 from pydantic import TypeAdapter, ValidationError
 from solana.exceptions import SolanaRpcException
 from solana.rpc.async_http_provider import AsyncHTTPProvider
 from solana.rpc.jsonrpc import JsonRpcRequest, JsonRpcResponseEnvelope
 
-from cambista.chains.base import ProviderUnavailableError, WrongNetworkError, answer_within
+from cambista.chains.base import ProviderUnavailableError, TryLaterError, WrongNetworkError, answer_within, failed_with_answer, failed_with_status
 from cambista.chains.sol.answers import HASH, Seen, Simulation
 
 if TYPE_CHECKING:
@@ -17,7 +18,8 @@ if TYPE_CHECKING:
 
 TALKATIVE_LOGGERS = ("httpx2", "httpcore2", "solana")
 FAILED_SIMULATION = -32002
-BEHIND = {-32005, -32016}
+SLOT_NOT_REACHED = -32016
+LOST_CONNECTION = (NetworkError, RemoteProtocolError)
 FAILURE = TypeAdapter(Simulation)
 FINALIZED = {"commitment": "finalized"}
 CONFIRMED = {"commitment": "confirmed"}
@@ -27,10 +29,6 @@ class FailedSimulationError(ProviderUnavailableError):
     def __init__(self, problem: object) -> None:
         super().__init__(f"The simulation failed: {problem}")
         self.problem = problem
-
-
-class NodeBehindError(ProviderUnavailableError):
-    pass
 
 
 class SolanaProvider:
@@ -57,7 +55,7 @@ class SolanaProvider:
 
         if answer.context.slot < since_slot:
             message = f"The provider is behind: {method} was answered at slot {answer.context.slot}, before slot {since_slot}"
-            raise NodeBehindError(message)
+            raise TryLaterError(message)
 
         return answer
 
@@ -75,8 +73,7 @@ class SolanaProvider:
         try:
             said = await self._http.make_request_unparsed(JsonRpcRequest(method=method, params=question))
         except SolanaRpcException as error:
-            message = f"{method} was not answered: {type(error.__cause__).__name__}"
-            raise ProviderUnavailableError(message) from None
+            raise self._lost(method, error.__cause__) from None
 
         answer = JsonRpcResponseEnvelope.model_validate_json(said)
 
@@ -94,6 +91,14 @@ class SolanaProvider:
 
         reason = error.message.replace(self._secret, "...") if self._secret else error.message
 
-        kind = NodeBehindError if error.code in BEHIND else ProviderUnavailableError
+        message = f"{method} was not answered, code {error.code}: {reason}"
 
-        return kind(f"{method} was not answered, code {error.code}: {reason}")
+        return TryLaterError(message) if error.code == SLOT_NOT_REACHED else failed_with_answer(message, error.code, error.message)
+
+    def _lost(self, method: str, cause: BaseException | None) -> ProviderUnavailableError:
+        if isinstance(cause, HTTPStatusError):
+            return failed_with_status(method, cause.response.status_code)
+
+        kind = TryLaterError if isinstance(cause, LOST_CONNECTION) else ProviderUnavailableError
+
+        return kind(f"{method} was not answered: {type(cause).__name__}")

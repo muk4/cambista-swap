@@ -105,7 +105,7 @@ class LaggingProvider(EthereumProvider):
         if method == "eth_getBlockByNumber" and int(str(question[0]), 16) > head:
             return None
 
-        if method in {"eth_getTransactionCount", "eth_getBalance"}:
+        if method in {"eth_getTransactionCount", "eth_getBalance", "eth_estimateGas"}:
             question = (question[0], self._known_block(method, str(question[1]), head))
 
         answer = await super().ask(method, *question)

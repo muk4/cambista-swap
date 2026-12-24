@@ -16,6 +16,7 @@ API_KEY = "not-a-real-key-Zx81"
 DEVNET_GENESIS_HASH = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"
 
 SILENCE = object()
+LOST_CONNECTION = "a lost connection"
 PLENTY_SECONDS = 30
 
 
@@ -45,12 +46,17 @@ class ScriptedProvider:
         if self.is_silent or found is SILENCE:
             await self.closing.wait()
 
+        if found == LOST_CONNECTION and request.transport is not None:
+            request.transport.close()
+
         if self.raw_answer is not None:
             return web.Response(text=self.raw_answer, status=self.status, content_type="application/json")
 
         answer = {"error": found.content} if isinstance(found, Failure) else {"result": found}
 
-        return web.json_response({"jsonrpc": "2.0", "id": question["id"], **answer}, status=self.status)
+        return web.json_response(
+            {"jsonrpc": "2.0", "id": question["id"], **answer}, status=found.status if isinstance(found, Failure) else self.status
+        )
 
 
 @dataclass(frozen=True)
@@ -58,10 +64,23 @@ class Failure:
     code: int
     message: str
     data: object = None
+    status: int = 200
 
     @property
     def content(self) -> dict[str, object]:
         return {"code": self.code, "message": self.message, "data": self.data}
+
+
+TRY_LATER = [
+    Failure(429, "Your app has exceeded its compute units per second capacity."),
+    Failure(429, "Your app has exceeded its compute units per second capacity.", status=429),
+    Failure(-32005, "limit exceeded"),
+    Failure(-32000, "Unable to complete request at this time."),
+    Failure(-32000, "Unable to complete request at this time.", status=503),
+    Failure(-32603, "internal server error", status=500),
+    Failure(-32000, "Request timed out. Client should retry."),
+    LOST_CONNECTION,
+]
 
 
 def in_turn(*answers: object) -> Callable[..., object]:

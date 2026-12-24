@@ -1,5 +1,7 @@
 from typing import TYPE_CHECKING
 
+from cambista.chains.base import TRY_LATER_CODES
+
 if TYPE_CHECKING:
     from collections.abc import Collection
 
@@ -28,4 +30,4 @@ def says(reason: str, phrases: Collection[str]) -> bool:
 
 
 def is_refusal(code: object, reason: str) -> bool:
-    return code == EXECUTION_REVERTED or says(reason, REFUSALS)
+    return code not in TRY_LATER_CODES and (code == EXECUTION_REVERTED or says(reason, REFUSALS))

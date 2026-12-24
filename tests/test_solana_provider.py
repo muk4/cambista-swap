@@ -11,7 +11,7 @@ import pytest
 from local_ethereum import DEPOSIT_SEED, PAYOUT_SEED
 from paid_from import PaidFrom, unpaid
 from provider_calls import every_call
-from scripted_provider import API_KEY, DEVNET_GENESIS_HASH, SILENCE, Failure, ScriptedProvider, config_on, in_turn, scripted_provider
+from scripted_provider import API_KEY, DEVNET_GENESIS_HASH, SILENCE, TRY_LATER, Failure, ScriptedProvider, config_on, in_turn, scripted_provider
 from scripted_reader import started_reader
 from solders.message import Message
 from solders.transaction import Transaction
@@ -64,7 +64,15 @@ REFUSING_PROBLEMS = [
     {"InstructionError": [2, {"Custom": 1}]},
     {"InstructionError": [2, "ReadonlyLamportChange"]},
 ]
-NODE_PROBLEMS = ["BlockhashNotFound", "AccountInUse", "ClusterMaintenance", "SomethingNew", {"SomethingNew": 1}]
+TEMPORARY_PROBLEMS = [
+    "AccountInUse",
+    "BlockhashNotFound",
+    "ClusterMaintenance",
+    "WouldExceedAccountDataBlockLimit",
+    "WouldExceedMaxAccountCostLimit",
+    "WouldExceedMaxBlockCostLimit",
+]
+NODE_PROBLEMS = [*TEMPORARY_PROBLEMS, "SomethingNew", {"SomethingNew": 1}]
 NOT_AN_ANSWER = [
     Failure(-32000, "Unable to complete request at this time."),
     Failure(-32002, "Request timed out."),
@@ -249,6 +257,33 @@ async def test_an_address_that_breaks_the_check_is_at_fault_only_when_our_own_pa
 
     with pytest.raises(error):
         await network.sign(Transfer(from_index, PAYOUT_SOL, AMOUNT))
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [*TRY_LATER, *(at(SLOT, {"err": problem}) for problem in TEMPORARY_PROBLEMS)],
+    ids=str,
+)
+@pytest.mark.parametrize("from_index", [None, 1], ids=["payout", "refund"])
+async def test_an_answer_to_try_later_never_blames_the_receiver(
+    provider: ScriptedProvider, network: SolanaNetwork, from_index: int | None, answer: object
+) -> None:
+    for answers, asked in (([answer], 1), ([at(SLOT, {"err": "SomethingNew"}), answer], 3)):
+        provider.asked.clear()
+        provider.answers["simulateTransaction"] = answers_by_receiver(in_turn(*answers), at(SLOT, {"err": None}))
+
+        with pytest.raises(ProviderUnavailableError):
+            await network.sign(Transfer(from_index, PAYOUT_SOL, AMOUNT))
+
+        assert provider.asked["simulateTransaction"] == asked
+
+
+@pytest.mark.parametrize("answer", TRY_LATER, ids=str)
+async def test_an_answer_to_try_later_is_no_refusal_of_a_sent_transaction(provider: ScriptedProvider, network: SolanaNetwork, answer: object) -> None:
+    provider.answers["sendTransaction"] = answer
+
+    with pytest.raises(ProviderUnavailableError):
+        await network.broadcast(TX)
 
 
 async def test_an_address_whose_check_never_ends_uses_up_an_attempt(provider: ScriptedProvider) -> None:

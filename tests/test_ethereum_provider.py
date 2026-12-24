@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from local_ethereum import SOMEBODY
-from scripted_provider import API_KEY, SILENCE, Failure, ScriptedProvider, config_on, scripted_provider
+from scripted_provider import API_KEY, SILENCE, TRY_LATER, Failure, ScriptedProvider, config_on, scripted_provider
 
 from cambista.chains.base import Deposit, ProviderUnavailableError, RejectedError, SignedTx, Transfer, TxKind, TxState, WrongNetworkError
 from cambista.config import ETHEREUM
@@ -23,6 +23,14 @@ ONCE = {"eth_getBlockReceipts": 1}
 SLOT_SECONDS = 12
 NEWEST_BLOCK_SECONDS = ETHEREUM.newest_block_seconds
 UNLISTED = Failure(-32000, "the gas pump is empty")
+TRY_LATER_ON_ETHEREUM = [
+    *TRY_LATER,
+    Failure(429, "out of gas: the compute units of this second are used up"),
+    Failure(-32000, "header not found"),
+    Failure(-32001, "block not found: 0x64"),
+    Failure(-39001, "Unknown block"),
+    Failure(-32000, "Block 100 not processed yet. Please try again."),
+]
 NEW_ADDRESS = "0x52908400098527886E0F7030069857D2E4169EE7"
 TX = SignedTx("0x" + "12" * 32, b"\x02", {"from": SOMEBODY, "nonce": "0"}, AMOUNT)
 PAID = {"hash": "0x7", "from": NEW_ADDRESS, "to": SOMEBODY.lower(), "nonce": "0x0", "value": "0x5"}
@@ -64,10 +72,10 @@ def pay_in_newest_block(provider: ScriptedProvider, transfers: int) -> list[str]
     return paid
 
 
-def estimate_for(receiver: str, *answers: object, others: object = "0x5208") -> Callable[[dict[str, str]], object]:
+def estimate_for(receiver: str, *answers: object, others: object = "0x5208") -> Callable[[dict[str, str], str], object]:
     waiting = [*answers]
 
-    return lambda call: waiting.pop(0) if call["to"] == receiver else others
+    return lambda call, _: waiting.pop(0) if call["to"] == receiver else others
 
 
 @pytest.fixture
@@ -117,6 +125,8 @@ async def test_a_block_with_an_unreadable_transaction_is_not_read(provider: Scri
         (Failure(-32000, "out of memory"), True),
         (Failure(-32003, "EVM error InvalidFEOpcode"), True),
         (Failure(-32003, "Out of gas: gas required exceeds allowance: 30000000"), True),
+        (Failure(3, "execution reverted: header not found, please try again"), True),
+        (Failure(-32000, "execution reverted: limit exceeded, please try again"), True),
         (Failure(-32000, "header not found"), False),
         (Failure(-32602, "invalid params"), False),
         (Failure(-32001, "Unable to complete request at this time."), False),
@@ -278,6 +288,52 @@ async def test_a_receiver_that_fails_while_our_own_address_works_is_refused(
         await network.sign(Transfer(from_index, NEW_ADDRESS, AMOUNT))
 
     assert provider.asked["eth_estimateGas"] == 3
+
+
+@pytest.mark.parametrize("answer", TRY_LATER_ON_ETHEREUM, ids=str)
+@pytest.mark.parametrize("from_index", [None, 1], ids=["payout", "refund"])
+async def test_an_answer_to_try_later_never_blames_the_receiver(
+    provider: ScriptedProvider, network: EthereumNetwork, from_index: int | None, answer: object
+) -> None:
+    for answers, asked in (([answer], 1), ([UNLISTED, answer], 3)):
+        provider.asked.clear()
+        provider.answers["eth_estimateGas"] = estimate_for(NEW_ADDRESS, *answers)
+
+        with pytest.raises(ProviderUnavailableError):
+            await network.sign(Transfer(from_index, NEW_ADDRESS, AMOUNT))
+
+        assert provider.asked["eth_estimateGas"] == asked
+
+
+@pytest.mark.parametrize("answer", TRY_LATER_ON_ETHEREUM, ids=str)
+async def test_an_answer_to_try_later_is_no_refusal_of_a_sent_transaction(
+    provider: ScriptedProvider, network: EthereumNetwork, answer: object
+) -> None:
+    provider.answers["eth_sendRawTransaction"] = answer
+
+    with pytest.raises(ProviderUnavailableError):
+        await network.broadcast(TX)
+
+
+async def test_the_estimate_comes_from_the_block_of_the_balance(provider: ScriptedProvider, network: EthereumNetwork) -> None:
+    await network.sign(Transfer(None, NEW_ADDRESS, AMOUNT))
+
+    [balance_block] = {question[1] for method, question in provider.questions if method == "eth_getBalance"}
+    assert [question[1:] for method, question in provider.questions if method == "eth_estimateGas"] == [[balance_block]]
+
+
+async def test_a_node_from_before_the_last_confirmed_deposit_refuses_no_refund_of_it(provider: ScriptedProvider, network: EthereumNetwork) -> None:
+    provider.answers |= {"eth_getTransactionReceipt": {**receipt_of("0x7"), "blockNumber": "0x5f"}, "eth_getBalance": "0x0"}
+    assert (await network.deposit_state(Deposit(SOMEBODY, "0x7", AMOUNT))).kind is TxKind.CONFIRMED
+    provider.answers["eth_blockNumber"] = "0x5e"
+
+    with pytest.raises(ProviderUnavailableError, match="behind"):
+        await network.sign(Transfer(1, NEW_ADDRESS, AMOUNT))
+
+    provider.answers["eth_blockNumber"] = "0x5f"
+
+    with pytest.raises(RejectedError, match=r"less than 0\.01"):
+        await network.sign(Transfer(1, NEW_ADDRESS, AMOUNT))
 
 
 async def test_a_receiver_that_makes_the_estimate_too_slow_is_refused_in_time(provider: ScriptedProvider) -> None:
