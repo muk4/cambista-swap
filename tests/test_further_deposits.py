@@ -283,6 +283,36 @@ async def test_the_watching_ends_only_after_a_read_that_started_past_the_6_hours
     await assert_paid_and_the_rest_returned(stage, swap)
 
 
+async def test_a_deposit_made_while_the_last_read_of_the_window_is_answered_goes_back(stage: Stage, eth: InterferingNetwork) -> None:
+    async with stage.copy(ETH=eth) as copy:
+        swap = await finished(stage, copy)
+        stage.clock.advance(WINDOW - 1)
+
+        async def pay_while_the_answer_is_on_its_way() -> None:
+            eth.after.clear()
+            stage.deposit(swap, "0.3")
+            stage.clock.advance(3)
+
+        eth.after["find_deposits"] = pay_while_the_answer_is_on_its_way
+        await copy.find_deposits()
+        await stage.finish(copy)
+
+    await assert_paid_and_the_rest_returned(stage, swap)
+
+
+async def test_the_first_read_after_the_migration_already_watches_the_finished_swaps(stage: Stage) -> None:
+    async with stage.copy() as copy:
+        swap, _ = await deposit_again(stage, copy)
+
+        async with session(stage.database_url) as migration:
+            await migration.execute("UPDATE swaps SET watch_until = NULL")
+            await migration.execute("UPDATE chain_state SET read_through = NULL")
+
+        await stage.finish(copy)
+
+    await assert_paid_and_the_rest_returned(stage, swap)
+
+
 async def test_a_failed_swap_is_not_watched_and_sends_nothing_more(stage: Stage) -> None:
     async with stage.copy() as copy:
         swap = await stage.create()
