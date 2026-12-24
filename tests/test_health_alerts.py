@@ -3,6 +3,7 @@ import time
 from dataclasses import replace
 from decimal import Decimal
 from typing import TYPE_CHECKING
+from uuid import UUID
 
 import pytest
 from alerting import HOUR, OK, SERVER, Watched, degraded, low, watched
@@ -12,10 +13,15 @@ from swapping import create
 
 from cambista.api.errors import ErrorCode
 from cambista.chains.base import ProviderUnavailableError
+from cambista.db.database import MIGRATIONS_DIRECTORY, Database
+from cambista.db.steps import save_step
+from cambista.db.swaps import lock_swap
+from cambista.domain.flow import give_up_further_refund
 from cambista.domain.health import HealthCode
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from datetime import datetime
 
     from interfering_network import Interference
 
@@ -209,6 +215,20 @@ async def test_a_swap_that_fails_is_told_for_an_hour(database_url: str) -> None:
 
         service.clock.advance(HOUR + 1)
         assert await service.health() == OK
+
+        await save_a_later_step(database_url, UUID(swap["id"]), service.clock())
+        assert await service.health() == OK
+
+
+async def save_a_later_step(database_url: str, swap_id: UUID, at: datetime) -> None:
+    database = Database(replace(SERVER, database_url=database_url), MIGRATIONS_DIRECTORY)
+    await database.open()
+
+    try:
+        async with database.connection() as connection, connection.transaction():
+            await save_step(connection, give_up_further_refund(await lock_swap(connection, swap_id)), at)
+    finally:
+        await database.close()
 
 
 async def test_rates_not_refreshed_for_an_hour_are_told(database_url: str) -> None:
