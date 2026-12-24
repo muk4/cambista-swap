@@ -56,7 +56,8 @@ textarea[aria-invalid="true"] {
 }
 
 .confirmation label {
-  margin: 0;
+  display: inline;
+  margin: 0 0.75rem 0 0;
   color: var(--ink);
   font-size: 0.9375rem;
   line-height: 1.25rem;
