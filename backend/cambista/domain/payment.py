@@ -17,6 +17,7 @@ class PaymentKind(StrEnum):
 class PaymentStatus(StrEnum):
     QUEUED = "queued"
     SENT = "sent"
+    RETRY_WAIT = "retry_wait"
     CONFIRMED = "confirmed"
     FAILED = "failed"
 
@@ -32,6 +33,7 @@ class Payment:
     from_index: int | None
     to_address: str
     amount: Decimal
+    attempts: int
     is_main: bool
 
     def is_due(self, status: SwapStatus) -> bool:

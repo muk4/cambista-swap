@@ -59,6 +59,7 @@ export const pl: Dictionary = {
     expired: "Czas minął, nie wysyłaj wpłaty",
     refundedUntil: (time) => `Wpłatę, która dotrze do ${time}, zwrócimy, minus opłata sieciowa.`,
     failed: "Swap się nie udał, napisz do nas",
+    contact: { link: "Napisz do nas", subject: "Nieudany swap" },
     belowFee: "Wpłata jest mniejsza niż opłata za zwrot, nie możemy jej odesłać.",
     depositRecorded: "Twoja wpłata jest zapisana, nie wysyłaj kolejnej.",
     missing: { title: "Nie ma takiego swapu", advice: "Sprawdź link.", newSwap: "Nowy swap" },
@@ -85,6 +86,11 @@ export const pl: Dictionary = {
     refundSent: "Zwrot wysłany",
     refundConfirmed: (progress) => `Zwrot potwierdzony (${progress})`,
     belowFee: "Wpłata jest mniejsza niż opłata za zwrot, nie możemy jej odesłać",
+    retrying: {
+      payout: (progress) => `Wypłata nieudana, ponawiamy (${progress})`,
+      refund: (progress) => `Zwrot nieudany, ponawiamy (${progress})`,
+    },
+    paymentFailed: { payout: "Wypłata nie powiodła się", refund: "Zwrot nie powiódł się" },
   },
   howItWorks: {
     title: "Jak to działa",

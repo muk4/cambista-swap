@@ -74,7 +74,7 @@ def network_work(database: Database, config: Config, outside: Outside) -> dict[s
     for asset, network in outside.networks.items():
         context = NetworkContext(asset, network, config.network_timeout_seconds, database, config.offer, outside.clock)
         work[f"{asset} deposit loop"] = Deposits(context, timedelta(seconds=config.watch_window_seconds)).run_once
-        work[f"{asset} payment loop"] = Payments(context).run_once
+        work[f"{asset} payment loop"] = Payments(context, config.payment_limits).run_once
 
     return work
 
@@ -140,7 +140,7 @@ def create_app(
     add_error_handlers(app)
     app.include_router(health_router(Health(database, migrations, config.health_timeout_seconds)))
     app.include_router(quote_router(Quotes(database, config.offer, wallets, outside.clock), config.offer))
-    app.include_router(swaps_router(swaps, config.offer, config.max_request_body_bytes))
+    app.include_router(swaps_router(swaps, config.offer, config.contact_email, config.max_request_body_bytes))
 
     if payers := {asset: network.pay for asset, network in in_memory_networks(outside).items()}:
         app.include_router(memory_deposits_router(payers, config.offer.amount_format, config.max_request_body_bytes))

@@ -52,6 +52,10 @@ class SignedTx:
     amount: Decimal
 
 
+class ProviderUnavailableError(Exception):
+    pass
+
+
 class RejectedError(Exception):
     pass
 
@@ -61,6 +65,8 @@ class AmountBelowFeeError(Exception):
 
 
 class ChainAdapter(Protocol):
+    async def check_testnet(self) -> None: ...
+
     def is_valid_address(self, address: str) -> bool: ...
 
     def deposit_address(self, index: int) -> str: ...

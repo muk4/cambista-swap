@@ -25,6 +25,15 @@ SWAP_AND_ITS_EVENTS = """
         ('8f14e45f-ceea-467a-9b36-2a1b1c9d0e11', 'swap_completed', '{}', '2026-12-01 10:05Z');
 """
 
+EXPIRY = "0006_expiry_and_further_refunds.sql"
+FAILED_PAYMENTS = "0007_failed_payments.sql"
+ADDED_COLUMNS = """
+    SELECT table_name || '.' || column_name FROM information_schema.columns
+    WHERE (table_name, column_name)
+        IN (('chain_state', 'watch_cursor'), ('payment_txs', 'answered_at'), ('payments', 'attempts'), ('swaps', 'watch_until'))
+    ORDER BY 1
+"""
+
 
 def write(directory: Path, name: str, sql: str) -> None:
     (directory / name).write_text(sql, encoding="utf-8")
@@ -103,7 +112,31 @@ async def test_the_migration_does_not_deadlock_with_an_older_copy_creating_a_swa
 
         await migrating
 
-    assert await first_column(database_url, "SELECT count(*) FROM schema_migrations") == [6]
+    assert await first_column(database_url, "SELECT count(*) FROM schema_migrations") == [len(list(MIGRATIONS_DIRECTORY.glob("*.sql")))]
+
+
+@pytest.mark.parametrize("landed_first", [(EXPIRY,), (FAILED_PAYMENTS,)], ids=["expiry first", "failed payments first"])
+async def test_expiry_and_failed_payments_apply_in_either_order(database_url: str, tmp_path: Path, landed_first: tuple[str, ...]) -> None:
+    for migration in MIGRATIONS_DIRECTORY.glob("*.sql"):
+        if migration.name < EXPIRY or migration.name in landed_first:
+            shutil.copy(migration, tmp_path)
+
+    config = Config(database_url=database_url)
+    await migrate_once(config, tmp_path)
+
+    async with session(database_url) as older_copy:
+        await older_copy.execute(SWAP_AND_ITS_EVENTS)
+
+    await migrate_once(config, MIGRATIONS_DIRECTORY)
+
+    names = sorted(migration.name for migration in MIGRATIONS_DIRECTORY.glob("*.sql"))
+    assert await first_column(database_url, "SELECT name FROM schema_migrations ORDER BY name") == names
+    assert await first_column(database_url, ADDED_COLUMNS) == [
+        "chain_state.watch_cursor",
+        "payment_txs.answered_at",
+        "payments.attempts",
+        "swaps.watch_until",
+    ]
 
 
 async def test_an_old_copy_starts_on_a_schema_from_a_newer_one(database_url: str, tmp_path: Path) -> None:

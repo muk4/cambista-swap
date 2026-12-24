@@ -11,7 +11,7 @@ from interfering_network import NETWORK_CALLS, InterferingNetwork, crash, meetin
 from stage import wait_until_blocked
 from swapping import REFUND_ETH, SOL_TO_ETH
 
-from cambista.chains.base import AmountBelowFeeError, RejectedError, TxKind, TxState
+from cambista.chains.base import AmountBelowFeeError, ProviderUnavailableError, TxKind, TxState
 from cambista.config import OFFER, Config
 
 if TYPE_CHECKING:
@@ -301,12 +301,7 @@ async def test_a_signature_is_thrown_away_when_the_same_address_signed_meanwhile
 async def test_a_signature_is_kept_when_another_address_signed_meanwhile(stage: Stage) -> None:
     slow_network, other_network = InterferingNetwork(stage.networks["ETH"]), InterferingNetwork(stage.networks["ETH"])
 
-    async def refuse_the_refund() -> None:
-        other_network.before.clear()
-        message = "this node refuses the refund"
-        raise RejectedError(message)
-
-    other_network.before["sign"] = refuse_the_refund
+    fail_the_next_signing(other_network, ProviderUnavailableError("this node does not answer"))
 
     async with stage.copy(ETH=other_network) as other, stage.copy(ETH=slow_network) as slow:
         refund = await stage.queue_refund(other)
@@ -333,6 +328,7 @@ async def test_a_refund_that_cannot_be_signed_is_tried_again_and_holds_nothing_b
         assert (await stage.status(refused), await stage.status(payout)) == ("refunding", "completed")
 
         stage.networks["ETH"].refused_addresses.clear()
+        stage.clock.advance(60)
         await stage.finish(copy)
 
     assert (await stage.status(refused), stage.refunded(refused)) == ("refunded", ["0.4999"])
@@ -423,8 +419,17 @@ def fail_the_next_signing(network: InterferingNetwork, error: Exception) -> None
     network.before["sign"] = fail
 
 
-@pytest.mark.parametrize("error", [TimeoutError(), ConnectionError("the provider is down"), ValueError("not an answer")])
-async def test_a_signing_that_breaks_holds_back_only_its_own_address(stage: Stage, error: Exception, caplog: pytest.LogCaptureFixture) -> None:
+@pytest.mark.parametrize(
+    ("error", "level", "wait"),
+    [
+        (TimeoutError(), logging.WARNING, 0),
+        (ConnectionError("the provider is down"), logging.WARNING, 0),
+        (ValueError("not an answer"), logging.ERROR, 60),
+    ],
+)
+async def test_a_signing_that_breaks_holds_nothing_back_and_is_tried_again(
+    stage: Stage, error: Exception, level: int, wait: int, caplog: pytest.LogCaptureFixture
+) -> None:
     network = InterferingNetwork(stage.networks["ETH"])
 
     async with stage.copy(ETH=network) as copy:
@@ -432,14 +437,14 @@ async def test_a_signing_that_breaks_holds_back_only_its_own_address(stage: Stag
         behind_it = await stage.queue_payout(copy, **{**SOL_TO_ETH, "payout_address": THIRD_ETH})
         refund = await stage.queue_refund(copy)
 
-        for _ in range(2):
-            fail_the_next_signing(network, error)
-            await copy.pay_out("ETH")
-            assert (stage.paid_out(broken), stage.paid_out(behind_it), stage.refunded(refund)) == ([], [], ["0.4999"])
-
+        fail_the_next_signing(network, error)
+        await copy.pay_out("ETH")
+        assert (stage.paid_out(broken), stage.paid_out(behind_it), stage.refunded(refund)) == ([], ["0.00485"], ["0.4999"])
         assert network.calls.count("sign") == 3
-        assert [record.exc_info is not None for record in caplog.records if record.levelno >= logging.ERROR] == [True, True]
+        assert [record.levelno for record in caplog.records if record.levelno >= logging.WARNING] == [level]
+        assert type(error).__name__ in caplog.text
 
+        stage.clock.advance(wait)
         await stage.finish(copy)
 
     assert [await stage.status(swap) for swap in (broken, behind_it, refund)] == ["completed", "completed", "refunded"]
@@ -479,6 +484,7 @@ async def test_a_payout_said_to_be_below_the_fee_waits_and_holds_nothing_back(st
         await copy.pay_out("ETH")
         assert (await stage.status(odd), stage.paid_out(odd), stage.paid_out(good)) == ("paying_out", [], ["0.00485"])
 
+        stage.clock.advance(60)
         await stage.finish(copy)
 
     assert (await stage.status(odd), stage.paid_out(odd)) == ("completed", ["0.00485"])

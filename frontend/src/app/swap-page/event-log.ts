@@ -25,6 +25,8 @@ function describe(event: SwapEvent, log: Dictionary["eventLog"]): string | null 
       return log.rateSet(`${shortenAmount(amount, config.payoutShownDigits)} ${asset}`);
     case "payout_sent":
       return log.payoutSent;
+    case "payout_retrying":
+      return log.retrying[of as keyof typeof log.retrying]?.(progress) ?? null;
     case "payout_confirmed":
       return log.payoutConfirmed(progress);
     case "swap_completed":
@@ -40,7 +42,7 @@ function describe(event: SwapEvent, log: Dictionary["eventLog"]): string | null 
     case "refund_confirmed":
       return log.refundConfirmed(progress);
     case "error":
-      return reason === "below_fee" ? log.belowFee : null;
+      return reason === "below_fee" ? log.belowFee : (log.paymentFailed[of as keyof typeof log.paymentFailed] ?? null);
     default:
       return null;
   }

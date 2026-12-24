@@ -114,9 +114,10 @@ class Stage:
                 network.mine(6)
 
     @asynccontextmanager
-    async def crash_on_writing(self, table: str) -> AsyncGenerator[None]:
+    async def crash_on_writing(self, table: str, sqlstate: str = "P0001") -> AsyncGenerator[None]:
         async with session(self.database_url) as owner:
-            await owner.execute("CREATE FUNCTION crash() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'crash'; END $$")
+            crash = f"BEGIN RAISE EXCEPTION 'crash' USING ERRCODE = '{sqlstate}'; END"
+            await owner.execute(f"CREATE FUNCTION crash() RETURNS trigger LANGUAGE plpgsql AS $$ {crash} $$")
             await owner.execute(f"CREATE TRIGGER crash BEFORE INSERT OR UPDATE ON {table} EXECUTE FUNCTION crash()")
 
             yield

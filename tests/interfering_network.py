@@ -61,6 +61,9 @@ class InterferingNetwork:
     def deposit_address(self, index: int) -> str:
         return self._network.deposit_address(index)
 
+    async def check_testnet(self) -> None:
+        await self._around("check_testnet", self._network.check_testnet)
+
     def payout_address(self) -> str:
         return self._network.payout_address()
 

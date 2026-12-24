@@ -12,9 +12,14 @@ def health_router(health: Health) -> APIRouter:
 
     @router.get("/health", response_class=PlainTextResponse, responses={status.HTTP_503_SERVICE_UNAVAILABLE: {}})
     async def get_health() -> PlainTextResponse:
-        if await health.is_database_up():
-            return PlainTextResponse("OK")
+        report = await health.report()
 
-        return PlainTextResponse("DOWN", status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
+        if not report.is_database_up:
+            return PlainTextResponse("DOWN", status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+        if report.stuck_networks:
+            return PlainTextResponse(f"DEGRADED: {', '.join(f'QUEUE_STUCK {network}' for network in report.stuck_networks)}")
+
+        return PlainTextResponse("OK")
 
     return router

@@ -1,3 +1,4 @@
+import { DOCUMENT } from "@angular/common";
 import { Component, computed, inject, input } from "@angular/core";
 import { shortenAddress } from "../address";
 import type { Swap } from "../swaps";
@@ -45,6 +46,9 @@ import { timeOfDay } from "../time-of-day";
         <div class="failed">
           <h1>{{ page.failed }}</h1>
           <p>{{ swap().reason === "below_fee" ? page.belowFee : "" }} {{ page.depositRecorded }}</p>
+          @if (contactLink(); as link) {
+            <a [href]="link">{{ page.contact.link }}</a>
+          }
         </div>
       }
     }
@@ -55,12 +59,21 @@ export class Instruction {
   readonly swap = input.required<Swap>();
   readonly payout = input.required<string>();
 
+  private readonly document = inject(DOCUMENT);
+
   protected readonly texts = inject(Texts);
   protected readonly address = computed(() => shortenAddress(this.swap().payout_address));
   protected readonly progress = computed(() => {
     const confirmations = this.swap().confirmations;
 
     return `${confirmations?.count}/${confirmations?.required}`;
+  });
+  protected readonly contactLink = computed(() => {
+    const { id, contact_email: email } = this.swap();
+    const subject = encodeURIComponent(this.texts.current().swapPage.contact.subject);
+    const link = encodeURIComponent(new URL(`/swap/${id}`, this.document.baseURI).href);
+
+    return email ? `mailto:${encodeURI(email)}?subject=${subject}&body=${link}` : null;
   });
   protected readonly timeOfDay = timeOfDay;
   protected readonly refundReason = computed(() => {

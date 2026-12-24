@@ -17,7 +17,7 @@ NEXT_STATUSES = {
     SwapStatus.WAITING_DEPOSIT: {SwapStatus.CONFIRMING, SwapStatus.EXPIRED, SwapStatus.REFUNDING},
     SwapStatus.EXPIRED: {SwapStatus.REFUNDING},
     SwapStatus.CONFIRMING: {SwapStatus.PAYING_OUT},
-    SwapStatus.PAYING_OUT: {SwapStatus.COMPLETED},
+    SwapStatus.PAYING_OUT: {SwapStatus.COMPLETED, SwapStatus.FAILED},
     SwapStatus.REFUNDING: {SwapStatus.REFUNDED, SwapStatus.FAILED},
 }
 
@@ -56,6 +56,10 @@ def _all_confirmed(offer: Offer, event_type: EventType, asset: str) -> NewEvent:
 
 def _deposit_detected(swap: Swap, received: Decimal) -> NewEvent:
     return NewEvent(EventType.DEPOSIT_DETECTED, {"amount": plain(received), "asset": swap.deposit_asset})
+
+
+def _payment_failed(of: ConfirmedTransfer) -> NewEvent:
+    return NewEvent(EventType.ERROR, {"reason": SwapReason.PAYMENT_FAILED, "of": of})
 
 
 def _start_refund(offer: Offer, swap: Swap, reason: SwapReason, cause: EventType) -> Step:
@@ -97,6 +101,10 @@ def leave_further_deposit(swap: Swap) -> Step:
     return Step(swap, (NewEvent(EventType.ERROR, {"reason": SwapReason.BELOW_FEE}),))
 
 
+def give_up_further_refund(swap: Swap) -> Step:
+    return Step(swap, (_payment_failed(ConfirmedTransfer.REFUND),))
+
+
 def confirm_deposit(offer: Offer, prices_usd: Mapping[str, Decimal], swap: Swap, received: Decimal) -> Step:
     rate = exact_rate(prices_usd[swap.deposit_asset], prices_usd[swap.payout_asset]) if swap.rate is None else swap.rate
     payout = payout_at_rate(received, rate, agreed_fee(offer, swap), offer.asset(swap.payout_asset).decimals)
@@ -129,3 +137,9 @@ def fail_refund_below_fee(swap: Swap) -> Step:
     failed = replace(move(swap, SwapStatus.FAILED), reason=SwapReason.BELOW_FEE)
 
     return Step(failed, (NewEvent(EventType.ERROR, {"reason": SwapReason.BELOW_FEE}),))
+
+
+def fail_payment(swap: Swap, of: ConfirmedTransfer) -> Step:
+    failed = replace(move(swap, SwapStatus.FAILED), reason=SwapReason.PAYMENT_FAILED)
+
+    return Step(failed, (_payment_failed(of),))

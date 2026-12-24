@@ -61,6 +61,7 @@ export const en = {
     expired: "Time is up, do not send a deposit",
     refundedUntil: (time: string): string => `A deposit that arrives by ${time} will be refunded, minus the network fee.`,
     failed: "The swap failed, contact us",
+    contact: { link: "Contact us", subject: "Failed swap" },
     belowFee: "The deposit is smaller than the refund fee, we cannot send it back.",
     depositRecorded: "Your deposit is recorded, do not send another one.",
     missing: { title: "There is no such swap", advice: "Check the link.", newSwap: "New swap" },
@@ -87,6 +88,11 @@ export const en = {
     refundSent: "Refund sent",
     refundConfirmed: (progress: string): string => `Refund confirmed (${progress})`,
     belowFee: "The deposit is smaller than the refund fee, we cannot send it back",
+    retrying: {
+      payout: (progress: string): string => `Payout failed, retrying (${progress})`,
+      refund: (progress: string): string => `Refund failed, retrying (${progress})`,
+    },
+    paymentFailed: { payout: "Payout failed", refund: "Refund failed" },
   },
   howItWorks: {
     title: "How it works",
