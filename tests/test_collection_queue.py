@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, override
 
 import asyncpg
 import pytest
-from collecting import AFTER_THE_WATCH, COLLECTIONS, DAY, collected, end_the_watch, wait_until_given_up, watched_to_the_end
+from collecting import AFTER_THE_WATCH, COLLECTIONS, DAY, collected, end_the_watch, refuse_the_collection, wait_until_given_up, watched_to_the_end
 from database_session import session
 from deposit_steps import finished
 from failing_payments import HOUR, MINUTE
@@ -58,6 +58,13 @@ class SilentAboutTheFirst(InterferingNetwork):
             raise ConnectionError(message)
 
 
+async def collect_in_spite_of_errors(stage: Stage, copy: Copy, passes: int) -> None:
+    for _ in range(passes):
+        await asyncio.gather(copy.find_deposits(), return_exceptions=True)
+        await copy.pay_out("ETH")
+        stage.networks["ETH"].mine(6)
+
+
 @pytest.mark.parametrize("call", ["balance", "sign"])
 async def test_an_address_the_network_never_answers_about_does_not_hold_back_the_others(stage: Stage, call: str) -> None:
     network = SilentAboutTheFirst(stage.networks["ETH"])
@@ -73,20 +80,13 @@ async def test_an_address_the_network_never_answers_about_does_not_hold_back_the
         await copy.find_deposits()
         stage.clock.advance(AFTER_THE_WATCH)
 
-        for _ in range(12):
-            await asyncio.gather(copy.find_deposits(), return_exceptions=True)
-            await copy.pay_out("ETH")
-            stage.networks["ETH"].mine(6)
+        await collect_in_spite_of_errors(stage, copy, passes=12)
 
         assert [stage.networks["ETH"].held(swap["deposit_address"]) for swap in swaps] == [Decimal("0.01"), 0, 0]
 
         network.silent_call = ""
         stage.clock.advance(HOUR)
-
-        for _ in range(4):
-            await asyncio.gather(copy.find_deposits(), return_exceptions=True)
-            await copy.pay_out("ETH")
-            stage.networks["ETH"].mine(6)
+        await collect_in_spite_of_errors(stage, copy, passes=4)
 
     assert collected(stage) == [WHOLE] * 3
 
@@ -96,9 +96,7 @@ async def test_a_collection_that_was_not_sent_for_a_day_is_not_queued_again(stag
     await watched_to_the_end(stage, copy)
 
     if status == "retry_wait":
-        stage.networks["ETH"].refused_addresses.add(stage.networks["ETH"].payout_address())
-        await copy.pay_out("ETH")
-        stage.networks["ETH"].refused_addresses.clear()
+        await refuse_the_collection(stage, copy)
 
     stage.clock.advance(DAY + MINUTE)
     await copy.find_deposits()

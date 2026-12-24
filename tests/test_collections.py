@@ -17,6 +17,7 @@ from collecting import (
     collection_sent,
     end_the_watch,
     lose_a_further_deposit,
+    refuse_the_collection,
     signed_collections,
     wait_until_given_up,
     watched_to_the_end,
@@ -404,9 +405,7 @@ async def test_no_collection_is_queued_after_a_read_of_a_node_that_stands_still(
 
 async def test_an_outage_holds_back_a_collection_and_moves_its_next_attempt(stage: Stage, copy: Copy, eth: InterferingNetwork) -> None:
     await watched_to_the_end(stage, copy)
-    stage.networks["ETH"].refused_addresses.add(stage.networks["ETH"].payout_address())
-    await copy.pay_out("ETH")
-    stage.networks["ETH"].refused_addresses.clear()
+    await refuse_the_collection(stage, copy)
     eth.stands_still = True
 
     for _ in range(HOUR // MINUTE):
@@ -446,9 +445,7 @@ async def test_collections_go_one_at_a_time_and_a_refused_one_does_not_hold_back
     await copy.find_deposits()
     assert await stage.column(COLLECTIONS) == ["queued"]
 
-    stage.networks["ETH"].refused_addresses.add(stage.networks["ETH"].payout_address())
-    await copy.pay_out("ETH")
-    stage.networks["ETH"].refused_addresses.clear()
+    await refuse_the_collection(stage, copy)
     await copy.find_deposits()
     await copy.pay_out("ETH")
     await copy.find_deposits()

@@ -2,7 +2,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import pytest
-from collecting import COLLECTIONS, DAY, bring_back, collected, collection_sent, lose_a_further_deposit, signed_collections, wait_until_given_up
+from collecting import COLLECTIONS, DAY, bring_back, collected, collection_sent, collection_sent_beside_a_lost_deposit, signed_collections
 from failing_payments import HOUR, MINUTE, force, let_time_pass
 from vanishing_deposits import PAYMENTS
 
@@ -35,11 +35,8 @@ async def pass_the_days_of_every_try(stage: Stage, copy: Copy) -> None:
 
 
 async def test_a_deposit_that_comes_back_after_the_owner_replaced_the_collection_goes_back_whole(stage: Stage, copy: Copy) -> None:
-    swap, lost = await lose_a_further_deposit(stage, copy)
-    await wait_until_given_up(stage)
-    await copy.pay_out("ETH")
-    [*_, tx_hash] = await stage.tx_hashes()
-    await replace_like_the_owner(stage, str(tx_hash))
+    swap, lost, tx_hash = await collection_sent_beside_a_lost_deposit(stage, copy)
+    await replace_like_the_owner(stage, tx_hash)
     await copy.pay_out("ETH")
     assert (await stage.column(COLLECTIONS), collected(stage)) == (["failed"], [COLLECTED])
 
@@ -82,11 +79,8 @@ async def test_an_address_is_not_collected_again_once_a_transaction_was_signed(
 
 @pytest.mark.parametrize("kind", [TxKind.UNKNOWN, TxKind.PENDING])
 async def test_a_refund_never_leaves_beside_a_sent_collection(stage: Stage, copy: Copy, kind: TxKind) -> None:
-    _, lost = await lose_a_further_deposit(stage, copy)
-    await wait_until_given_up(stage)
-    await copy.pay_out("ETH")
-    [*_, tx_hash] = await stage.tx_hashes()
-    force(stage, str(tx_hash), kind)
+    _, lost, tx_hash = await collection_sent_beside_a_lost_deposit(stage, copy)
+    force(stage, tx_hash, kind)
     stage.networks["ETH"].bring_back(lost)
     force(stage, lost, TxKind.CONFIRMED, 6)
     stage.clock.advance(HOUR)
@@ -94,7 +88,7 @@ async def test_a_refund_never_leaves_beside_a_sent_collection(stage: Stage, copy
     await let_time_pass(stage, copy, 5 * MINUTE)
     assert await stage.column(PAYMENTS) == ["payout confirmed", "sweep sent", "refund queued"]
 
-    force(stage, str(tx_hash), TxKind.CONFIRMED, 6)
+    force(stage, tx_hash, TxKind.CONFIRMED, 6)
     await let_time_pass(stage, copy, 2 * MINUTE)
     assert await stage.column(PAYMENTS) == ["payout confirmed", "sweep confirmed", "refund sent"]
 
@@ -134,17 +128,14 @@ async def test_a_given_up_collection_is_asked_about_only_now_and_then(stage: Sta
 
 
 async def test_a_refund_never_leaves_beside_a_given_up_collection(stage: Stage, copy: Copy) -> None:
-    _, lost = await lose_a_further_deposit(stage, copy)
-    await wait_until_given_up(stage)
-    await copy.pay_out("ETH")
-    [*_, tx_hash] = await stage.tx_hashes()
-    force(stage, str(tx_hash), TxKind.UNKNOWN)
+    _, lost, tx_hash = await collection_sent_beside_a_lost_deposit(stage, copy)
+    force(stage, tx_hash, TxKind.UNKNOWN)
     await let_time_pass(stage, copy, HOUR + 2 * MINUTE)
     bring_back(stage, lost)
     await copy.find_deposits()
     await let_time_pass(stage, copy, 20 * MINUTE)
     assert await stage.column(PAYMENTS) == ["payout confirmed", "sweep failed", "refund queued"]
 
-    force(stage, str(tx_hash), TxKind.DEAD)
+    force(stage, tx_hash, TxKind.DEAD)
     await let_time_pass(stage, copy, 20 * MINUTE)
     assert await stage.column(PAYMENTS) == ["payout confirmed", "sweep failed", "refund sent"]

@@ -78,3 +78,19 @@ async def wait_until_given_up(stage: Stage, network: ChainAdapter | None = None)
 
             if await stage.column(COLLECTIONS):
                 return
+
+
+async def refuse_the_collection(stage: Stage, copy: Copy) -> None:
+    network = stage.networks["ETH"]
+    network.refused_addresses.add(network.payout_address())
+    await copy.pay_out("ETH")
+    network.refused_addresses.clear()
+
+
+async def collection_sent_beside_a_lost_deposit(stage: Stage, copy: Copy) -> tuple[dict[str, str], str, str]:
+    swap, lost = await lose_a_further_deposit(stage, copy)
+    await wait_until_given_up(stage)
+    await copy.pay_out("ETH")
+    [*_, tx_hash] = await stage.tx_hashes()
+
+    return swap, lost, str(tx_hash)
