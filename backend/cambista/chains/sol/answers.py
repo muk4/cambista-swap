@@ -1,11 +1,20 @@
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, Field, TypeAdapter
-from solders.hash import Hash
+from solders.hash import Hash, ParseHashError
+from solders.signature import Signature
 
 
 def readable_hash(text: str) -> str:
-    return str(Hash.from_string(text))
+    try:
+        return str(Hash.from_string(text))
+    except ParseHashError:
+        message = "This is not a hash"
+        raise ValueError(message) from None
+
+
+def readable_signature(text: str) -> str:
+    return str(Signature.from_string(text))
 
 
 class Context(BaseModel):
@@ -93,7 +102,8 @@ class Transaction(BaseModel):
     transaction: Content
 
 
-TEXT = TypeAdapter(str)
+HASH = TypeAdapter(Annotated[str, AfterValidator(readable_hash)])
+SIGNATURE = TypeAdapter(Annotated[str, AfterValidator(readable_signature)])
 NUMBER = TypeAdapter(int)
 BALANCE = TypeAdapter(Seen[int])
 ACCOUNTS = TypeAdapter(Seen[list[Account | None]])

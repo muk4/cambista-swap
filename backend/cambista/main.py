@@ -3,7 +3,7 @@ import os
 import signal
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import TYPE_CHECKING
 
@@ -21,7 +21,7 @@ from cambista.bot_check.turnstile import TurnstileCheck
 from cambista.chains.eth.keys import EthereumKeys
 from cambista.chains.eth.network import EthereumNetwork
 from cambista.chains.eth.provider import EthereumProvider
-from cambista.chains.eth.replacement import EthereumReplacement, Replacement
+from cambista.chains.eth.replacement import EthereumReplacement
 from cambista.chains.eth_address import is_eth_address
 from cambista.chains.memory import MemoryNetwork
 from cambista.chains.sol.keys import SolanaKeys
@@ -90,15 +90,16 @@ def solana_network(config: Config) -> SolanaNetwork:
     return SolanaNetwork(provider, payout_keys, deposit_keys, is_sol_address, config.solana)
 
 
-async def replace_stuck_ethereum(
-    environment: Mapping[str, str], transaction: str, deposit_index: int | None, config: EthereumConfig = ETHEREUM
-) -> Replacement:
+@asynccontextmanager
+async def ethereum_replacement(
+    environment: Mapping[str, str], deposit_index: int | None, config: EthereumConfig = ETHEREUM
+) -> AsyncGenerator[EthereumReplacement]:
     seed_name = "PAYOUT_SEED" if deposit_index is None else "DEPOSIT_SEED"
     keys = EthereumKeys(seed_name, required(environment, seed_name))
     provider = ethereum_provider(config, required(environment, "ALCHEMY_API_KEY"))
 
     try:
-        return await EthereumReplacement(provider, keys, config).send(transaction, deposit_index or 0)
+        yield EthereumReplacement(provider, keys, deposit_index or 0, config)
     finally:
         await provider.close()
 
@@ -124,7 +125,7 @@ def network_work(database: Database, config: Config, outside: Outside) -> dict[s
 
     for asset, network in outside.networks.items():
         context = NetworkContext(asset, network, config.network_timeout_seconds, database, config.offer, outside.clock)
-        work[f"{asset} deposit loop"] = Deposits(context).run_once
+        work[f"{asset} deposit loop"] = Deposits(context, timedelta(seconds=config.watch_window_seconds)).run_once
         work[f"{asset} payment loop"] = Payments(context, config.payment_limits).run_once
 
     return work

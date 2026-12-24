@@ -5,6 +5,7 @@ from cambista.domain.fees import RateType
 from cambista.domain.swap import Swap, SwapReason, SwapStatus
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
     from datetime import datetime
     from decimal import Decimal
     from uuid import UUID
@@ -12,7 +13,8 @@ if TYPE_CHECKING:
     from asyncpg import Connection, Record
     from asyncpg.pool import PoolConnectionProxy
 
-WATCHED_STATUSES = [SwapStatus.WAITING_DEPOSIT, SwapStatus.CONFIRMING, SwapStatus.PAYING_OUT, SwapStatus.REFUNDING]
+UNFINISHED_STATUSES = [SwapStatus.WAITING_DEPOSIT, SwapStatus.CONFIRMING, SwapStatus.PAYING_OUT, SwapStatus.REFUNDING]
+STATUSES_WATCHED_FOR_A_WHILE = [SwapStatus.COMPLETED, SwapStatus.EXPIRED, SwapStatus.REFUNDED]
 COLUMNS = ", ".join(column.name for column in fields(Swap))
 PLACEHOLDERS = ", ".join(f"${number}" for number in range(3, len(fields(Swap)) + 3))
 
@@ -43,6 +45,7 @@ def _swap(record: Record) -> Swap:
         deposit_address=record["deposit_address"],
         expires_at=record["expires_at"],
         reason=None if record["reason"] is None else SwapReason(record["reason"]),
+        watch_until=record["watch_until"],
     )
 
 
@@ -60,16 +63,47 @@ async def lock_swap(connection: PoolConnectionProxy, swap_id: UUID) -> Swap:
 
 async def save_progress(connection: PoolConnectionProxy, swap: Swap) -> None:
     await connection.execute(
-        "UPDATE swaps SET status = $2, payout_amount = $3, rate = $4, reason = $5 WHERE id = $1",
+        "UPDATE swaps SET status = $2, payout_amount = $3, rate = $4, reason = $5, watch_until = $6 WHERE id = $1",
         swap.id,
         swap.status,
         swap.payout_amount,
         swap.rate,
         swap.reason,
+        swap.watch_until,
     )
 
 
 async def read_watched_addresses(connection: PoolConnectionProxy, asset: str) -> dict[str, UUID]:
-    query = "SELECT deposit_address, id FROM swaps WHERE deposit_asset = $1 AND status = ANY($2)"
+    records = await connection.fetch(
+        """
+        SELECT deposit_address, id FROM swaps JOIN chain_state ON chain_state.asset = swaps.deposit_asset
+        WHERE deposit_asset = $1 AND (status = ANY($2) OR (status = ANY($3) AND coalesce(watch_until >= read_through, true)))
+        """,
+        asset,
+        UNFINISHED_STATUSES,
+        STATUSES_WATCHED_FOR_A_WHILE,
+    )
 
-    return {record["deposit_address"]: record["id"] for record in await connection.fetch(query, asset, WATCHED_STATUSES)}
+    return {record["deposit_address"]: record["id"] for record in records}
+
+
+async def set_missing_watch_deadlines(connection: PoolConnectionProxy, asset: str, watch_until: datetime) -> None:
+    query = "UPDATE swaps SET watch_until = $3 WHERE deposit_asset = $1 AND status = ANY($2) AND watch_until IS NULL"
+
+    await connection.execute(query, asset, STATUSES_WATCHED_FOR_A_WHILE, watch_until)
+
+
+async def read_overdue_swaps(connection: PoolConnectionProxy, swap_ids: Collection[UUID], at: datetime) -> list[UUID]:
+    records = await connection.fetch(
+        """
+        SELECT id FROM swaps
+        WHERE id = ANY($1) AND status = $2 AND expires_at <= $3
+            AND NOT EXISTS (SELECT FROM deposits WHERE deposits.swap_id = swaps.id AND deposits.is_main)
+        ORDER BY expires_at
+        """,
+        list(swap_ids),
+        SwapStatus.WAITING_DEPOSIT,
+        at,
+    )
+
+    return [record["id"] for record in records]

@@ -11,10 +11,21 @@ from interfering_network import InterferingNetwork
 from local_ethereum import DEPOSIT_SEED, PLAIN_TRANSFER_GAS, SETTINGS, SOMEBODY, LocalEthereum
 from swapping import SOL_TO_ETH
 
-from cambista.chains.base import AmountBelowFeeError, Deposit, ProviderUnavailableError, RejectedError, Transfer, TxKind, TxState, WrongNetworkError
+from cambista.chains.base import (
+    AmountBelowFeeError,
+    Deposit,
+    ProviderUnavailableError,
+    Reading,
+    RejectedError,
+    Transfer,
+    TxKind,
+    TxState,
+    WrongNetworkError,
+)
 from cambista.chains.eth.blocks import EthereumBlocks
-from cambista.chains.eth.deposit_reader import DepositReader, Reading
-from cambista.chains.eth.wei import to_wei
+from cambista.chains.eth.deposit_reader import DepositReader
+from cambista.chains.eth.provider import ProviderRefusalError
+from cambista.chains.eth.wei import from_wei, to_wei
 
 if TYPE_CHECKING:
     from controlled_network import ControlledNetwork
@@ -49,7 +60,7 @@ async def read_ten_blocks(network: LocalEthereum) -> tuple[str, Cursor]:
     address = network.deposit_address(1)
     network.mine(10)
 
-    return address, (await network.find_deposits([address], None))[1]
+    return address, (await network.find_deposits([address], None)).cursor
 
 
 def reader(network: LocalEthereum, call_seconds: float = SETTINGS.call_seconds) -> DepositReader:
@@ -103,22 +114,23 @@ async def test_the_addresses_come_from_the_standard_path_of_two_seeds(network: L
 
 async def test_a_plain_transfer_is_a_deposit_once_and_in_full(network: LocalEthereum) -> None:
     address, other = network.deposit_address(1), network.deposit_address(2)
-    _, cursor = await network.find_deposits([address], None)
+    cursor = (await network.find_deposits([address], None)).cursor
     tx_hash = network.pay(address, AMOUNT)
     network.pay(other, AMOUNT)
-    assert (await network.find_deposits([address], cursor))[0] == []
+    assert (await network.find_deposits([address], cursor)).deposits == []
 
     network.mine()
-    found, cursor = await network.find_deposits([address], cursor)
+    reading = await network.find_deposits([address], cursor)
+    found, cursor = reading.deposits, reading.cursor
 
     assert found == [Deposit(address, tx_hash, AMOUNT)]
-    assert await network.find_deposits([address], cursor) == ([], cursor)
+    assert await network.find_deposits([address], cursor) == Reading([], cursor, is_complete=True)
     assert await network.deposit_state(found[0]) == TxState(TxKind.PENDING, 1)
 
 
 async def test_failed_transfers_tokens_and_transfers_from_contracts_are_no_deposits(network: LocalEthereum) -> None:
     address, refusing, token = network.deposit_address(1), network.deposit_address(2), NEW_ADDRESS
-    _, cursor = await network.find_deposits([address], None)
+    cursor = (await network.find_deposits([address], None)).cursor
     network.anvil.ask("anvil_setCode", CONTRACT, FORWARDING_CODE.format(address=address[2:]))
     network.anvil.ask("anvil_setCode", refusing, "0x60006000fd")
     network.anvil.ask("anvil_setCode", token, TOKEN_CODE)
@@ -134,7 +146,7 @@ async def test_failed_transfers_tokens_and_transfers_from_contracts_are_no_depos
     assert [receipt["status"] for receipt in receipts] == ["0x1", "0x0", "0x1"]
     assert network.held(address) == AMOUNT
     assert len(receipts[2]["logs"]) == 1
-    assert (await network.find_deposits([address, refusing, token], cursor))[0] == []
+    assert (await network.find_deposits([address, refusing, token], cursor)).deposits == []
 
 
 async def test_a_first_read_goes_a_hundred_blocks_back(network: LocalEthereum) -> None:
@@ -144,14 +156,14 @@ async def test_a_first_read_goes_a_hundred_blocks_back(network: LocalEthereum) -
     recent = network.pay(address, AMOUNT)
     network.mine(SETTINGS.first_read_blocks)
 
-    found, _ = await network.find_deposits([address], None)
+    found = (await network.find_deposits([address], None)).deposits
 
     assert [deposit.tx_hash for deposit in found] == [recent]
 
 
 async def test_a_long_read_continues_where_it_ran_out_of_time_and_loses_nothing(network: LocalEthereum) -> None:
     address = network.deposit_address(1)
-    _, cursor = await network.find_deposits([address], None)
+    cursor = (await network.find_deposits([address], None)).cursor
     paid: list[str] = []
 
     for _ in range(10):
@@ -169,7 +181,8 @@ async def test_a_deposit_moved_by_a_reorganisation_is_found_again(network: Local
     address, cursor = await read_ten_blocks(network)
     lost = network.pay(address, AMOUNT)
     network.mine(5)
-    found, cursor = await network.find_deposits([address], cursor)
+    reading = await network.find_deposits([address], cursor)
+    found, cursor = reading.deposits, reading.cursor
     assert [deposit.tx_hash for deposit in found] == [lost]
 
     raw_tx = network.anvil.ask("eth_getRawTransactionByHash", lost)
@@ -191,11 +204,13 @@ async def test_a_node_that_is_behind_takes_no_deposit_away(network: LocalEthereu
     network.fall_behind()
     tx_hash = network.pay(address, AMOUNT)
     network.mine()
-    found, cursor = await network.find_deposits([address], cursor)
+    reading = await network.find_deposits([address], cursor)
+    found, cursor = reading.deposits, reading.cursor
     assert found == []
 
     network.catch_up()
-    found, cursor = await network.find_deposits([address], cursor)
+    reading = await network.find_deposits([address], cursor)
+    found, cursor = reading.deposits, reading.cursor
     assert [deposit.tx_hash for deposit in found] == [tx_hash]
 
     network.provider.outdated_head = 5
@@ -366,6 +381,38 @@ async def test_a_refund_takes_the_fee_from_the_amount_and_never_goes_to_zero(net
 
     with pytest.raises(RejectedError, match="holds"):
         await network.sign(Transfer(1, SOMEBODY, AMOUNT * 2))
+
+
+async def test_a_refund_records_exactly_what_arrives_also_when_the_estimate_is_too_high(network: LocalEthereum) -> None:
+    address = network.deposit_address(1)
+    network.pay(address, AMOUNT)
+    network.mine()
+    network.provider.extra_gas = NEW_ACCOUNT_GAS * 3 // 200
+    tx = await network.send(Transfer(1, NEW_ADDRESS, AMOUNT))
+    network.mine(6)
+    gas_price = content(tx)["maxFeePerGas"]
+
+    assert network.received(NEW_ADDRESS) == {tx.tx_hash: tx.amount}
+    assert tx.amount == AMOUNT - from_wei((NEW_ACCOUNT_GAS + network.provider.extra_gas) * gas_price)
+    assert await network.balance(NEW_ADDRESS) == tx.amount
+    assert network.held(address) == from_wei(network.provider.extra_gas * gas_price)
+
+
+async def test_the_answers_to_a_transaction_the_network_already_has_are_no_refusals(network: LocalEthereum) -> None:
+    tx = await network.send(Transfer(None, SOMEBODY, AMOUNT))
+
+    with pytest.raises(ProviderRefusalError, match=r"already known|already imported"):
+        await network.provider.send(tx.raw_tx)
+
+    await network.broadcast(tx)
+    network.mine()
+
+    with pytest.raises(ProviderRefusalError, match="nonce too low"):
+        await network.provider.send(tx.raw_tx)
+
+    await network.broadcast(tx)
+    network.mine(6)
+    assert network.received(SOMEBODY) == {tx.tx_hash: AMOUNT}
 
 
 async def test_signing_leaves_nothing_behind(network: LocalEthereum) -> None:

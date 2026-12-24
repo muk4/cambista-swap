@@ -485,7 +485,6 @@ async def test_a_network_that_never_answers_is_given_up_on_and_asked_again(stage
         for network in networks.values():
             network.before.clear()
 
-        stage.clock.advance(60)
         await stage.finish(copy)
 
     assert await stage.status(swap) == "completed"

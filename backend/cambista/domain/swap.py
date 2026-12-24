@@ -38,6 +38,9 @@ class SwapReason(StrEnum):
     PAYMENT_FAILED = "payment_failed"
 
 
+FURTHER_REFUND_STATUSES = (SwapStatus.CONFIRMING, SwapStatus.PAYING_OUT, SwapStatus.COMPLETED, SwapStatus.REFUNDED)
+
+
 @dataclass(frozen=True)
 class SwapRequest:
     quote: QuoteRequest
@@ -62,9 +65,16 @@ class Swap:
     deposit_address: str
     expires_at: datetime
     reason: SwapReason | None = None
+    watch_until: datetime | None = None
 
     def seconds_left(self, now: datetime) -> int:
         return max(0, int((self.expires_at - now).total_seconds()))
+
+    def refund_until(self, now: datetime) -> datetime | None:
+        if self.status is not SwapStatus.EXPIRED or self.watch_until is None or now > self.watch_until:
+            return None
+
+        return self.watch_until
 
 
 def agreed_fee(offer: Offer, swap: Swap) -> Decimal:

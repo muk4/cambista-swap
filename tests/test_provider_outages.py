@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import traceback
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -10,7 +11,7 @@ from local_ethereum import DEPOSIT_SEED, PAYOUT_SEED, SOMEBODY
 from provider_calls import every_call
 from scripted_provider import API_KEY, Failure, ScriptedProvider, config_on, scripted_provider
 
-from cambista.chains.base import ProviderUnavailableError
+from cambista.chains.base import OtherNetworkDataError, ProviderUnavailableError, Transfer
 from cambista.chains.eth.keys import EthereumKeys
 from cambista.chains.sol.keys import SolanaKeys
 from cambista.config import Config
@@ -26,7 +27,8 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.anyio
 
 WORDS = {*PAYOUT_SEED.split(), *DEPOSIT_SEED.split()}
-CALLS = {"ETH": every_call(SOMEBODY, test_ethereum_provider.TX), "SOL": every_call(test_solana_provider.SENDER, test_solana_provider.TX)}
+OWN = {"ETH": (SOMEBODY, test_ethereum_provider.TX), "SOL": (test_solana_provider.SENDER, test_solana_provider.TX)}
+CALLS = {asset: every_call(address, tx) for asset, (address, tx) in OWN.items()}
 STARTS: dict[str, Callable[[Config], EthereumNetwork | SolanaNetwork]] = {"ETH": ethereum_network, "SOL": solana_network}
 OUTAGES: dict[str, Callable[[ScriptedProvider], None]] = {
     "too many requests": lambda provider: vars(provider).update(status=429, raw_answer="{}"),
@@ -35,6 +37,19 @@ OUTAGES: dict[str, Callable[[ScriptedProvider], None]] = {
     "wrong key": lambda provider: vars(provider).update(status=401, raw_answer="{}"),
     "limit in the answer": lambda provider: vars(provider).update(answers=dict.fromkeys(provider.answers, Failure(429, "slow down"))),
     "internal error": lambda provider: vars(provider).update(answers=dict.fromkeys(provider.answers, Failure(-32603, "oops"))),
+    "unable to answer": lambda provider: vars(provider).update(
+        answers=dict.fromkeys(provider.answers, Failure(-32000, "Unable to complete request at this time."))
+    ),
+    "timed out inside": lambda provider: vars(provider).update(
+        answers=dict.fromkeys(provider.answers, Failure(-32099, "Request timed out. Client should retry."))
+    ),
+    "bad request": lambda provider: vars(provider).update(status=400, raw_answer="{}"),
+    "null": lambda provider: vars(provider).update(raw_answer="null"),
+    "a list": lambda provider: vars(provider).update(raw_answer="[]"),
+    "nothing": lambda provider: vars(provider).update(raw_answer="{}"),
+    "an empty error": lambda provider: vars(provider).update(raw_answer='{"error": {}}'),
+    "an error without a code": lambda provider: vars(provider).update(raw_answer='{"error": {"message": "oops"}}'),
+    "an error of text": lambda provider: vars(provider).update(raw_answer='{"error": "execution reverted"}'),
     "no json": lambda provider: vars(provider).update(raw_answer="<html>"),
     "no answer in time": lambda provider: vars(provider).update(delay_seconds=1),
 }
@@ -64,6 +79,36 @@ async def test_an_outage_is_told_apart_from_a_refusal_and_shows_no_secret(
     told = "".join([*traceback.format_exception(caught.value), caplog.text])
     assert API_KEY not in told
     assert not WORDS & set(told.split())
+
+
+@pytest.mark.parametrize("asset", STARTS)
+@pytest.mark.parametrize("answer", ["0x", "0xzz", 5, [], {}, {"hash": 5}], ids=repr)
+@pytest.mark.parametrize("call", CALLS["ETH"])
+async def test_an_unreadable_answer_is_no_answer(provider: ScriptedProvider, call: str, answer: object, asset: str) -> None:
+    provider.answers = dict.fromkeys(provider.answers, answer)
+    network = STARTS[asset](config_on(provider, seconds=0.3))
+
+    with pytest.raises(ProviderUnavailableError):
+        await CALLS[asset][call](network)
+
+    await network.close()
+
+
+@pytest.mark.parametrize("asset", STARTS)
+async def test_what_the_in_memory_network_saved_is_named_as_such(provider: ScriptedProvider, asset: str) -> None:
+    network = STARTS[asset](config_on(provider, seconds=2))
+    [address, tx] = OWN[asset]
+
+    with pytest.raises(OtherNetworkDataError, match="empty database"):
+        await network.find_deposits([address], "5f2c:7")
+
+    with pytest.raises(OtherNetworkDataError, match="empty database"):
+        await network.tx_state(replace(tx, chain_data={}))
+
+    with pytest.raises(OtherNetworkDataError, match="empty database"):
+        await network.sign(Transfer(None, address, tx.amount, after={}))
+
+    await network.close()
 
 
 @pytest.mark.parametrize("asset", STARTS)

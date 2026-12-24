@@ -3,10 +3,12 @@ from typing import TYPE_CHECKING
 
 from eth_account import Account
 from eth_account.typed_transactions.typed_transaction import TypedTransaction
+from eth_utils.crypto import keccak
 from hexbytes import HexBytes
 
 from cambista.chains.base import RejectedError
 from cambista.chains.eth.provider import ProviderRefusalError
+from cambista.chains.eth.refusals import ALREADY_KNOWN, says
 from cambista.chains.eth.signer import EthereumSigner, Fee, Payment
 from cambista.chains.eth.wei import from_wei
 
@@ -21,11 +23,25 @@ if TYPE_CHECKING:
     from cambista.config import EthereumConfig
 
 HASH_BYTES = 32
+SIGNED_FIELDS = (
+    "type",
+    "chainId",
+    "nonce",
+    "value",
+    "gas",
+    "maxFeePerGas",
+    "maxPriorityFeePerGas",
+    "accessList",
+    "v",
+    "r",
+    "s",
+)
 
 
 @dataclass(frozen=True)
 class Replacement:
     tx: SignedTx
+    old_hash: str
     sender: str
     to_address: str
     nonce: int
@@ -33,63 +49,90 @@ class Replacement:
     new_fee: Decimal
 
 
-def _number(value: str | int) -> int:
-    return int(value, 16) if isinstance(value, str) else value
+@dataclass(frozen=True)
+class _Stuck:
+    tx_hash: str
+    sender: str
+    payment: Payment
 
 
-def _payment(content: Mapping[str, Any]) -> Payment:
-    fee = Fee(_number(content["gas"]), _number(content["maxFeePerGas"]))
+def _read(raw_tx: HexBytes, chain_id: int) -> _Stuck:
+    try:
+        sender = Account.recover_transaction(raw_tx)
+        content = TypedTransaction.from_bytes(raw_tx).as_dict()
+        payment = Payment(content["nonce"], content["to"].to_0x_hex(), content["value"], Fee(content["gas"], content["maxFeePerGas"]))
+    except Exception:  # noqa: BLE001 - whatever breaks the decoding, this is not a transaction of the service
+        message = "this is neither the hash nor the raw content of a transaction of this service"
+        raise RejectedError(message) from None
 
-    return Payment(_number(content["nonce"]), HexBytes(content["to"]).to_0x_hex(), _number(content["value"]), fee)
+    if content["chainId"] != chain_id or content["data"] or content["accessList"]:
+        message = "this is not a plain transfer on the network of this service"
+        raise RejectedError(message)
+
+    return _Stuck(HexBytes(keccak(raw_tx)).to_0x_hex(), sender, payment)
+
+
+def _rebuild(found: Mapping[str, Any], tx_hash: HexBytes) -> HexBytes:
+    try:
+        signed = {field: found[field] for field in SIGNED_FIELDS} | {"to": HexBytes(found["to"]), "data": found["input"]}
+        raw_tx = HexBytes(TypedTransaction.from_dict(signed).encode())
+    except Exception:  # noqa: BLE001 - whatever breaks the encoding, this is not a transaction of the service
+        raw_tx = HexBytes(b"")
+
+    if keccak(raw_tx) != tx_hash:
+        message = "the provider answered with a transaction that does not have this hash"
+        raise RejectedError(message)
+
+    return raw_tx
 
 
 class EthereumReplacement:
-    def __init__(self, provider: EthereumProvider, keys: EthereumKeys, config: EthereumConfig) -> None:
+    def __init__(self, provider: EthereumProvider, keys: EthereumKeys, index: int, config: EthereumConfig) -> None:
         self._provider = provider
-        self._keys = keys
+        self._account = keys.account(index)
         self._config = config
         self._signer = EthereumSigner(provider, config)
 
-    async def send(self, transaction: str, index: int) -> Replacement:
+    async def prepare(self, transaction: str) -> Replacement:
         await self._provider.check_chain(self._config.chain_id)
-        sender, content = await self._find(transaction)
-        account = self._keys.account(index)
+        stuck = _read(await self._raw_tx(transaction), self._config.chain_id)
+        old, sender = stuck.payment, self._account.address
 
-        if sender.lower() != account.address.lower():
-            message = f"the transaction was sent from {sender}, but this seed gives {account.address}"
+        if stuck.sender != sender:
+            message = f"the transaction was sent from {stuck.sender}, but this seed gives {sender}"
             raise RejectedError(message)
 
-        stuck = _payment(content)
-
-        if await self._provider.number("eth_getTransactionCount", account.address, "latest") > stuck.nonce:
-            message = f"nonce {stuck.nonce} is already used in a block, so there is nothing to replace"
+        if await self._provider.number("eth_getTransactionCount", sender, "latest") > old.nonce:
+            message = f"a transaction with nonce {old.nonce} is already in a block, look for it at {sender} in the explorer"
             raise RejectedError(message)
 
-        payment = Payment(stuck.nonce, stuck.to_address, stuck.value, await self._higher_fee(stuck.fee))
-        missing = payment.value + payment.fee.wei - await self._provider.number("eth_getBalance", account.address, "latest")
+        payment = Payment(old.nonce, old.to_address, old.value, await self._higher_fee(old.fee))
+        missing = payment.value + payment.fee.wei - await self._provider.number("eth_getBalance", sender, "latest")
 
         if missing > 0:
-            message = f"{account.address} needs {from_wei(missing)} ETH more to pay the higher fee"
+            message = f"{sender} needs {from_wei(missing)} ETH more to pay the higher fee"
             raise RejectedError(message)
 
-        tx = self._signer.sign(account, payment)
+        tx = self._signer.sign(self._account, payment)
 
+        return Replacement(tx, stuck.tx_hash, sender, payment.to_address, payment.nonce, from_wei(old.fee.wei), from_wei(payment.fee.wei))
+
+    async def send(self, replacement: Replacement) -> None:
         try:
-            await self._provider.ask("eth_sendRawTransaction", f"0x{tx.raw_tx.hex()}")
+            await self._provider.send(replacement.tx.raw_tx)
         except ProviderRefusalError as error:
-            raise RejectedError(str(error)) from None
+            if not says(error.reason, ALREADY_KNOWN):
+                raise RejectedError(str(error)) from None
 
-        return Replacement(tx, account.address, payment.to_address, payment.nonce, from_wei(stuck.fee.wei), from_wei(payment.fee.wei))
-
-    async def _find(self, transaction: str) -> tuple[str, Mapping[str, Any]]:
+    async def _raw_tx(self, transaction: str) -> HexBytes:
         try:
             given = HexBytes(transaction.removeprefix("\\x"))
-
-            if len(given) > HASH_BYTES:
-                return Account.recover_transaction(given), TypedTransaction.from_bytes(given).as_dict()
-        except Exception:  # noqa: BLE001 - whatever breaks the decoding, this is not a transaction
+        except ValueError:
             message = "this is neither the hash nor the raw content of a transaction"
             raise RejectedError(message) from None
+
+        if len(given) != HASH_BYTES:
+            return given
 
         found = await self._provider.record("eth_getTransactionByHash", given.to_0x_hex())
 
@@ -97,7 +140,7 @@ class EthereumReplacement:
             message = "the provider does not know this hash any more, so give the raw transaction from payment_txs.raw_tx instead"
             raise RejectedError(message)
 
-        return found["from"], found
+        return _rebuild(found, given)
 
     async def _higher_fee(self, old: Fee) -> Fee:
         lowest_accepted = int(old.gas_price * self._config.replacement_multiplier) + 1

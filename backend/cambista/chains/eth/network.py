@@ -5,7 +5,9 @@ from cambista.chains.base import AmountBelowFeeError, OwnAddresses, ProviderUnav
 from cambista.chains.eth.blocks import EthereumBlocks
 from cambista.chains.eth.deposit_reader import SUCCESS, DepositReader
 from cambista.chains.eth.nonce import NonceHistory
-from cambista.chains.eth.provider import ProviderRefusalError
+from cambista.chains.eth.provider import ProviderRefusalError, quantity
+from cambista.chains.eth.refusals import ALREADY_KNOWN, NONCE_USED, says
+from cambista.chains.eth.saved_data import read_sender_and_nonce
 from cambista.chains.eth.signer import EthereumSigner, Fee, Payment
 from cambista.chains.eth.wei import from_wei, to_wei
 
@@ -13,12 +15,10 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Collection
     from decimal import Decimal
 
-    from cambista.chains.base import Cursor, Deposit, SignedTx, Transfer
+    from cambista.chains.base import Cursor, Deposit, Reading, SignedTx, Transfer
     from cambista.chains.eth.keys import EthereumKeys
     from cambista.chains.eth.provider import EthereumProvider
     from cambista.config import EthereumConfig
-
-MAY_HAVE_IT = ("already known", "alreadyknown", "already imported", "nonce too low", "oldnonce")
 
 
 class EthereumNetwork(OwnAddresses["EthereumKeys"]):
@@ -44,10 +44,8 @@ class EthereumNetwork(OwnAddresses["EthereumKeys"]):
     async def balance(self, address: str) -> Decimal:
         return from_wei(await self._provider.in_time(self._settled_balance(address)))
 
-    async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> tuple[list[Deposit], Cursor]:
-        reading = await self._deposits.read(addresses, cursor)
-
-        return reading.deposits, reading.cursor
+    async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> Reading:
+        return await self._deposits.read(addresses, cursor)
 
     async def deposit_state(self, deposit: Deposit) -> TxState:
         return await self._provider.in_time(self._known_state(deposit.tx_hash))
@@ -57,9 +55,9 @@ class EthereumNetwork(OwnAddresses["EthereumKeys"]):
 
     async def broadcast(self, tx: SignedTx) -> None:
         try:
-            await self._provider.in_time(self._provider.ask("eth_sendRawTransaction", f"0x{tx.raw_tx.hex()}"))
+            await self._provider.in_time(self._provider.send(tx.raw_tx))
         except ProviderRefusalError as error:
-            if not any(said in error.reason.lower() for said in MAY_HAVE_IT):
+            if not says(error.reason, (*ALREADY_KNOWN, *NONCE_USED)):
                 raise RejectedError(str(error)) from None
 
     async def tx_state(self, tx: SignedTx) -> TxState:
@@ -87,7 +85,7 @@ class EthereumNetwork(OwnAddresses["EthereumKeys"]):
 
             return TxState(TxKind.UNKNOWN if known is None else TxKind.PENDING)
 
-        block = int(receipt["blockNumber"], 16)
+        block = quantity(receipt["blockNumber"])
         required = self._config.confirmations
         confirmations = max(1, await self._blocks.head() - block + 1)
 
@@ -100,6 +98,7 @@ class EthereumNetwork(OwnAddresses["EthereumKeys"]):
         return TxState(TxKind.CONFIRMED if receipt["status"] == SUCCESS else TxKind.REVERTED, confirmations)
 
     async def _sign(self, transfer: Transfer) -> SignedTx:
+        used_nonce = None if transfer.after is None else read_sender_and_nonce(transfer.after)[1]
         account = self._payout_keys.account(0) if transfer.from_index is None else self._deposit_keys.account(transfer.from_index)
         value = to_wei(transfer.amount)
         block = await self._blocks.head()
@@ -110,7 +109,7 @@ class EthereumNetwork(OwnAddresses["EthereumKeys"]):
             self._signer.raised_gas_price(),
         )
 
-        if transfer.after is not None and nonce <= int(transfer.after["nonce"]):
+        if used_nonce is not None and nonce <= used_nonce:
             message = f"The provider is behind: it still gives nonce {nonce} of {account.address}, which was used"
             raise ProviderUnavailableError(message)
 

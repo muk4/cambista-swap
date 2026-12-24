@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 from eth_utils.address import to_checksum_address
 
 from cambista.chains.base import RejectedError, SignedTx
-from cambista.chains.eth.provider import ProviderRefusalError
+from cambista.chains.eth.provider import ProviderRefusalError, quantity
 from cambista.chains.eth.wei import from_wei
 
 if TYPE_CHECKING:
@@ -45,7 +45,7 @@ class EthereumSigner:
         call = {"from": sender, "to": to_address, "value": hex(value)}
 
         try:
-            gas = int(str(await self._provider.ask("eth_estimateGas", call)), 16)
+            gas = quantity(await self._provider.ask("eth_estimateGas", call))
         except ProviderRefusalError as error:
             message = f"{to_address} cannot take the transfer: {error}"
             raise RejectedError(message) from None

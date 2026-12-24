@@ -54,6 +54,11 @@ h1 strong {
   font-size: 0.9375rem;
 }
 
+.time-left.ending {
+  color: var(--caution);
+  font-weight: 600;
+}
+
 .warning {
   margin: 2.5rem 0 0;
   color: var(--caution);

@@ -8,7 +8,7 @@ from solana.rpc.async_http_provider import AsyncHTTPProvider
 from solana.rpc.jsonrpc import JsonRpcRequest, JsonRpcResponseEnvelope
 
 from cambista.chains.base import ProviderUnavailableError, WrongNetworkError, answer_within
-from cambista.chains.sol.answers import TEXT, Seen, Simulation
+from cambista.chains.sol.answers import HASH, Seen, Simulation
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable
@@ -56,7 +56,7 @@ class SolanaProvider:
         return answer
 
     async def check_genesis(self, expected: str) -> None:
-        genesis_hash = await self.ask(TEXT, "getGenesisHash")
+        genesis_hash = await self.ask(HASH, "getGenesisHash")
 
         if genesis_hash != expected:
             message = f"The Solana provider points to the network with genesis hash {genesis_hash} instead of {expected}"

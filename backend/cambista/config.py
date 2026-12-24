@@ -93,6 +93,7 @@ class Config:
     loop_restart_delay_seconds: float = 5
     loop_stop_grace_seconds: float = 10
     deposit_window_seconds: float = 7200
+    watch_window_seconds: float = 21600
     network_loop_seconds: float = 5
     network_timeout_seconds: float = 10
     shown_balance_max_age_seconds: float = 60

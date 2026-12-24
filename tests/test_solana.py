@@ -108,7 +108,8 @@ async def read_all(network: LocalSolana, address: str, cursor: Cursor) -> list[l
     reads: list[list[Deposit]] = []
 
     for _ in range(20):
-        found, cursor = await network.find_deposits([address], cursor)
+        reading = await network.find_deposits([address], cursor)
+        found, cursor = reading.deposits, reading.cursor
 
         if not found:
             return reads
@@ -196,10 +197,12 @@ async def test_an_address_too_small_to_stay_open_after_the_fee_sends_nothing_bac
 async def test_a_transfer_is_a_deposit_once_and_only_when_it_is_finalized(network: LocalSolana) -> None:
     address, amount = network.deposit_address(1), AMOUNT + ONE_LAMPORT
     network.pay(address, amount)
-    waiting, cursor = await network.find_deposits([address], None)
+    reading = await network.find_deposits([address], None)
+    waiting, cursor = reading.deposits, reading.cursor
     network.mine()
-    arrived, cursor = await network.find_deposits([address], cursor)
-    again, _ = await network.find_deposits([address], cursor)
+    reading = await network.find_deposits([address], cursor)
+    arrived, cursor = reading.deposits, reading.cursor
+    again = (await network.find_deposits([address], cursor)).deposits
 
     assert (waiting, [deposit.amount for deposit in arrived], again) == ([], [amount], [])
     assert await network.deposit_state(arrived[0]) == TxState(TxKind.CONFIRMED, 1)
@@ -207,7 +210,7 @@ async def test_a_transfer_is_a_deposit_once_and_only_when_it_is_finalized(networ
 
 async def test_a_first_read_finds_what_came_before_it(network: LocalSolana) -> None:
     tx_hash = paid(network, network.deposit_address(1))
-    found, _ = await network.find_deposits([network.deposit_address(1)], None)
+    found = (await network.find_deposits([network.deposit_address(1)], None)).deposits
 
     assert [deposit.tx_hash for deposit in found] == [tx_hash]
 
@@ -215,7 +218,7 @@ async def test_a_first_read_finds_what_came_before_it(network: LocalSolana) -> N
 async def test_all_the_transfers_of_one_transaction_are_one_deposit(network: LocalSolana) -> None:
     address, other = network.deposit_address(1), network.deposit_address(2)
     second = Keypair()
-    _, cursor = await network.find_deposits([address, other], None)
+    cursor = (await network.find_deposits([address, other], None)).cursor
     funding = move(network.somebody, str(second.pubkey()), Decimal(1))
     tx_hash = execute(
         network,
@@ -225,14 +228,14 @@ async def test_all_the_transfers_of_one_transaction_are_one_deposit(network: Loc
         move(network.somebody, other, AMOUNT * 5),
         signers=[second],
     )
-    found, _ = await network.find_deposits([address, other], cursor)
+    found = (await network.find_deposits([address, other], cursor)).deposits
 
     assert sorted(found, key=lambda deposit: deposit.amount) == [Deposit(address, tx_hash, AMOUNT * 3), Deposit(other, tx_hash, AMOUNT * 5)]
 
 
 async def test_transactions_of_the_newer_versions_are_read_too(network: LocalSolana) -> None:
     address, payer = network.deposit_address(1), network.somebody
-    _, cursor = await network.find_deposits([address], None)
+    cursor = (await network.find_deposits([address], None)).cursor
     blockhash = Hash.from_string(network.control.ask("getLatestBlockhash", {"commitment": "finalized"})["value"]["blockhash"])
     limits = TransactionConfig(compute_unit_limit=1000, loaded_accounts_data_size_limit=100_000)
     messages = [
@@ -240,18 +243,18 @@ async def test_transactions_of_the_newer_versions_are_read_too(network: LocalSol
         MessageV1.try_compile(payer.pubkey(), [move(payer, address, AMOUNT)], blockhash, limits),
     ]
     tx_hashes = network.control.send(*(bytes(VersionedTransaction(message, [payer])) for message in messages))
-    found, _ = await network.find_deposits([address], cursor)
+    found = (await network.find_deposits([address], cursor)).deposits
 
     assert {deposit.tx_hash for deposit in found} == set(tx_hashes)
 
 
 async def test_failed_transfers_are_no_deposits(network: LocalSolana) -> None:
     address, poor = network.deposit_address(1), Keypair()
-    _, cursor = await network.find_deposits([address], None)
+    cursor = (await network.find_deposits([address], None)).cursor
     failed = execute(network, move(network.somebody, address, AMOUNT), move(poor, address, AMOUNT), signers=[poor])
 
     assert network.control.transaction(failed)["meta"]["err"] is not None
-    assert (await network.find_deposits([address], cursor))[0] == []
+    assert (await network.find_deposits([address], cursor)).deposits == []
     assert await network.deposit_state(Deposit(address, failed, AMOUNT)) == TxState(TxKind.REVERTED, 1)
 
 
@@ -259,7 +262,7 @@ async def test_tokens_and_transfers_from_programs_are_no_deposits_and_hide_none(
     address, payer, token = network.deposit_address(1), network.somebody, new_token(network)
     owner = Pubkey.from_string(address)
     account = get_associated_token_address(owner, token)
-    _, cursor = await network.find_deposits([address, str(account)], None)
+    cursor = (await network.find_deposits([address, str(account)], None)).cursor
 
     first = paid(network, str(account), from_lamports(network.smallest_account))
     created = execute(network, create_associated_token_account(payer.pubkey(), owner, token))
@@ -268,7 +271,8 @@ async def test_tokens_and_transfers_from_programs_are_no_deposits_and_hide_none(
     inner = network.control.transaction(created)["meta"]["innerInstructions"][0]["instructions"]
     assert "transfer" in [instruction["parsed"]["type"] for instruction in inner if instruction["program"] == "system"]
 
-    found, cursor = await network.find_deposits([address, str(account)], cursor)
+    reading = await network.find_deposits([address, str(account)], cursor)
+    found, cursor = reading.deposits, reading.cursor
     assert [(deposit.address, deposit.tx_hash) for deposit in found] == [(str(account), first)]
 
 
@@ -276,27 +280,28 @@ async def test_a_balance_raised_by_a_program_is_no_deposit(network: LocalSolana)
     address, payer, token = network.deposit_address(1), network.somebody, new_token(network)
     account = get_associated_token_address(payer.pubkey(), token)
     closing = CloseAccountParams(program_id=TOKEN_PROGRAM_ID, account=account, dest=Pubkey.from_string(address), owner=payer.pubkey())
-    _, cursor = await network.find_deposits([address], None)
+    cursor = (await network.find_deposits([address], None)).cursor
 
     execute(network, create_associated_token_account(payer.pubkey(), payer.pubkey(), token), close_account(closing))
     assert network.held(address) > 0
 
-    found, cursor = await network.find_deposits([address], cursor)
+    reading = await network.find_deposits([address], cursor)
+    found, cursor = reading.deposits, reading.cursor
     assert found == []
 
     tx_hash = paid(network, address)
-    assert (await network.find_deposits([address], cursor))[0] == [Deposit(address, tx_hash, AMOUNT)]
+    assert (await network.find_deposits([address], cursor)).deposits == [Deposit(address, tx_hash, AMOUNT)]
 
 
 @pytest.mark.parametrize("amount", [AMOUNT / 2, AMOUNT, AMOUNT * 2], ids=["balance down", "balance the same", "balance up"])
 async def test_a_second_deposit_after_a_refund_is_found_whatever_the_balance_did(network: LocalSolana, amount: Decimal) -> None:
     address = network.deposit_address(1)
     paid(network, address)
-    _, cursor = await network.find_deposits([address], None)
+    cursor = (await network.find_deposits([address], None)).cursor
 
     await sent(network, Transfer(1, new_address(), AMOUNT))
     second = paid(network, address, amount)
-    found, _ = await network.find_deposits([address], cursor)
+    found = (await network.find_deposits([address], cursor)).deposits
 
     assert found == [Deposit(address, second, amount)]
 
@@ -304,7 +309,7 @@ async def test_a_second_deposit_after_a_refund_is_found_whatever_the_balance_did
 async def test_a_long_history_is_read_in_parts_and_loses_nothing(network: LocalSolana) -> None:
     async with another(network, signatures_at_once=2, transactions_at_once=2) as slow:
         address = slow.deposit_address(1)
-        _, cursor = await slow.find_deposits([address], None)
+        cursor = (await slow.find_deposits([address], None)).cursor
         tx_hashes = [paid(slow, address) for _ in range(5)]
         reads = await read_all(slow, address, cursor)
 
@@ -314,22 +319,22 @@ async def test_a_long_history_is_read_in_parts_and_loses_nothing(network: LocalS
 
 async def test_a_node_that_is_behind_takes_no_deposit_away(network: LocalSolana) -> None:
     address = network.deposit_address(1)
-    _, cursor = await network.find_deposits([address], None)
+    cursor = (await network.find_deposits([address], None)).cursor
     network.fall_behind()
     tx_hash = paid(network, address)
-    found, cursor = await network.find_deposits([address], cursor)
-    assert found == []
+    behind = await network.find_deposits([address], cursor)
+    assert behind.deposits == []
 
     network.catch_up()
-    found, newer = await network.find_deposits([address], cursor)
-    assert [deposit.tx_hash for deposit in found] == [tx_hash]
+    caught_up = await network.find_deposits([address], behind.cursor)
+    assert caught_up.deposits == [Deposit(address, tx_hash, AMOUNT)]
 
     network.fall_behind()
-    paid(network, address)
-    _, newest = await network.find_deposits([address], newer)
+    later = paid(network, address)
+    behind = await network.find_deposits([address], caught_up.cursor)
     network.catch_up()
-    found, newest = await network.find_deposits([address], newest)
-    assert len(found) == 1
+    caught_up = await network.find_deposits([address], behind.cursor)
+    assert caught_up.deposits == [Deposit(address, later, AMOUNT)]
 
 
 async def test_nothing_is_signed_while_the_node_does_not_know_the_last_transaction(network: LocalSolana) -> None:

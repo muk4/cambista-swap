@@ -3,6 +3,7 @@ import { Component, computed, inject, input } from "@angular/core";
 import { shortenAddress } from "../address";
 import type { Swap } from "../swaps";
 import { Texts } from "../texts/texts";
+import { timeOfDay } from "../time-of-day";
 
 @Component({
   selector: "app-instruction",
@@ -23,14 +24,22 @@ import { Texts } from "../texts/texts";
           <p>{{ page.paidOut(payout(), address()) }}</p>
         </div>
       }
+      @case ("expired") {
+        <div class="expired">
+          <h1>{{ page.expired }}</h1>
+          @if (swap().refund_until; as until) {
+            <p>{{ page.refundedUntil(timeOfDay(until)) }}</p>
+          }
+        </div>
+      }
       @case ("refunding") {
         <h1>{{ page.refunding }}</h1>
-        <p>{{ wrongAmount() }} {{ page.refundTime(swap().deposit_asset) }}</p>
+        <p>{{ refundReason() }} {{ page.refundTime(swap().deposit_asset) }}</p>
       }
       @case ("refunded") {
         <div class="refunded">
           <h1>{{ page.refunded }}</h1>
-          <p>{{ wrongAmount() }} {{ page.refundSent(swap().refund?.sent_amount + " " + swap().deposit_asset) }}</p>
+          <p>{{ refundReason() }} {{ page.refundSent(swap().refund?.sent_amount + " " + swap().deposit_asset) }}</p>
         </div>
       }
       @case ("failed") {
@@ -64,11 +73,17 @@ export class Instruction {
     const subject = encodeURIComponent(this.texts.current().swapPage.contact.subject);
     const link = encodeURIComponent(new URL(`/swap/${id}`, this.document.baseURI).href);
 
-    return email === null ? null : `mailto:${encodeURI(email)}?subject=${subject}&body=${link}`;
+    return email ? `mailto:${encodeURI(email)}?subject=${subject}&body=${link}` : null;
   });
-  protected readonly wrongAmount = computed(() => {
+  protected readonly timeOfDay = timeOfDay;
+  protected readonly refundReason = computed(() => {
     const swap = this.swap();
+    const page = this.texts.current().swapPage;
 
-    return this.texts.current().swapPage.wrongAmount(swap.refund?.received_amount ?? "", `${swap.deposit_amount} ${swap.deposit_asset}`);
+    if (swap.reason === "late_deposit") {
+      return page.lateDeposit;
+    }
+
+    return page.wrongAmount(swap.refund?.received_amount ?? "", `${swap.deposit_amount} ${swap.deposit_asset}`);
   });
 }

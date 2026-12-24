@@ -72,6 +72,11 @@ class AmountBelowFeeError(Exception):
     pass
 
 
+class OtherNetworkDataError(Exception):
+    def __init__(self, network: str) -> None:
+        super().__init__(f"The database has data saved by the in-memory {network} network, so use an empty database")
+
+
 async def answer_within[Answer](seconds: float, call: Awaitable[Answer]) -> Answer:
     try:
         async with asyncio.timeout(seconds):
@@ -108,7 +113,7 @@ class ChainAdapter(Protocol):
 
     async def balance(self, address: str) -> Decimal: ...
 
-    async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> tuple[list[Deposit], Cursor]: ...
+    async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> Reading: ...
 
     async def deposit_state(self, deposit: Deposit) -> TxState: ...
 

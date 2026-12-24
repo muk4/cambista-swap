@@ -386,16 +386,17 @@ def watched(slot: int, *balances: int) -> dict[str, object]:
 
 async def requests_for_a_read(provider: ScriptedProvider, network: SolanaNetwork, cursor: str) -> tuple[Counter[str], str]:
     provider.asked.clear()
-    found, cursor = await network.find_deposits([DEPOSIT_ADDRESS, SENDER, PAYOUT_SOL], cursor)
+    reading = await network.find_deposits([DEPOSIT_ADDRESS, SENDER, PAYOUT_SOL], cursor)
+    found, cursor = reading.deposits, reading.cursor
     assert found == []
 
     return provider.asked.copy(), cursor
 
 
 async def test_watching_costs_nothing_without_addresses_and_one_request_for_all_of_them(provider: ScriptedProvider, network: SolanaNetwork) -> None:
-    _, cursor = await network.find_deposits([], None)
+    cursor = (await network.find_deposits([], None)).cursor
     provider.asked.clear()
-    assert await network.find_deposits([], cursor) == ([], cursor)
+    assert await network.find_deposits([], cursor) == Reading([], cursor, is_complete=True)
     assert provider.asked == Counter()
 
     provider.answers["getMultipleAccounts"] = watched(SLOT, 0, 0, 0)
@@ -433,13 +434,15 @@ async def test_an_address_with_money_is_read_after_a_start_after_money_left_it_a
 
 
 async def test_a_history_that_does_not_explain_the_balance_is_read_again(provider: ScriptedProvider, network: SolanaNetwork) -> None:
-    _, start = await network.find_deposits([DEPOSIT_ADDRESS], None)
+    start = (await network.find_deposits([DEPOSIT_ADDRESS], None)).cursor
     provider.answers |= {"getMultipleAccounts": watched(SLOT + 5, 30), "getSignaturesForAddress": []}
-    found, cursor = await network.find_deposits([DEPOSIT_ADDRESS], start)
+    reading = await network.find_deposits([DEPOSIT_ADDRESS], start)
+    found, cursor = reading.deposits, reading.cursor
     assert (found, json.loads(cursor)["accounts"]) == ([], {DEPOSIT_ADDRESS: [0, SLOT]})
 
     provider.answers |= {"getSignaturesForAddress": [row(SIGNATURE, SLOT + 1)], "getTransaction": arrival(10, balance=10)}
-    found, cursor = await network.find_deposits([DEPOSIT_ADDRESS], cursor)
+    reading = await network.find_deposits([DEPOSIT_ADDRESS], cursor)
+    found, cursor = reading.deposits, reading.cursor
     assert (found, json.loads(cursor)["accounts"]) == ([Deposit(DEPOSIT_ADDRESS, SIGNATURE, Decimal("1E-8"))], {DEPOSIT_ADDRESS: [0, SLOT]})
 
     contents = iter([arrival(10, balance=10), arrival(20, balance=30)])
@@ -447,7 +450,8 @@ async def test_a_history_that_does_not_explain_the_balance_is_read_again(provide
         "getSignaturesForAddress": [row(OTHER_SIGNATURE, SLOT + 4), row(SIGNATURE, SLOT + 1)],
         "getTransaction": lambda: next(contents),
     }
-    found, cursor = await network.find_deposits([DEPOSIT_ADDRESS], cursor)
+    reading = await network.find_deposits([DEPOSIT_ADDRESS], cursor)
+    found, cursor = reading.deposits, reading.cursor
     assert [(deposit.tx_hash, deposit.amount) for deposit in found] == [(SIGNATURE, Decimal("1E-8")), (OTHER_SIGNATURE, Decimal("2E-8"))]
     assert json.loads(cursor)["accounts"] == {DEPOSIT_ADDRESS: [30, SLOT + 5]}
 

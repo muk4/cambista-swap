@@ -2,9 +2,12 @@ import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+import asyncpg
+
 from cambista.chains.base import SignedTx, TxKind
 from cambista.domain.confirm_window import ConfirmWindow
 from cambista.domain.payment import Payment, PaymentKind, PaymentStatus
+from cambista.domain.swap import SwapStatus
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -18,15 +21,20 @@ if TYPE_CHECKING:
     from cambista.domain.swap import Swap
 
 
-PAYMENTS = "payments LEFT JOIN swaps ON swaps.id = payments.swap_id"
+PAYMENTS = "payments LEFT JOIN swaps ON swaps.id = payments.swap_id LEFT JOIN deposits ON deposits.id = payments.deposit_id"
 FROM_INDEX = "CASE WHEN payments.kind = 'refund' THEN swaps.deposit_index END AS from_index"
-COLUMNS = f"payments.id, payments.kind, payments.swap_id, {FROM_INDEX}, payments.to_address, payments.amount, payments.attempts"
+COLUMNS = f"payments.id, payments.kind, payments.swap_id, {FROM_INDEX}, payments.to_address, payments.amount, payments.attempts, deposits.is_main"
 TXS = f"""
     SELECT {COLUMNS}, payment_txs.tx_hash, payment_txs.raw_tx, payment_txs.chain_data, payment_txs.amount AS tx_amount, payment_txs.refusals
     FROM {PAYMENTS} JOIN payment_txs ON payment_txs.payment_id = payments.id
     WHERE payments.asset = $1 AND payments.status = $2
 """  # noqa: S608 - fixed parts of the query
 OPEN_KINDS = [TxKind.UNKNOWN, TxKind.PENDING]
+REFUSED_VALUES = (asyncpg.DataError, asyncpg.IntegrityConstraintViolationError, asyncpg.ProgramLimitExceededError, TypeError)
+
+
+class UnsavableTxError(Exception):
+    pass
 
 
 @dataclass(frozen=True)
@@ -72,6 +80,7 @@ def _payment(record: Record) -> Payment:
         to_address=record["to_address"],
         amount=record["amount"],
         attempts=record["attempts"],
+        is_main=record["is_main"],
     )
 
 
@@ -120,12 +129,14 @@ async def read_ledger(connection: PoolConnectionProxy, asset: str, now: datetime
         f"""
         SELECT {COLUMNS} FROM {PAYMENTS}
         WHERE payments.asset = $1 AND (payments.status = $2 OR (payments.status = $3 AND payments.next_attempt_at <= $4))
+            AND swaps.status IS DISTINCT FROM $5
         ORDER BY payments.id
         """,  # noqa: S608 - fixed parts of the query
         asset,
         PaymentStatus.QUEUED,
         PaymentStatus.RETRY_WAIT,
         now,
+        SwapStatus.FAILED,
     )
 
     return Ledger(
@@ -161,17 +172,20 @@ async def read_tx_confirmations(connection: PoolConnectionProxy, payment_id: int
 
 
 async def insert_tx(connection: PoolConnectionProxy, payment_id: int, tx: SignedTx) -> None:
-    await connection.execute(
-        """
-        INSERT INTO payment_txs (payment_id, tx_hash, raw_tx, chain_data, amount, state, confirmations) VALUES ($1, $2, $3, $4, $5, $6, 0)
-        """,
-        payment_id,
-        tx.tx_hash,
-        tx.raw_tx,
-        json.dumps(dict(tx.chain_data)),
-        tx.amount,
-        TxKind.UNKNOWN,
-    )
+    try:
+        await connection.execute(
+            """
+            INSERT INTO payment_txs (payment_id, tx_hash, raw_tx, chain_data, amount, state, confirmations) VALUES ($1, $2, $3, $4, $5, $6, 0)
+            """,
+            payment_id,
+            tx.tx_hash,
+            tx.raw_tx,
+            json.dumps(dict(tx.chain_data)),
+            tx.amount,
+            TxKind.UNKNOWN,
+        )
+    except REFUSED_VALUES as error:
+        raise UnsavableTxError from error
 
 
 async def save_payment_status(connection: PoolConnectionProxy, payment_id: int, status: PaymentStatus) -> None:

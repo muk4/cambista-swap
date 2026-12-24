@@ -9,7 +9,7 @@ from interfering_network import Crash, InterferingNetwork, crash, signing_togeth
 from swapping import ETH_TO_SOL, SOL_TO_ETH
 
 from cambista.chains.base import TxKind
-from cambista.config import OFFER, PAYMENT_LIMITS
+from cambista.config import OFFER, PAYMENT_LIMITS, Config
 
 if TYPE_CHECKING:
     from controlled_network import ControlledNetwork
@@ -41,11 +41,12 @@ SOL_IN = Way("SOL", "ETH", SOL_TO_ETH, "0.05")
 both_ways = pytest.mark.parametrize("way", [ETH_IN, SOL_IN], ids=["ETH to SOL", "SOL to ETH"])
 
 
-async def finish(stage: Stage, copy: Copy, swap: dict[str, str], *ends: str) -> None:
+async def finish(stage: Stage, copy: Copy, swap: dict[str, str], end: str, payments: int = 0) -> None:
     for _ in range(MOST_PASSES):
         await copy.work()
+        confirmed = await stage.column("SELECT id FROM payments WHERE status = 'confirmed'")
 
-        if await stage.status(swap) in ends:
+        if await stage.status(swap) == end and len(confirmed) >= payments:
             return
 
         for network in stage.networks.values():
@@ -67,6 +68,13 @@ async def queue_payout(stage: Stage, copy: Copy, way: Way, **changes: str) -> di
         stage.networks[swap["deposit_asset"]].mine()
 
     pytest.fail(f"The swap stayed {await stage.status(swap)}")
+
+
+async def send_payout(stage: Stage, copy: Copy, way: Way) -> dict[str, str]:
+    swap = await queue_payout(stage, copy, way)
+    await copy.pay_out(way.payout)
+
+    return swap
 
 
 async def amounts(stage: Stage, asset: str, address: str) -> list[Decimal]:
@@ -119,6 +127,48 @@ async def test_a_wrong_amount_goes_back_minus_the_fee_and_leaves_the_address_emp
     assert way.deposits(stage).held(swap["deposit_address"]) == 0
     assert way.deposits(stage).held(way.deposits(stage).payout_address()) == wallet
     assert await stage.column("SELECT kind || ' ' || status FROM payments") == ["refund confirmed"]
+
+
+@both_ways
+async def test_a_deposit_after_the_swap_expired_goes_back_once(stage: Stage, way: Way) -> None:
+    async with stage.copy() as copy:
+        swap = await stage.create(**way.form)
+        await copy.work()
+        stage.clock.advance(Config.deposit_window_seconds)
+        await copy.work()
+        assert await stage.status(swap) == "expired"
+
+        stage.deposit(swap)
+        await finish(stage, copy, swap, "refunded")
+
+    shown = await stage.read(swap)
+    [returned] = await amounts(stage, way.deposit, way.form["refund_address"])
+    assert shown["reason"] == "late_deposit"
+    assert shown["refund"] == {"received_amount": swap["deposit_amount"], "sent_amount": format(returned.normalize(), "f")}
+    assert 0 < returned < Decimal(swap["deposit_amount"])
+    assert way.deposits(stage).held(swap["deposit_address"]) == 0
+    assert await amounts(stage, way.payout, swap["payout_address"]) == []
+    assert await stage.column("SELECT kind || ' ' || status FROM payments") == ["refund confirmed"]
+
+
+@both_ways
+async def test_a_further_deposit_during_the_payout_goes_back_and_leaves_the_payout_alone(stage: Stage, way: Way) -> None:
+    async with stage.copy() as copy:
+        swap = await send_payout(stage, copy, way)
+        stage.deposit(swap, way.wrong_amount)
+        way.deposits(stage).mine()
+        await copy.find_deposits(way.deposit)
+        assert (await stage.status(swap), len(await stage.column("SELECT id FROM deposits"))) == ("paying_out", 2)
+
+        await finish(stage, copy, swap, "completed", payments=2)
+
+    shown = await stage.read(swap)
+    [returned] = await amounts(stage, way.deposit, way.form["refund_address"])
+    assert 0 < returned < Decimal(way.wrong_amount)
+    assert await amounts(stage, way.payout, swap["payout_address"]) == [Decimal(str(shown["payout_amount"]))]
+    assert way.deposits(stage).held(swap["deposit_address"]) == Decimal(swap["deposit_amount"])
+    assert await stage.column("SELECT kind || ' ' || status FROM payments ORDER BY kind") == ["payout confirmed", "refund confirmed"]
+    assert len(await stage.tx_hashes()) == 2
 
 
 @both_ways
@@ -198,8 +248,7 @@ async def test_payouts_of_two_swaps_go_one_after_the_other_also_when_the_node_is
 @both_ways
 async def test_a_dropped_transaction_is_sent_again_unchanged(stage: Stage, way: Way) -> None:
     async with stage.copy() as copy:
-        swap = await queue_payout(stage, copy, way)
-        await copy.pay_out(way.payout)
+        swap = await send_payout(stage, copy, way)
         way.payouts(stage).forget(str((await stage.tx_hashes())[0]))
         assert await amounts(stage, way.payout, swap["payout_address"]) == []
 

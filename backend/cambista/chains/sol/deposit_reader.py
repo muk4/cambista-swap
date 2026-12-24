@@ -6,10 +6,11 @@ from dataclasses import dataclass, field
 from itertools import batched
 from typing import TYPE_CHECKING
 
-from cambista.chains.base import Deposit, ProviderUnavailableError, Reading
+from cambista.chains.base import Deposit, OtherNetworkDataError, ProviderUnavailableError, Reading
 from cambista.chains.sol.answers import ACCOUNTS, NUMBER
 from cambista.chains.sol.lamports import from_lamports
 from cambista.chains.sol.provider import FINALIZED
+from cambista.chains.sol.sent import NETWORK
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
@@ -39,6 +40,9 @@ class _Saved:
 
     @classmethod
     def read(cls, cursor: Cursor) -> _Saved:
+        if not cursor.startswith("{"):
+            raise OtherNetworkDataError(NETWORK)
+
         saved = json.loads(cursor)
 
         return cls(saved["slot"], {address: _Account(*account) for address, account in saved["accounts"].items()})

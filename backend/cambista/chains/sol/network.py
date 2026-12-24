@@ -3,19 +3,20 @@ from base64 import b64encode
 from typing import TYPE_CHECKING
 
 from cambista.chains.base import AmountBelowFeeError, OwnAddresses, ProviderUnavailableError, RejectedError, TxKind, TxState
-from cambista.chains.sol.answers import BALANCE, EPOCH, NUMBER, STATUSES, TEXT
+from cambista.chains.sol.answers import BALANCE, EPOCH, NUMBER, SIGNATURE, STATUSES
 from cambista.chains.sol.deposit_reader import DepositReader
 from cambista.chains.sol.history import SolanaHistory
 from cambista.chains.sol.lamports import from_lamports, to_lamports
 from cambista.chains.sol.provider import FINALIZED, FailedSimulationError
 from cambista.chains.sol.refusal import is_refusal
+from cambista.chains.sol.sent import Sent
 from cambista.chains.sol.signer import Payment, SolanaSigner
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping
     from decimal import Decimal
 
-    from cambista.chains.base import Cursor, Deposit, SignedTx, Transfer
+    from cambista.chains.base import Cursor, Deposit, Reading, SignedTx, Transfer
     from cambista.chains.sol.answers import Status
     from cambista.chains.sol.keys import SolanaKeys
     from cambista.chains.sol.provider import SolanaProvider
@@ -52,17 +53,18 @@ class SolanaNetwork(OwnAddresses["SolanaKeys"]):
         return await self._provider.in_time(self._sign(transfer))
 
     async def tx_state(self, tx: SignedTx) -> TxState:
-        return await self._provider.in_time(self._sent_state(tx.chain_data))
+        return await self._provider.in_time(self._sent_state(Sent.read(tx.chain_data)))
 
     async def deposit_state(self, deposit: Deposit) -> TxState:
         return await self._provider.in_time(self._known_state(deposit.tx_hash))
 
     async def broadcast(self, tx: SignedTx) -> None:
-        self._deposits.expect_money_to_leave(tx.chain_data["from"])
-        settings = {"encoding": "base64", "preflightCommitment": "finalized", "minContextSlot": int(tx.chain_data["slot"])}
+        sent = Sent.read(tx.chain_data)
+        self._deposits.expect_money_to_leave(sent.sender)
+        settings = {"encoding": "base64", "preflightCommitment": "finalized", "minContextSlot": sent.slot}
 
         try:
-            await self._provider.in_time(self._provider.ask(TEXT, "sendTransaction", b64encode(tx.raw_tx).decode(), settings))
+            await self._provider.in_time(self._provider.ask(SIGNATURE, "sendTransaction", b64encode(tx.raw_tx).decode(), settings))
         except FailedSimulationError as error:
             if is_refusal(error.problem):
                 raise RejectedError(str(error)) from None
@@ -70,10 +72,8 @@ class SolanaNetwork(OwnAddresses["SolanaKeys"]):
             if error.problem != ALREADY_THERE:
                 raise
 
-    async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> tuple[list[Deposit], Cursor]:
-        found = await self._deposits.read(addresses, cursor)
-
-        return found.deposits, found.cursor
+    async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> Reading:
+        return await self._deposits.read(addresses, cursor)
 
     async def close(self) -> None:
         await self._provider.close()
@@ -97,46 +97,47 @@ class SolanaNetwork(OwnAddresses["SolanaKeys"]):
 
         return TxState(TxKind.CONFIRMED if status.err is None else TxKind.REVERTED, 1)
 
-    async def _sent_state(self, chain_data: Mapping[str, str]) -> TxState:
-        state = await self._known_state(chain_data["signature"])
+    async def _sent_state(self, sent: Sent) -> TxState:
+        state = await self._known_state(sent.signature)
 
-        if state.kind is TxKind.UNKNOWN and await self._can_never_go_through(chain_data):
+        if state.kind is TxKind.UNKNOWN and await self._can_never_go_through(sent):
             state = TxState(TxKind.DEAD)
 
         if state.kind in {TxKind.CONFIRMED, TxKind.REVERTED, TxKind.DEAD}:
-            self._deposits.no_more_money_leaves(chain_data["from"], self._last_confirmed_slot)
+            self._deposits.no_more_money_leaves(sent.sender, self._last_confirmed_slot)
 
         return state
 
-    async def _can_never_go_through(self, chain_data: Mapping[str, str]) -> bool:
+    async def _can_never_go_through(self, sent: Sent) -> bool:
         newest = await self._provider.ask(EPOCH, "getEpochInfo", FINALIZED)
 
-        if newest.block_height <= int(chain_data["last_valid_block_height"]) + self._config.expiry_margin_blocks:
+        if newest.block_height <= sent.last_valid_block_height + self._config.expiry_margin_blocks:
             return False
 
         question = {**WITH_HISTORY, **FINALIZED, "minContextSlot": newest.slot}
-        status = await self._provider.seen(STATUSES, "getSignatureStatuses", [chain_data["signature"]], question, since_slot=newest.slot)
+        status = await self._provider.seen(STATUSES, "getSignatureStatuses", [sent.signature], question, since_slot=newest.slot)
 
         if status.value[0] is not None:
             return False
 
-        sent = await self._history.between(chain_data["from"], int(chain_data["slot"]), newest.slot)
+        paid = await self._history.between(sent.sender, sent.slot, newest.slot)
 
-        return chain_data["signature"] not in {entry.signature for entry in sent.new}
+        return sent.signature not in {entry.signature for entry in paid.new}
 
     async def _slot_of_the_last(self, chain_data: Mapping[str, str] | None) -> int:
         if chain_data is None:
             return 0
 
-        status = await self._status(chain_data["signature"])
+        last = Sent.read(chain_data)
+        status = await self._status(last.signature)
 
         if status is not None and status.level == "finalized":
             return status.slot
 
-        if status is None and await self._can_never_go_through(chain_data):
+        if status is None and await self._can_never_go_through(last):
             return 0
 
-        message = f"The provider is behind: it does not know yet how {chain_data['signature']} ended"
+        message = f"The provider is behind: it does not know yet how {last.signature} ended"
         raise ProviderUnavailableError(message)
 
     async def _sign(self, transfer: Transfer) -> SignedTx:
