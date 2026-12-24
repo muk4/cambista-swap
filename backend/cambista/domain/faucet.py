@@ -7,6 +7,7 @@ from cambista.domain.amounts import to_significant_digits
 @dataclass(frozen=True)
 class FaucetLimits:
     usd: Decimal
+    daily_usd: Decimal
     claim_window_seconds: float
     answer_wait_seconds: float
     check_seconds: float
@@ -18,6 +19,10 @@ class Claim:
     asset: str
     address: str
     ip: str
+
+
+def fits_daily_total(saved_claims: int, limits: FaucetLimits) -> bool:
+    return limits.usd * (saved_claims + 1) <= limits.daily_usd
 
 
 def faucet_amount(usd: Decimal, price_usd: Decimal, *, digits: int, decimals: int) -> Decimal:

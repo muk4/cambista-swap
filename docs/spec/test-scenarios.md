@@ -13,7 +13,7 @@ The rules are in [architecture.md](architecture.md). This file lists the situati
 7. Ethereum: a payment fails while its transaction is still waiting for a block: the queue stays blocked and `GET /health` returns `QUEUE_STUCK` until the owner replaces the transaction with `tools/unstick`.
 8. Ethereum: a payment ends as `failed` with no transaction left waiting: the next one gets the next free nonce and the queue moves on.
 9. A faucet claim or a payout to an address that does not accept transfers: it is rejected, and other payouts do not wait.
-10. Two swaps reserve the same funds at once: the second one gets NO_LIQUIDITY. The same goes for the faucet and its once-a-day limit.
+10. Two swaps reserve the same funds at once: the second one gets NO_LIQUIDITY. The same goes for the faucet, its once-a-day limit and its daily total of a coin.
 11. A refund after the network fee has gone up: the refund amount goes down, and the page shows the amount actually sent.
 
 ## Deposits
