@@ -19,12 +19,18 @@ export interface FaucetPage extends FormPage {
   button(): HTMLButtonElement;
   write(text: string): Promise<void>;
   submit(): Promise<void>;
+  close(): Promise<void>;
   claims(): TestRequest[];
   claim(): TestRequest;
   grant(txHash: string | null, asset?: string): Promise<void>;
   refuseWith(status: number, code: string, fields?: string[]): Promise<void>;
   links(): string[];
   addressError(): { text: string; isInvalid: boolean; isFocused: boolean };
+}
+
+async function closeDialog(form: FormPage): Promise<void> {
+  find<HTMLButtonElement>(form.page, "dialog .close").click();
+  await form.wait(0);
 }
 
 export async function openedFaucet(browserLanguage: string): Promise<FaucetPage> {
@@ -72,6 +78,7 @@ export async function openedFaucet(browserLanguage: string): Promise<FaucetPage>
       address().dispatchEvent(new Event("input"));
       await form.wait(0);
     },
+    close: () => closeDialog(form),
     async submit() {
       button().click();
       await form.wait(0);

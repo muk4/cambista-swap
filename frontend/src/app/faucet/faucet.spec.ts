@@ -32,6 +32,10 @@ describe("the faucet next to the form", () => {
     expect(find(faucet.page, "dialog .close").getAttribute("aria-label")).toBe(close);
     expect(document.activeElement).toBe(faucet.asset());
   });
+});
+
+describe("the coin of the faucet", () => {
+  useFakeClock();
 
   it("starts with the coin the form sends and follows the coin chosen in the dialog", async () => {
     const faucet = await openedFaucet("en-US");
@@ -47,7 +51,7 @@ describe("the faucet next to the form", () => {
   it("starts with SOL when the form sends SOL", async () => {
     const faucet = await openedFaucet("en-US");
 
-    find<HTMLButtonElement>(faucet.page, "dialog .close").click();
+    await faucet.close();
     await faucet.choose(faucet.deposit, "SOL");
     faucet.opener.click();
     await faucet.wait(0);
@@ -76,8 +80,7 @@ describe("the faucet next to the form", () => {
   it("closes with the button and gives the focus back to the link", async () => {
     const faucet = await openedFaucet("en-US");
 
-    find<HTMLButtonElement>(faucet.page, "dialog .close").click();
-    await faucet.wait(0);
+    await faucet.close();
 
     expect(faucet.dialog()).toBeNull();
     expect(document.activeElement).toBe(faucet.opener);
@@ -119,6 +122,10 @@ describe("a claim of test coins", () => {
 
     expect(faucet.claims()).toHaveLength(1);
   });
+});
+
+describe("a claim of test coins with its transaction", () => {
+  useFakeClock();
 
   it.each([
     ["en-US", "They usually arrive in under a minute."],
@@ -153,6 +160,10 @@ describe("a claim of test coins", () => {
 
     expect(faucet.dialog()).toBeNull();
   });
+});
+
+describe("a claim of test coins without a transaction yet", () => {
+  useFakeClock();
 
   it.each([
     [
@@ -161,12 +172,7 @@ describe("a claim of test coins", () => {
       "It is taking longer than usual. Check your address in the explorer in a moment.",
       "See the address in the explorer",
     ],
-    [
-      "pl-PL",
-      "Wysyłamy 0.00625 ETH",
-      "Trwa to dłużej niż zwykle. Sprawdź za chwilę swój adres w eksploratorze.",
-      "Zobacz adres w eksploratorze",
-    ],
+    ["pl-PL", "Wysyłamy 0.00625 ETH", "Trwa to dłużej niż zwykle. Sprawdź za chwilę swój adres w eksploratorze.", "Zobacz adres w eksploratorze"],
   ])("links to the address when the transaction is delayed (%s)", async (language, title, delayed, link) => {
     const faucet = await sending(language);
 
@@ -181,8 +187,7 @@ describe("a claim of test coins", () => {
   it("keeps the claim when the dialog is closed while sending and shows its result on the next opening", async () => {
     const faucet = await sending("en-US");
 
-    find<HTMLButtonElement>(faucet.page, "dialog .close").click();
-    await faucet.wait(0);
+    await faucet.close();
 
     expect(faucet.dialog()?.open).toBe(false);
     expect(document.activeElement).toBe(faucet.opener);
@@ -196,8 +201,7 @@ describe("a claim of test coins", () => {
     expect(faucet.text("dialog h3")).toBe("We sent 0.00625 ETH");
     expect(document.activeElement).toBe(find(faucet.page, "dialog h3"));
 
-    find<HTMLButtonElement>(faucet.page, "dialog .close").click();
-    await faucet.wait(0);
+    await faucet.close();
 
     expect(faucet.dialog()).toBeNull();
   });
