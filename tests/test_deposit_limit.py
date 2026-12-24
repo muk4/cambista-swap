@@ -69,6 +69,18 @@ class ThrottledNetwork(InterferingNetwork):
         return await super().sign(transfer)
 
 
+class NotedTransactions(InterferingNetwork):
+    def __init__(self, network: ChainAdapter) -> None:
+        super().__init__(network)
+        self.asked: list[str] = []
+
+    @override
+    async def tx_state(self, tx: SignedTx) -> TxState:
+        self.asked.append(tx.tx_hash)
+
+        return await super().tx_state(tx)
+
+
 @pytest.fixture
 def eth(stage: Stage) -> NotedAddresses:
     return NotedAddresses(stage.networks["ETH"])
@@ -349,6 +361,25 @@ async def test_a_throttled_network_sends_payouts_and_first_refunds_before_the_re
         await stage.finish(copy, passes=RETURNED + 5)
 
     assert stage.refunded(flooded).count("0.2999") == RETURNED
+
+
+async def test_a_payout_is_followed_before_the_refunds_of_a_flood_sent_earlier(stage: Stage) -> None:
+    network = NotedTransactions(stage.networks["ETH"])
+
+    async with stage.copy(ETH=network) as copy:
+        flooded = await finished(stage, copy)
+        flood(stage, flooded, 1, "0.3")
+        stage.networks["ETH"].mine(6)
+        await copy.find_deposits()
+        await copy.pay_out("ETH")
+        await stage.queue_payout(copy, **SOL_TO_ETH)
+        await copy.pay_out("ETH")
+
+        network.asked.clear()
+        await copy.pay_out("ETH")
+
+        refund, payout = (await stage.tx_hashes())[1:]
+        assert network.asked == [payout, refund]
 
 
 async def test_a_refund_over_the_limit_that_an_older_copy_queued_is_never_signed(stage: Stage, copy: Copy) -> None:

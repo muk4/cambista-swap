@@ -12,7 +12,7 @@ from cambista.domain.swap import SwapStatus
 
 if TYPE_CHECKING:
     from collections.abc import Collection
-    from datetime import datetime
+    from datetime import datetime, timedelta
     from decimal import Decimal
     from uuid import UUID
 
@@ -136,7 +136,7 @@ async def read_payments_from(connection: PoolConnectionProxy, asset: str, addres
 
 
 async def read_ledger(connection: PoolConnectionProxy, asset: str, now: datetime, further_deposits: int) -> Ledger:
-    sent = await connection.fetch(f"{TXS} ORDER BY payments.id", asset, PaymentStatus.SENT)
+    sent = await connection.fetch(f"{TXS} ORDER BY deposits.is_main DESC NULLS LAST, payments.id", asset, PaymentStatus.SENT)
     given_up = await connection.fetch(
         f"{TXS} AND payment_txs.state = ANY($3) ORDER BY payments.id",
         asset,
@@ -219,6 +219,16 @@ async def save_retry(connection: PoolConnectionProxy, payment_id: int, attempts:
         PaymentStatus.RETRY_WAIT,
         attempts,
         next_attempt_at,
+    )
+
+
+async def move_retries(connection: PoolConnectionProxy, asset: str, since: datetime, by: timedelta) -> None:
+    await connection.execute(
+        "UPDATE payments SET next_attempt_at = next_attempt_at + $4 WHERE asset = $1 AND status = $2 AND next_attempt_at > $3",
+        asset,
+        PaymentStatus.RETRY_WAIT,
+        since,
+        by,
     )
 
 
