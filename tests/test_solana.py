@@ -59,6 +59,7 @@ AMOUNT = Decimal("0.01")
 ONE_LAMPORT = Decimal("0.000000001")
 NOTHING = Decimal(0)
 BLOCKHASH_LIFE_SECONDS = 180
+STATUSES_AT_ONCE = 256
 REFUSING_RECEIVERS = {
     "system program": "11111111111111111111111111111111",
     "compute budget program": "ComputeBudget111111111111111111111111111111",
@@ -127,7 +128,10 @@ def send_together(network: LocalSolana, address: str, transfers: int, amount: De
 
 def flood(network: LocalSolana, address: str, transfers: int = 300, amount: Decimal = ONE_LAMPORT) -> None:
     signatures = send_together(network, address, transfers, amount)
-    network.control.wait_for(signatures[-1:])
+
+    for some in batched(signatures, STATUSES_AT_ONCE, strict=False):
+        network.control.wait_for(some)
+
     slots = [row["slot"] for row in network.control.ask("getSignaturesForAddress", address, FINALIZED)]
     assert len(slots) > transfers
     assert max(slots.count(slot) for slot in slots) > SOLANA.requests_for_address
