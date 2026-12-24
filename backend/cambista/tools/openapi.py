@@ -19,6 +19,7 @@ def describe(config: Config) -> str:
         },
         "ethereumChainId": config.ethereum.chain_id,
         "tolerancePercent": plain(config.offer.deposit_tolerance * 100),
+        "isBotCheckOn": config.is_bot_check_on,
     }
     outside = Outside(MemoryPrices({}), MemoryBotCheck(""))
 

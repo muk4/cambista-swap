@@ -8,7 +8,7 @@ How the system is built. What it has to do is described in the [PRD](prd.md). Th
 
 ![Context and parts of the system](diagrams/system-overview.svg)
 
-The backend checks the Turnstile token before the faucet sends anything and before a swap is created. Only the backend has the wallet keys, in environment variables. The user's wallet does not connect to the service: the user sends the deposit to the given address on their own. The backend reads the contact address for the "Contact us" link from the `CONTACT_EMAIL` variable and passes it to the frontend through the API, so it is neither in the code nor in the repository.
+The backend checks the Turnstile token before the faucet sends anything and before a swap is created. `is_bot_check_on` in `backend/cambista/config.py` switches this off, on the server and, through `npm run api:types`, on the page; it is off during development and the launch (US-24) turns it on. Only the backend has the wallet keys, in environment variables. The user's wallet does not connect to the service: the user sends the deposit to the given address on their own. The backend reads the contact address for the "Contact us" link from the `CONTACT_EMAIL` variable and passes it to the frontend through the API, so it is neither in the code nor in the repository.
 
 ## 2. Decisions
 
