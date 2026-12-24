@@ -1,9 +1,9 @@
 import { Component, ElementRef, inject } from "@angular/core";
 import { takeUntilDestroyed, toObservable } from "@angular/core/rxjs-interop";
-import { BehaviorSubject, catchError, defer, EMPTY, filter, Observable, switchMap, take } from "rxjs";
+import { BehaviorSubject, catchError, defer, EMPTY, filter, Observable, of, switchMap, take } from "rxjs";
 import { config } from "../config";
 import { type Language, Texts } from "../texts/texts";
-import { TURNSTILE, type TurnstileApi } from "./turnstile-api";
+import { IS_BOT_CHECK_ON, TURNSTILE, type TurnstileApi } from "./turnstile-api";
 
 interface Widget {
   api: TurnstileApi;
@@ -17,24 +17,36 @@ interface Widget {
     :host {
       display: block;
     }
+
+    :host([hidden]) {
+      display: none;
+    }
   `,
+  host: { "[hidden]": "!isOn" },
 })
 export class Turnstile {
+  protected readonly isOn = inject(IS_BOT_CHECK_ON);
   private readonly load = inject(TURNSTILE);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly issued = new BehaviorSubject<string | null>("");
   private widget: Widget | null = null;
 
   constructor() {
-    toObservable(inject(Texts).language)
-      .pipe(
-        switchMap((language) => this.shown(language)),
-        takeUntilDestroyed(),
-      )
-      .subscribe();
+    if (this.isOn) {
+      toObservable(inject(Texts).language)
+        .pipe(
+          switchMap((language) => this.shown(language)),
+          takeUntilDestroyed(),
+        )
+        .subscribe();
+    }
   }
 
   nextToken(): Observable<string | null> {
+    if (!this.isOn) {
+      return of("");
+    }
+
     return this.issued.pipe(
       filter((token) => token !== ""),
       take(1),
