@@ -8,6 +8,7 @@ import uuid
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
+from shutil import copytree
 from typing import TYPE_CHECKING, override
 from urllib.parse import urlsplit
 
@@ -19,7 +20,7 @@ from serving import PATIENCE_SECONDS, health, serving, wait_until_healthy
 
 import cambista
 from cambista.config import Config
-from cambista.db.database import Database
+from cambista.db.database import MIGRATIONS_DIRECTORY, Database
 from cambista.db.migrator import MIGRATION_LOCK_KEY
 from cambista.services.migrations import Migrations
 
@@ -78,6 +79,7 @@ async def assert_503_at_once(client: AsyncClient) -> None:
 
 
 async def test_health_does_not_wait_for_a_migration_that_is_still_running(database_url: str, tmp_path: Path) -> None:
+    copytree(MIGRATIONS_DIRECTORY, tmp_path, dirs_exist_ok=True)
     write(tmp_path, SLOW_MIGRATION)
 
     async with serving(quick_config(database_url), tmp_path) as client:

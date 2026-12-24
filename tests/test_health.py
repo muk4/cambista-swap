@@ -1,5 +1,6 @@
 import asyncio
 import time
+from shutil import copytree
 from typing import TYPE_CHECKING, override
 
 import pytest
@@ -7,7 +8,7 @@ from database_session import first_column
 from serving import health, serving, wait_until_healthy
 
 from cambista.config import Config
-from cambista.db.database import Database
+from cambista.db.database import MIGRATIONS_DIRECTORY, Database
 from cambista.services.health import Health
 from cambista.services.migrations import Migrations
 
@@ -82,6 +83,7 @@ async def test_with_the_default_limits_a_silent_database_is_reported_well_in_tim
 
 
 async def test_migrations_run_once_a_database_missing_at_startup_is_back(database_url: str, database_switch: TcpSwitch, tmp_path: Path) -> None:
+    copytree(MIGRATIONS_DIRECTORY, tmp_path, dirs_exist_ok=True)
     (tmp_path / "0001_first.sql").write_text("CREATE TABLE first (id integer)", encoding="utf-8")
     database_switch.cut()
 
@@ -133,7 +135,7 @@ async def test_health_gives_up_the_question_it_no_longer_waits_for() -> None:
     migrations = Migrations(database, 1, lambda: None)
     await migrations.start(1)
 
-    assert not await Health(database, migrations, 0.1).is_database_up()
+    assert not (await Health(database, migrations, 0.1).report()).is_database_up
 
     async with asyncio.timeout(1):
         await database.ping_was_cancelled.wait()
