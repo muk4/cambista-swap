@@ -69,7 +69,7 @@ export class SwapOrder {
   protected readonly create = computed<CreateSwap>(() => {
     const { body } = this.order();
 
-    return (token) => this.swaps.create({ ...body, ...(Object.fromEntries([["turnstile_token", token]]) as Pick<NewSwap, "turnstile_token">) });
+    return (check) => this.swaps.create({ ...body, ...check });
   });
   protected readonly question = computed(() => [this.pair(), this.rateType(), this.amount()].join());
   protected readonly known = computed(() => this.knownOutage() ?? this.knownShortage());

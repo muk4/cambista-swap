@@ -56,13 +56,7 @@ export class ExampleForm {
   protected readonly create = computed<CreateSwap>(() => {
     const rateType = this.rateType();
 
-    return (token) =>
-      this.swaps.createExample(
-        Object.fromEntries([
-          ["rate_type", rateType],
-          ["turnstile_token", token],
-        ]) as NewExample,
-      );
+    return (check) => this.swaps.createExample({ ...(Object.fromEntries([["rate_type", rateType]]) as Pick<NewExample, "rate_type">), ...check });
   });
   protected readonly known = computed(() => this.knownOutage() ?? this.knownShortage());
 

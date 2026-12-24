@@ -2,19 +2,19 @@ import { HttpErrorResponse } from "@angular/common/http";
 import { Component, computed, DestroyRef, inject, input, linkedSignal, output, signal, viewChild } from "@angular/core";
 import { takeUntilDestroyed, toObservable } from "@angular/core/rxjs-interop";
 import { Router } from "@angular/router";
-import { filter, type Observable } from "rxjs";
+import { defaultIfEmpty, filter, type Observable } from "rxjs";
 import type { components } from "../api/schema";
 import { RateLimit } from "../rate-limit";
 import { ServerStatus } from "../server-status";
 import type { Swap } from "../swaps";
 import { Texts } from "../texts/texts";
-import { afterBotCheck } from "../turnstile/after-bot-check";
+import { afterBotCheck, type BotCheck } from "../turnstile/after-bot-check";
 import { Turnstile } from "../turnstile/turnstile";
 import type { AssetCode } from "./quotes";
 import { type Refusal, refusalFrom, refusalText } from "./refusal";
 
 type ErrorBody = components["schemas"]["ErrorBody"];
-export type CreateSwap = (turnstileToken: string) => Observable<Swap>;
+export type CreateSwap = (check: BotCheck) => Observable<Swap>;
 
 @Component({
   selector: "app-send-swap",
@@ -55,8 +55,8 @@ export class SendSwap {
     const create = this.create();
 
     this.sending.set(true);
-    afterBotCheck(this.turnstile(), this.creations.pipe(filter((current) => current !== create)), create)
-      .pipe(takeUntilDestroyed(this.destroyed))
+    afterBotCheck(this.turnstile(), create, this.creations.pipe(filter((current) => current !== create)))
+      .pipe(defaultIfEmpty(null), takeUntilDestroyed(this.destroyed))
       .subscribe({
         next: (swap) => (swap ? this.router.navigate(["/swap", swap.id]) : this.sending.set(false)),
         error: (error: unknown) => this.refused(error instanceof HttpErrorResponse ? error.error : error),
