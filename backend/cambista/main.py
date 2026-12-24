@@ -120,6 +120,7 @@ def create_app(
             yield
         finally:
             await loops.stop(config.database_connect_timeout_seconds)
+            await wallets.stop(config.database_connect_timeout_seconds)
             await migrations.stop(config.database_connect_timeout_seconds)
             await database.close()
 

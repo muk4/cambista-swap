@@ -8,7 +8,7 @@ import pytest
 from database_session import session
 from interfering_network import InterferingNetwork, provider_down
 from meeting import IS_ANOTHER_SESSION_WAITING_FOR_THIS_ONE, meeting
-from serving import outside_world
+from serving import eventually, outside_world
 from swapping import SOL_TO_ETH, create, refusal, swapping, told
 
 from cambista.config import OFFER, Config
@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
     from httpx import AsyncClient
+    from interfering_network import Interference
     from stage import Copy, Stage
 
     from cambista.chains.base import ChainAdapter
@@ -25,6 +26,9 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.anyio
 
 MARGIN_SECONDS = Config(database_url="").settled_payout_margin_seconds
+IMPATIENT = Config(database_url="", shown_balance_wait_seconds=0.05)
+PATIENT = Config(database_url="", shown_balance_wait_seconds=3600)
+PATIENT_WITH_ONE_CONNECTION = replace(PATIENT, database_max_connections=1)
 OUT_OF_SOL = refusal(503, "NO_LIQUIDITY", asset="SOL")
 TOO_MANY = refusal(503, "SWAP_LIMIT")
 FINAL = ["completed", "expired", "refunded", "failed"]
@@ -56,6 +60,17 @@ async def quoted(stage: Stage, client: AsyncClient | None = None, **asked: str) 
     params = {"deposit_asset": "ETH", "payout_asset": "SOL", "rate_type": "floating", **asked}
 
     return (await (client or stage.client).get("/quote", params=params)).json()
+
+
+async def is_maximum(stage: Stage, client: AsyncClient, maximum: str) -> bool:
+    return (await quoted(stage, client))["maximum"] == maximum
+
+
+def wait_for(event: asyncio.Event) -> Interference:
+    async def wait() -> None:
+        await event.wait()
+
+    return wait
 
 
 async def free_after_a_minute(stage: Stage) -> object:
@@ -158,7 +173,7 @@ async def test_swaps_in_opposite_directions_at_once_do_not_block_each_other_for_
 
 
 async def test_no_lock_and_no_connection_is_held_while_the_balance_is_read(stage: Stage) -> None:
-    async with server_and_network(stage, Config(database_url="", database_max_connections=1)) as (client, network):
+    async with server_and_network(stage, PATIENT_WITH_ONE_CONNECTION) as (client, network):
 
         async def use_everything() -> None:
             async with session(stage.database_url) as other, other.transaction():
@@ -228,6 +243,83 @@ async def test_a_network_that_does_not_answer_about_the_balance_is_given_up_on(s
         async with asyncio.timeout(5):
             assert (await quoted(stage, client))["maximum"] == "0.03125"
             assert told(await create(client)) == refusal(503, "PROVIDER_DOWN", asset="SOL")
+
+
+async def test_a_failed_read_keeps_the_last_known_balance_and_what_was_reserved_since_is_still_taken_off(stage: Stage) -> None:
+    fund(stage, "0.4")
+
+    async with server_and_network(stage) as (client, network):
+        assert (await quoted(stage, client))["maximum"] == "0.01855"
+        network.before["balance"] = provider_down
+        await stage.create()
+        network.calls.clear()
+
+        for minute in range(1, 4):
+            stage.clock.advance(60)
+            shown = [await quoted(stage, client, amount="0.01") for _ in range(3)]
+            assert [(quote["maximum"], quote["shortage"]) for quote in shown] == [("0.008556", {"asset": "SOL", "maximum": "0.008556"})] * 3
+            assert network.calls == ["balance"] * minute
+
+
+async def test_a_slow_read_holds_no_quote_for_long_and_its_answer_is_shown_once_it_comes(stage: Stage) -> None:
+    fund(stage, "0.4")
+    answers = asyncio.Event()
+
+    async with server_and_network(stage, IMPATIENT) as (client, network):
+        await eventually(lambda: is_maximum(stage, client, "0.01855"))
+        network.before["balance"] = wait_for(answers)
+        network.calls.clear()
+        fund(stage, "0.3")
+        stage.clock.advance(60)
+
+        async with asyncio.timeout(5):
+            assert [(await quoted(stage, client))["maximum"] for _ in range(3)] == ["0.01855"] * 3
+
+        answers.set()
+        await eventually(lambda: is_maximum(stage, client, "0.01391"))
+        assert network.calls == ["balance"]
+
+
+async def test_while_one_quote_refreshes_the_balance_the_others_get_the_last_known_one_at_once(stage: Stage) -> None:
+    fund(stage, "0.4")
+    answers = asyncio.Event()
+
+    async with server_and_network(stage, PATIENT) as (client, network):
+        network.before["balance"] = wait_for(answers)
+        network.calls.clear()
+        fund(stage, "0.3")
+        stage.clock.advance(60)
+        refreshing = asyncio.create_task(quoted(stage, client))
+        await eventually(lambda: asyncio.sleep(0, network.calls == ["balance"]))
+
+        async with asyncio.timeout(5):
+            others = await asyncio.gather(*(quoted(stage, client) for _ in range(5)))
+
+        assert not refreshing.done()
+        assert [quote["maximum"] for quote in others] == ["0.01855"] * 5
+
+        answers.set()
+        assert (await refreshing)["maximum"] == "0.01391"
+        assert network.calls == ["balance"]
+
+
+async def test_a_balance_that_was_never_read_holds_no_quote_for_long_and_the_read_ends_with_the_server(stage: Stage) -> None:
+    network = InterferingNetwork(stage.networks["SOL"])
+    ended: list[str] = []
+
+    async def hang() -> None:
+        try:
+            await asyncio.sleep(3600)
+        finally:
+            ended.append("balance")
+
+    network.before["balance"] = hang
+
+    async with asyncio.timeout(15), server(stage, IMPATIENT, SOL=network) as client:
+        assert [(await quoted(stage, client))["maximum"] for _ in range(3)] == ["0.03125"] * 3
+        assert (network.calls, ended) == (["balance"], [])
+
+    assert ended == ["balance"]
 
 
 async def free_eth(stage: Stage) -> object:

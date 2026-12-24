@@ -1,6 +1,6 @@
 import asyncio
+import contextlib
 import logging
-from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
@@ -17,19 +17,14 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-@dataclass(frozen=True)
-class _Shown:
-    wallet: Wallet | None
-    asked_at: datetime
-
-
 class Wallets:
     def __init__(self, config: Config, networks: Mapping[str, ChainAdapter], clock: Callable[[], datetime]) -> None:
         self._config = config
         self._networks = networks
         self._clock = clock
-        self._shown: dict[str, _Shown] = {}
-        self._one_at_a_time = {asset: asyncio.Lock() for asset in networks}
+        self._known: dict[str, Wallet] = {}
+        self._refreshed_at: dict[str, datetime] = {}
+        self._refreshes: dict[str, asyncio.Task[None]] = {}
 
     def network(self, asset: str) -> ChainAdapter:
         network = self._networks.get(asset)
@@ -57,18 +52,34 @@ class Wallets:
         if asset not in self._networks:
             return None
 
-        async with self._one_at_a_time[asset]:
-            shown = self._shown.get(asset)
-            now = self._clock()
+        starts_a_refresh = not self._is_refreshing(asset) and self._is_outdated(asset)
 
-            if shown is None or (now - shown.asked_at).total_seconds() >= self._config.shown_balance_max_age_seconds:
-                shown = _Shown(await self._ask_or_do_without(asset), now)
-                self._shown[asset] = shown
+        if starts_a_refresh:
+            self._refreshed_at[asset] = self._clock()
+            self._refreshes[asset] = asyncio.create_task(self._refresh(asset))
 
-        return shown.wallet
+        if starts_a_refresh or (asset not in self._known and self._is_refreshing(asset)):
+            await asyncio.wait({self._refreshes[asset]}, timeout=self._config.shown_balance_wait_seconds)
 
-    async def _ask_or_do_without(self, asset: str) -> Wallet | None:
-        try:
-            return await self.ask(asset)
-        except ProviderDownError:
-            return None
+        return self._known.get(asset)
+
+    async def stop(self, wait_seconds: float) -> None:
+        refreshes = [refresh for refresh in self._refreshes.values() if not refresh.done()]
+
+        for refresh in refreshes:
+            refresh.cancel()
+
+        if refreshes:
+            await asyncio.wait(refreshes, timeout=wait_seconds)
+
+    def _is_refreshing(self, asset: str) -> bool:
+        return asset in self._refreshes and not self._refreshes[asset].done()
+
+    def _is_outdated(self, asset: str) -> bool:
+        refreshed_at = self._refreshed_at.get(asset)
+
+        return refreshed_at is None or (self._clock() - refreshed_at).total_seconds() >= self._config.shown_balance_max_age_seconds
+
+    async def _refresh(self, asset: str) -> None:
+        with contextlib.suppress(ProviderDownError):
+            self._known[asset] = await self.ask(asset)
