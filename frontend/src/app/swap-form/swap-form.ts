@@ -11,6 +11,7 @@ import { ServerNotice } from "../server-notice/server-notice";
 import { Texts } from "../texts/texts";
 import type { Limits } from "./limits";
 import { type Answer, type AssetCode, type Question, Quotes, type RateType } from "./quotes";
+import { ReturnLink } from "./return-link";
 import { SwapOrder } from "./swap-order";
 
 interface Suggestion {
@@ -37,7 +38,7 @@ function pairOf(deposit: AssetCode, payout: AssetCode): string {
 
 @Component({
   selector: "app-swap-form",
-  imports: [FormsModule, InputText, SelectButton, ServerNotice, SwapOrder],
+  imports: [FormsModule, InputText, ReturnLink, SelectButton, ServerNotice, SwapOrder],
   templateUrl: "./swap-form.html",
   styleUrls: ["./fields.css", "./swap-form.css"],
 })

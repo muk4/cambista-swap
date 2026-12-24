@@ -46,6 +46,14 @@ p {
   color: var(--caution);
 }
 
+.completed app-explorer-link {
+  color: var(--action);
+}
+
+.refunded app-explorer-link {
+  color: var(--caution);
+}
+
 .failed {
   border-color: var(--bad-edge);
   background: var(--bad-surface);

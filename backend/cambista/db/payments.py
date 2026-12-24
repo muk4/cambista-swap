@@ -69,6 +69,7 @@ class MainPayment:
     kind: PaymentKind
     sent_amount: Decimal | None
     confirmations: int
+    confirmed_tx_hash: str | None
 
 
 def _payment(record: Record) -> Payment:
@@ -238,11 +239,16 @@ async def save_given_up_state(connection: PoolConnectionProxy, payment_id: int, 
 async def read_main_payment(connection: PoolConnectionProxy, swap_id: UUID) -> MainPayment | None:
     record = await connection.fetchrow(
         """
-        SELECT payments.kind, payment_txs.amount, coalesce(payment_txs.confirmations, 0) AS confirmations
+        SELECT payments.kind, payment_txs.amount, coalesce(payment_txs.confirmations, 0) AS confirmations,
+            CASE WHEN payments.status = $2 THEN payment_txs.tx_hash END AS confirmed_tx_hash
         FROM payments JOIN deposits ON deposits.id = payments.deposit_id LEFT JOIN payment_txs ON payment_txs.payment_id = payments.id
         WHERE deposits.swap_id = $1 AND deposits.is_main
         """,
         swap_id,
+        PaymentStatus.CONFIRMED,
     )
 
-    return None if record is None else MainPayment(PaymentKind(record["kind"]), record["amount"], record["confirmations"])
+    if record is None:
+        return None
+
+    return MainPayment(PaymentKind(record["kind"]), record["amount"], record["confirmations"], record["confirmed_tx_hash"])

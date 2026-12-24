@@ -8,3 +8,4 @@ class Asset:
     chain: str
     network: str
     confirmations: int
+    explorer: str

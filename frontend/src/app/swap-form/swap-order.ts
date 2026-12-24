@@ -64,7 +64,7 @@ function refusalFrom(body: Partial<ErrorBody> | null): Refusal {
   selector: "app-swap-order",
   imports: [Turnstile],
   templateUrl: "./swap-order.html",
-  styleUrls: ["./fields.css", "./swap-order.css"],
+  styleUrls: ["./fields.css", "../address-field.css", "./swap-order.css"],
 })
 export class SwapOrder {
   private readonly swaps = inject(Swaps);

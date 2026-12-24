@@ -1,5 +1,6 @@
 import { HttpTestingController, type TestRequest } from "@angular/common/http/testing";
 import { TestBed } from "@angular/core/testing";
+import { Router } from "@angular/router";
 import type { components } from "../app/api/schema";
 import { config } from "../app/config";
 import { type OpenApp, openApp } from "./open-app";
@@ -30,6 +31,7 @@ export function swapBody(changes: Partial<Swap> = {}): Swap {
       ["deposit_address", "0x66f796bdf4514358ee21cBe26BC296fF0A361f7b"],
       ["seconds_left", 7092],
       ["refund_until", null],
+      ["payment_tx_hash", null],
     ]) as Swap),
     ...changes,
   };
@@ -56,6 +58,7 @@ export interface SwapPageUnderTest extends OpenApp {
   texts(selector: string): string[];
   lines(): string[];
   stepsDone(): string[];
+  url(): string;
   request(path: string): Promise<TestRequest>;
   requested(path: string): TestRequest[];
   answer(swap?: Swap, events?: SwapEvent[], after?: number): Promise<void>;
@@ -105,6 +108,7 @@ export async function openSwap(browserLanguage: string): Promise<SwapPageUnderTe
     texts,
     lines: () => lines("app-event-log li"),
     stepsDone: () => stepsDone(app.page),
+    url: () => TestBed.inject(Router).url,
     ...answering(app),
   };
 }
