@@ -34,6 +34,7 @@ from cambista.domain.flow import (
     stop_returning_deposits,
 )
 from cambista.domain.swap import FURTHER_REFUND_STATUSES, UNSETTLED_STATUSES, SwapStatus
+from cambista.services.network_context import NO_ANSWER
 from cambista.services.swap_addresses import SwapAddresses
 
 if TYPE_CHECKING:
@@ -43,11 +44,12 @@ if TYPE_CHECKING:
 
     from asyncpg.pool import PoolConnectionProxy
 
-    from cambista.chains.base import Deposit
+    from cambista.chains.base import Cursor, Deposit, Reading
     from cambista.db.deposits import SavedDeposit
     from cambista.domain.deposit_limits import DepositLimits
     from cambista.domain.swap import Swap
     from cambista.services.network_context import NetworkContext
+    from cambista.services.outages import Outages
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +64,7 @@ def known_gone_since(deposit: SavedDeposit) -> datetime | None:
 class FinishedRead:
     started_at: datetime
     is_complete: bool
+    is_current: bool
 
 
 @dataclass(frozen=True)
@@ -101,13 +104,18 @@ class Answers:
 
 
 class Deposits:
-    def __init__(self, context: NetworkContext, watch_window: timedelta, limits: DepositLimits) -> None:
+    def __init__(self, context: NetworkContext, watch_window: timedelta, limits: DepositLimits, outages: Outages) -> None:
         self._context = context
         self._watch_window = watch_window
         self._limits = limits
+        self._outages = outages
 
     async def run_once(self) -> None:
         read = await self._find()
+
+        if not read.is_current:
+            return
+
         lost_before = read.started_at - timedelta(seconds=self._limits.lost_check_seconds)
         deposits_of: defaultdict[UUID, list[SavedDeposit]] = defaultdict(list)
 
@@ -131,7 +139,7 @@ class Deposits:
             await set_missing_watch_deadlines(connection, self._context.asset, read_started + self._watch_window)
             watched = await read_watched_addresses(connection, self._context.asset)
 
-        reading = await self._context.answer(self._context.network.find_deposits(SwapAddresses(self._context, watched.keys()), cursor))
+        reading = await self._read(watched.keys(), cursor)
 
         found: defaultdict[UUID, list[Deposit]] = defaultdict(list)
 
@@ -155,7 +163,22 @@ class Deposits:
             if reading.is_complete:
                 await self._close_overdue(connection, watched.values(), read_started)
 
-        return FinishedRead(read_started, reading.is_complete)
+            if reading.is_current:
+                await self._outages.end(connection, self._context.asset)
+
+        return FinishedRead(read_started, reading.is_complete, is_current=reading.is_current is not False)
+
+    async def _read(self, addresses: Collection[str], cursor: Cursor | None) -> Reading:
+        try:
+            reading = await self._context.answer(self._context.network.find_deposits(SwapAddresses(self._context, addresses), cursor))
+        except NO_ANSWER:
+            await self._outages.note_silence(self._context.asset)
+            raise
+
+        if reading.is_current is False:
+            await self._outages.note_silence(self._context.asset)
+
+        return reading
 
     async def _accept(self, connection: PoolConnectionProxy, swap_id: UUID, deposits: Sequence[Deposit]) -> None:
         swap = await lock_swap(connection, swap_id)

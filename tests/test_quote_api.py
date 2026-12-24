@@ -55,6 +55,7 @@ async def test_the_quote_starts_with_about_8_dollars(database_url: str) -> None:
         "minimum_usd": "2",
         "maximum_usd": "50",
         "shortage": None,
+        "down_network": None,
     }
 
 
