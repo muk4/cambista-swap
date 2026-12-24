@@ -41,7 +41,7 @@ class DepositReader:
 
     async def read(self, addresses: WatchedAddresses, cursor: Cursor | None) -> Reading:
         if cursor is not None and not addresses:
-            return Reading([], cursor, is_complete=True)
+            return Reading([], SavedProgress(SavedProgress.read(cursor).slot).cursor, is_complete=True)
 
         deadline = asyncio.get_running_loop().time() + self._config.call_seconds
 

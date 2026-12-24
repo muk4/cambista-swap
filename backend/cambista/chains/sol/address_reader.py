@@ -138,8 +138,7 @@ class AddressReader:
 
         if goal.signature in self._history.payments:
             self.progress = replace(self.progress, payments=(*self.progress.payments, goal.signature))
-
-        if 0 < change < self._large:
+        elif 0 < change < self._large:
             self.progress = replace(self.progress, small_transfers=self.progress.small_transfers + 1)
 
         if self._is_flooded and not was_flooded:

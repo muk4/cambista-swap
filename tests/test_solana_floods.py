@@ -14,7 +14,7 @@ from scripted_reader import started_reader
 from cambista.chains.sol.lamports import from_lamports, to_lamports
 from cambista.chains.sol.provider import SolanaProvider
 from cambista.chains.sol.saved_progress import AddressProgress, Mark, SavedProgress
-from cambista.config import SOLANA
+from cambista.config import DEPOSIT_LIMITS, SOLANA
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, AsyncIterator
@@ -216,7 +216,9 @@ async def test_a_payment_out_of_a_flooded_address_hides_no_deposit_of_the_same_a
 
 
 @pytest.mark.parametrize("more", [0, LARGE - 100_000, LARGE])
-@pytest.mark.parametrize(("small", "mentions"), [(0, 0), (0, 5), (0, 300), (9, 0), (10, 0), (10, 300)])
+@pytest.mark.parametrize(
+    ("small", "mentions"), [(0, 0), (0, 5), (0, 300), (SOLANA.small_transfers - 1, 0), (SOLANA.small_transfers, 0), (SOLANA.small_transfers, 300)]
+)
 async def test_the_same_amount_sent_again_after_a_refund_is_found_by_a_reader_that_saw_nothing_else(
     watching: Watching, small: int, mentions: int, more: int
 ) -> None:
@@ -323,6 +325,50 @@ async def test_a_refund_that_failed_in_a_block_is_seen_too(watching: Watching) -
 
     assert await watching.requests_for("address") == Counter({"getMultipleAccounts": 1})
     assert watching.found_at("address")[1:] == [later]
+
+
+def test_an_address_is_searched_for_every_deposit_that_counts_for_its_swap() -> None:
+    counted = 1 + DEPOSIT_LIMITS.further_deposits
+
+    assert SOLANA.small_transfers >= counted
+    assert SOLANA.deposits_for_address > counted
+
+
+@pytest.mark.parametrize("lamports", [LARGE - 1, LARGE])
+@pytest.mark.parametrize("together", [1, 1 + DEPOSIT_LIMITS.further_deposits])
+async def test_every_deposit_that_counts_is_found_also_when_the_earlier_ones_were_returned(watching: Watching, lamports: int, together: int) -> None:
+    deposits: list[str] = []
+
+    while len(deposits) <= DEPOSIT_LIMITS.further_deposits:
+        found = [watching.ledger.move("address", lamports) for _ in range(together)]
+        await watching.read_to_the_end("address")
+        deposits += found
+
+        for _ in found:
+            watching.refund("address", lamports)
+
+        watching.ledger.flood("address", 7, lamports=0)
+        await watching.read_to_the_end("address")
+
+    assert watching.found_at("address") == deposits
+
+
+async def test_an_address_that_is_not_watched_any_more_leaves_the_cursor_and_holds_nothing_back(watching: Watching) -> None:
+    watching.ledger.flood("flooded", 9000, lamports=LARGE)
+    honest = watching.ledger.move("honest", HONEST)
+    assert not (await watching.read("flooded", "honest")).is_complete
+    assert set(SavedProgress.read(watching.cursor).addresses) == {"flooded", "honest"}
+
+    assert await watching.requests_for("honest") == Counter({"getMultipleAccounts": 1})
+    assert (watching.is_complete, watching.found_at("honest")) == (True, [honest])
+    assert set(SavedProgress.read(watching.cursor).addresses) == {"honest"}
+
+    assert await watching.requests_for() == Counter()
+    assert (watching.is_complete, SavedProgress.read(watching.cursor).addresses) == (True, {})
+
+    later = watching.ledger.move("new", HONEST)
+    assert (await watching.read("new")).is_complete
+    assert watching.found_at("new") == [later]
 
 
 async def test_large_deposits_and_mentions_do_not_make_small_ones_overlooked(watching: Watching) -> None:

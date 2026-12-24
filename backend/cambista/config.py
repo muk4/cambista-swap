@@ -77,7 +77,7 @@ class SolanaConfig:
     histories_at_once: int = 5
     signatures_at_once: int = 1000
     transactions_one_by_one: int = 5
-    small_transfers: int = 10
+    small_transfers: int = 11
     large_transfer: Decimal = Decimal("0.001")
     deposits_for_address: int = 20
     address_seconds: float = 4

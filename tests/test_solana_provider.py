@@ -613,7 +613,7 @@ async def test_a_read_is_complete_when_every_balance_is_explained(provider: Scri
 
     provider.answers["getMultipleAccounts"] = watched(SLOT + 1, 0, 10)
     assert (await deposits.read(unpaid(DEPOSIT_ADDRESS, SENDER), reading.cursor)).is_complete
-    assert (await deposits.read(unpaid(), reading.cursor)) == Reading([], reading.cursor, is_complete=True)
+    assert (await deposits.read(unpaid(), reading.cursor)) == Reading([], SavedProgress(SLOT).cursor, is_complete=True)
 
 
 @pytest.mark.parametrize(

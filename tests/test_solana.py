@@ -57,6 +57,7 @@ pytestmark = [pytest.mark.anyio, pytest.mark.local_only]
 
 AMOUNT = Decimal("0.01")
 ONE_LAMPORT = Decimal("0.000000001")
+NOTHING = Decimal(0)
 BLOCKHASH_LIFE_SECONDS = 180
 REFUSING_RECEIVERS = {
     "system program": "11111111111111111111111111111111",
@@ -115,8 +116,8 @@ async def sent(network: LocalSolana, order: Transfer) -> Decimal:
     return tx.amount
 
 
-def send_together(network: LocalSolana, address: str, transfers: int) -> list[str]:
-    instructions = [[set_compute_unit_limit(1000 + number), move(network.somebody, address, ONE_LAMPORT)] for number in range(transfers)]
+def send_together(network: LocalSolana, address: str, transfers: int, amount: Decimal = ONE_LAMPORT) -> list[str]:
+    instructions = [[set_compute_unit_limit(1000 + number), move(network.somebody, address, amount)] for number in range(transfers)]
     signed = [bytes(network.control.sign(both, [network.somebody])) for both in instructions]
     settings = {"encoding": "base64", "skipPreflight": True}
     questions = [("sendTransaction", (b64encode(tx).decode(), settings)) for tx in signed]
@@ -124,8 +125,8 @@ def send_together(network: LocalSolana, address: str, transfers: int) -> list[st
     return [signature for some in batched(questions, 50, strict=False) for signature in network.control.ask_all([*some])]
 
 
-def flood(network: LocalSolana, address: str, transfers: int = 300) -> None:
-    signatures = send_together(network, address, transfers)
+def flood(network: LocalSolana, address: str, transfers: int = 300, amount: Decimal = ONE_LAMPORT) -> None:
+    signatures = send_together(network, address, transfers, amount)
     network.control.wait_for(signatures[-1:])
     slots = [row["slot"] for row in network.control.ask("getSignaturesForAddress", address, FINALIZED)]
     assert len(slots) > transfers
@@ -557,36 +558,72 @@ async def test_the_same_amount_sent_again_while_its_refund_goes_out_goes_back_to
 
     async with stage.copy() as copy:
         await stage.finish(copy)
-        flood(network, swap["deposit_address"], 150)
+        flood(network, swap["deposit_address"], 150, NOTHING)
         paid(network, swap["deposit_address"])
         await stage.finish(copy)
         paid(network, swap["deposit_address"])
         await copy.find_deposits("SOL")
         await copy.pay_out("SOL")
         network.mine()
-        flood(network, swap["deposit_address"], 150)
+        flood(network, swap["deposit_address"], 150, NOTHING)
         paid(network, swap["deposit_address"])
 
     async with stage.copy() as restarted:
         await stage.finish(restarted, passes=6)
 
-    large = [amount for amount in stage.refunded(swap) if Decimal(amount) > AMOUNT / 2]
-    assert len(large) == 3
+    assert stage.refunded(swap) == [format((AMOUNT - network.fee).normalize(), "f")] * 3
 
 
-async def test_a_second_deposit_in_the_middle_of_a_flood_still_goes_back(stage: Stage, network: LocalSolana) -> None:
+async def test_a_flood_of_deposits_gives_ten_refunds_one_payout_and_one_notice(stage: Stage, network: LocalSolana) -> None:
+    flooded, honest = await stage.create(**SOL_TO_ETH), await stage.create(**SOL_TO_ETH)
+    stage.deposit(flooded)
+    network.mine()
+
+    amounts = [AMOUNT + number * ONE_LAMPORT for number in range(14)]
+
+    for amount in amounts:
+        network.pay(flooded["deposit_address"], amount)
+
+    network.mine()
+    flood(network, flooded["deposit_address"])
+    stage.deposit(honest)
+    network.mine()
+
+    async with stage.copy() as copy:
+        await copy.find_deposits("SOL")
+        assert await stage.status(honest) == "paying_out"
+
+        await stage.finish(copy)
+        assert (await stage.status(honest), await stage.status(flooded)) == ("completed", "completed")
+        assert len(await stage.tx_hashes()) < 12
+
+        await stage.finish(copy, passes=12)
+
+    assert (stage.paid_out(flooded), stage.paid_out(honest)) == ([honest["payout_amount"]] * 2, [honest["payout_amount"]] * 2)
+    refunds = await stage.column("SELECT amount FROM payments WHERE kind = 'refund' AND status = 'confirmed'")
+    returned = {Decimal(str(amount)) for amount in refunds}
+    assert (len(stage.refunded(flooded)), len(returned), returned <= set(amounts)) == (10, 10, True)
+    assert (await stage.log(flooded)).count("error deposit_limit") == 1
+    assert [(await stage.read(swap))["leaves_further_deposits"] for swap in (flooded, honest)] == [True, False]
+    assert (len(await stage.tx_hashes()), await stage.column("SELECT count(*) FROM deposits")) == (12, [12])
+    assert network.held(flooded["deposit_address"]) == Decimal(flooded["deposit_amount"]) + sum(amounts) - sum(returned) + 300 * ONE_LAMPORT
+
+    [cursor] = await stage.column("SELECT watch_cursor FROM chain_state WHERE asset = 'SOL'")
+    assert (flooded["deposit_address"] in str(cursor), honest["deposit_address"] in str(cursor)) == (False, True)
+
+
+async def test_a_second_deposit_among_transactions_that_only_mention_the_address_goes_back(stage: Stage, network: LocalSolana) -> None:
     async with stage.copy() as copy:
         swap = await stage.create(**SOL_TO_ETH)
         stage.deposit(swap)
         await stage.finish(copy)
-        flood(network, swap["deposit_address"], 150)
+        flood(network, swap["deposit_address"], 150, NOTHING)
         paid(network, swap["deposit_address"], AMOUNT)
-        flood(network, swap["deposit_address"], 150)
+        flood(network, swap["deposit_address"], 150, NOTHING)
         await stage.finish(copy, passes=8)
 
     assert (await stage.status(swap), stage.refunded(swap)) == ("completed", [format((AMOUNT - network.fee).normalize(), "f")])
-    assert (await stage.log(swap)).count("error below_fee") == SOLANA.small_transfers
-    assert await stage.column("SELECT count(*) FROM deposits") == [SOLANA.small_transfers + 2]
+    assert await stage.column("SELECT count(*) FROM deposits") == [2]
 
 
 async def test_a_refund_takes_along_what_arrived_a_moment_before_it_was_signed(network: LocalSolana) -> None:
