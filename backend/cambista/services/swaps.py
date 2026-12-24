@@ -109,18 +109,13 @@ class Swaps:
 
         received = main_deposit.deposit.amount
 
-        if payment is None:
-            confirmations = self._confirmations(main_deposit.state.confirmations, swap.deposit_asset)
-            refund = Refund(received, None) if swap.status is SwapStatus.REFUNDING else None
+        if payment is not None and payment.kind is PaymentKind.PAYOUT:
+            return replace(view, received_amount=received, confirmations=self._confirmations(payment.confirmations, swap.payout_asset))
 
-            return replace(view, refund=refund, confirmations=confirmations)
+        count, sent = (main_deposit.state.confirmations, None) if payment is None else (payment.confirmations, payment.sent_amount)
+        refund = Refund(received, sent) if payment is not None or swap.status is SwapStatus.REFUNDING else None
 
-        if payment.kind is PaymentKind.REFUND:
-            confirmations = self._confirmations(payment.confirmations, swap.deposit_asset)
-
-            return replace(view, refund=Refund(received, payment.sent_amount), confirmations=confirmations)
-
-        return replace(view, received_amount=received, confirmations=self._confirmations(payment.confirmations, swap.payout_asset))
+        return replace(view, refund=refund, confirmations=self._confirmations(count, swap.deposit_asset))
 
     async def events(self, swap_id: str, after: int) -> list[Event]:
         async with self._database.connection() as connection:

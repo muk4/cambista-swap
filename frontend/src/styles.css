@@ -44,11 +44,6 @@ app-swap-form .p-togglebutton {
   text-underline-offset: 0.1875rem;
 }
 
-.text-link:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: 2px;
-}
-
 .message {
   margin: 1.5rem 0 0;
   padding: 0.875rem 0.9375rem;
@@ -79,6 +74,7 @@ app-swap-form .p-togglebutton {
   opacity: 0.6;
 }
 
+.text-link:focus-visible,
 .primary:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;

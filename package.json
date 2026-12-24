@@ -19,7 +19,7 @@
     "backend-gate:format": "uv run --no-sync --directory backend ruff format --check . ../tests",
     "backend-gate:types": "uv run --no-sync --directory backend pyright",
     "backend-gate:imports": "uv run --no-sync --directory backend lint-imports",
-    "backend-gate:tests": "uv run --no-sync --directory backend pytest",
+    "backend-gate:tests": "uv run --no-sync --directory backend pytest -n 4",
     "backend-gate:api-types": "node scripts/api/generate-types.mjs --check",
     "api:types": "node scripts/api/generate-types.mjs",
     "plugin:build": "node scripts/formatting/generate-blank-lines-plugin.mjs",
@@ -34,7 +34,7 @@
     "local:page": "npm start --workspace frontend",
     "fake-deposit": "uv run --locked --directory backend python -m cambista.tools.fake_deposit",
     "unstick": "uv run --locked --directory backend --env-file ../.env python -m cambista.tools.unstick",
-    "test:full": "uv run --locked --directory backend pytest --networks=local"
+    "test:full": "uv run --locked --directory backend pytest -n 4 --networks=local"
   },
   "engines": {
     "node": ">=24"

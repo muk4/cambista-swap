@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
 
 READY_TIMEOUT_SECONDS = 60
+LIFETIME_SECONDS = 3600
 
 
 def docker_command(*arguments: str) -> list[str]:
@@ -49,9 +50,9 @@ def wait_until(what: str, is_done: Callable[[], bool]) -> None:
 def container(image: str, command: str, port: int, options: Sequence[str] = ()) -> Generator[tuple[str, str]]:
     docker("info", "--format", "{{.ServerVersion}}")
     name = f"cambista-test-{uuid.uuid4().hex[:12]}"
-    ends_with_these_tests = f"{command} & cat > /dev/null"
+    ends_with_these_tests = ["-s", "KILL", str(LIFETIME_SECONDS), "sh", "-c", f"{command} & cat > /dev/null"]
     run = ["run", "--interactive", "--rm", "--name", name, "--publish", f"127.0.0.1::{port}", *options]
-    started = docker_command(*run, "--entrypoint", "sh", image, "-c", ends_with_these_tests)
+    started = docker_command(*run, "--entrypoint", "timeout", image, *ends_with_these_tests)
 
     with subprocess.Popen(started, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL) as process:  # noqa: S603 - fixed arguments, no outside input
         try:

@@ -1,6 +1,5 @@
 import asyncio
 import uuid
-from functools import partial
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -19,6 +18,8 @@ if TYPE_CHECKING:
 
 POSTGRES_IMAGE = "postgres:17-alpine"
 POSTGRES_PASSWORD = uuid.uuid4().hex
+POSTGRES_DATA = "/var/lib/postgresql/data"
+POSTGRES_DATA_LIMIT = "512m"
 LOCAL_MODE = "local"
 
 
@@ -46,7 +47,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
 @pytest.fixture(scope="session")
 def postgres_url() -> Iterator[str]:
-    options = ["--tmpfs", "/var/lib/postgresql/data", "--env", f"POSTGRES_PASSWORD={POSTGRES_PASSWORD}"]
+    options = ["--tmpfs", f"{POSTGRES_DATA}:size={POSTGRES_DATA_LIMIT}", "--env", f"POSTGRES_PASSWORD={POSTGRES_PASSWORD}"]
 
     with container(POSTGRES_IMAGE, "docker-entrypoint.sh postgres", 5432, options) as (name, address):
         probe = ("exec", name, "pg_isready", "--host", "127.0.0.1", "--username", "postgres")
@@ -60,26 +61,35 @@ def anyio_backend() -> str:
     return "asyncio"
 
 
-async def create_database(postgres_url: str) -> str:
-    name = f"test_{uuid.uuid4().hex}"
+async def _execute(postgres_url: str, statement: str) -> None:
     connection = await asyncpg.connect(postgres_url)
 
     try:
-        await connection.execute(f'CREATE DATABASE "{name}"')
+        await connection.execute(statement)
     finally:
         await connection.close()
 
-    return urlsplit(postgres_url)._replace(path=f"/{name}").geturl()
+
+@pytest.fixture
+async def new_database(postgres_url: str) -> AsyncIterator[Callable[[], Awaitable[str]]]:
+    names: list[str] = []
+
+    async def create() -> str:
+        name = f"test_{uuid.uuid4().hex}"
+        await _execute(postgres_url, f'CREATE DATABASE "{name}"')
+        names.append(name)
+
+        return urlsplit(postgres_url)._replace(path=f"/{name}").geturl()
+
+    yield create
+
+    for name in names:
+        await _execute(postgres_url, f'DROP DATABASE "{name}" WITH (FORCE)')
 
 
 @pytest.fixture
-async def database_url(postgres_url: str) -> str:
-    return await create_database(postgres_url)
-
-
-@pytest.fixture
-def new_database(postgres_url: str) -> Callable[[], Awaitable[str]]:
-    return partial(create_database, postgres_url)
+async def database_url(new_database: Callable[[], Awaitable[str]]) -> str:
+    return await new_database()
 
 
 @pytest.fixture(scope="session")

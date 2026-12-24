@@ -3,6 +3,7 @@ name = "cambista"
 version = "0.1.0"
 requires-python = ">=3.14,<3.15"
 dependencies = [
+    "aiohttp>=3.14.5",
     "asyncpg>=0.32.0",
     "eth-account>=0.14.0",
     "eth-hash[pycryptodome]>=0.8.0",
@@ -20,6 +21,7 @@ dev = [
     "import-linter>=2.18",
     "pyright>=1.1.414",
     "pytest>=9.2.0",
+    "pytest-xdist>=3.9.0",
     "ruff>=0.17.8",
 ]
 
@@ -41,7 +43,6 @@ type = "forbidden"
 source_modules = ["cambista.services"]
 forbidden_modules = ["cambista.api", "cambista.workers", "cambista.main", "cambista.tools", "cambista.chains.*", "cambista.prices.*", "cambista.bot_check.*"]
 ignored_imports = ["cambista.** -> cambista.chains.base", "cambista.** -> cambista.prices.base", "cambista.** -> cambista.bot_check.base"]
-unmatched_ignored_imports_alerting = "none"
 
 [[tool.importlinter.contracts]]
 name = "interfaces import no implementation"
@@ -67,7 +68,6 @@ type = "protected"
 protected_modules = ["cambista.chains.*"]
 allowed_importers = ["cambista.main"]
 ignored_imports = ["cambista.** -> cambista.chains.base"]
-unmatched_ignored_imports_alerting = "none"
 
 [tool.ruff]
 line-length = 150
