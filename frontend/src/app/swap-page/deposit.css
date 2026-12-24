@@ -1,0 +1,47 @@
+:host {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 2rem;
+  margin-top: 2.5rem;
+}
+
+app-copy-field {
+  padding: 0.875rem 0;
+  border-top: 1px solid var(--line);
+}
+
+dl {
+  min-width: 0;
+  margin: 0;
+}
+
+dt {
+  color: var(--faint-ink);
+  font-size: 0.875rem;
+}
+
+dd {
+  margin: 0.25rem 0 0;
+}
+
+.deposit-amount dd {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.deposit-address dd {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 0.875rem;
+  word-break: break-all;
+}
+
+app-explorer-link {
+  color: var(--action);
+}
+
+@media (max-width: 30rem) {
+  :host {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

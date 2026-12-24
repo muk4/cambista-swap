@@ -2,16 +2,11 @@
   display: block;
 }
 
-.save {
+.row {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 1rem;
-}
-
-.save p {
-  margin: 0;
-  color: var(--body-ink);
 }
 
 button {
@@ -20,15 +15,6 @@ button {
   align-items: center;
   gap: 0.5rem;
   min-height: 2.75rem;
-  padding: 0 1.0625rem;
-  border: 1px solid var(--edge);
-  border-radius: 0.375rem;
-  background: #fff;
-  color: var(--ink);
-  font: inherit;
-  font-size: 0.875rem;
-  font-weight: 600;
-  cursor: pointer;
 }
 
 svg {
@@ -36,13 +22,7 @@ svg {
   height: 1rem;
 }
 
-button:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: 2px;
-}
-
 .outcome {
-  min-height: 1.25rem;
   margin: 0.5rem 0 0;
   color: var(--muted-ink);
   font-size: 0.875rem;
@@ -50,7 +30,16 @@ button:focus-visible {
   text-align: right;
 }
 
-.outcome:last-child {
+.outcome:empty {
+  margin: 0;
+}
+
+:host(.reserved) .outcome {
+  min-height: 1.25rem;
+  margin-top: 0.5rem;
+}
+
+:host(.reserved) .outcome:last-child {
   margin-bottom: -1.75rem;
 }
 

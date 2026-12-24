@@ -1,0 +1,33 @@
+@let page = texts.current().swapPage;
+<div>
+  <app-copy-field
+    [value]="swap().deposit_amount"
+    [button]="page.copy"
+    [buttonName]="page.copyAmount"
+    [copied]="page.amountCopied"
+    [refused]="page.amountRefused"
+    [fieldName]="page.amount"
+  >
+    <dl class="deposit-amount">
+      <dt>{{ page.amount }}</dt>
+      <dd>{{ swap().deposit_amount }} {{ swap().deposit_asset }}</dd>
+    </dl>
+  </app-copy-field>
+  <app-copy-field
+    [value]="swap().deposit_address"
+    [button]="page.copy"
+    [buttonName]="page.copyAddress"
+    [copied]="page.addressCopied"
+    [refused]="page.addressRefused"
+    [fieldName]="page.address(network())"
+  >
+    <dl class="deposit-address">
+      <dt>{{ page.address(network()) }}</dt>
+      <dd>{{ swap().deposit_address }}</dd>
+    </dl>
+  </app-copy-field>
+  <app-explorer-link [asset]="swap().deposit_asset" page="address" [of]="swap().deposit_address">{{ page.seeAddress }}</app-explorer-link>
+</div>
+@if (link(); as content) {
+  <app-payment-code [content]="content" [name]="page.qrCodeName(swap().deposit_amount + ' ' + swap().deposit_asset, network())" />
+}

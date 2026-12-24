@@ -1,0 +1,52 @@
+:host {
+  display: block;
+}
+
+button {
+  display: none;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  min-height: 2.875rem;
+}
+
+.chevron {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+button[aria-expanded="true"] .chevron {
+  transform: rotate(180deg);
+}
+
+.panel {
+  width: 11rem;
+  border: 1px solid var(--line);
+  border-radius: 0.375rem;
+  overflow: hidden;
+}
+
+.picture {
+  display: block;
+  width: 100%;
+}
+
+@media (max-width: 30rem) {
+  :host {
+    margin-top: 1.5rem;
+  }
+
+  button {
+    display: flex;
+  }
+
+  .panel {
+    display: none;
+    width: min(100%, 16rem);
+    margin: 0.75rem auto 0;
+  }
+
+  .panel.open {
+    display: block;
+  }
+}
