@@ -5,6 +5,8 @@ from cambista.domain.fees import RateType
 from cambista.domain.swap import Swap, SwapReason, SwapStatus
 
 if TYPE_CHECKING:
+    from datetime import datetime
+    from decimal import Decimal
     from uuid import UUID
 
     from asyncpg import Connection, Record
@@ -12,15 +14,16 @@ if TYPE_CHECKING:
 
 WATCHED_STATUSES = [SwapStatus.WAITING_DEPOSIT, SwapStatus.CONFIRMING, SwapStatus.PAYING_OUT, SwapStatus.REFUNDING]
 COLUMNS = ", ".join(column.name for column in fields(Swap))
-PLACEHOLDERS = ", ".join(f"${number}" for number in range(1, len(fields(Swap)) + 1))
+PLACEHOLDERS = ", ".join(f"${number}" for number in range(3, len(fields(Swap)) + 3))
 
 
 async def next_deposit_index(connection: Connection | PoolConnectionProxy) -> int:
     return await connection.fetchval("SELECT nextval('deposit_indexes')")
 
 
-async def insert_swap(connection: Connection | PoolConnectionProxy, swap: Swap) -> None:
-    await connection.execute(f"INSERT INTO swaps ({COLUMNS}) VALUES ({PLACEHOLDERS})", *astuple(swap))  # noqa: S608 - column names from the class
+async def insert_swap(connection: Connection | PoolConnectionProxy, swap: Swap, reserved_amount: Decimal, created_at: datetime) -> None:
+    query = f"INSERT INTO swaps (reserved_amount, created_at, {COLUMNS}) VALUES ($1, $2, {PLACEHOLDERS})"  # noqa: S608 - column names from the class
+    await connection.execute(query, reserved_amount, created_at, *astuple(swap))
 
 
 def _swap(record: Record) -> Swap:

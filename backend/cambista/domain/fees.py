@@ -28,5 +28,10 @@ def payout_at_rate(deposit: Decimal, rate: Decimal, fee: Decimal, decimals: int)
     return round_down(DIVISION_RESIDUE_REMOVED.plus(amount), decimals)
 
 
+def deposit_for(payout: Decimal, rate: Decimal, fee: Decimal) -> Decimal:
+    with localcontext(EXACT):
+        return payout / (rate * (1 - fee))
+
+
 def payout_amount(deposit: Decimal, deposit_price: Decimal, payout_price: Decimal, fee: Decimal, decimals: int) -> Decimal:
     return payout_at_rate(deposit, exact_rate(deposit_price, payout_price), fee, decimals)

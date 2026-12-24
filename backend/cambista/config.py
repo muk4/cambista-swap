@@ -12,6 +12,8 @@ if TYPE_CHECKING:
 
 RENDER_CLIENT_ADDRESS_HEADER = "CF-Connecting-IP"
 
+MEMORY_WALLET_FUNDS = Decimal(100)
+
 OFFER = Offer(
     assets=(Asset("ETH", 18, "Ethereum", "Ethereum Sepolia", 6), Asset("SOL", 9, "Solana", "Solana devnet", 1)),
     fees={RateType.FLOATING: Decimal("0.03"), RateType.FIXED: Decimal("0.04")},
@@ -22,6 +24,9 @@ OFFER = Offer(
     limit_digits=4,
     amount_format=AmountFormat(whole_digits=20, fraction_digits=18),
     deposit_tolerance=Decimal("0.02"),
+    wallet_share=Decimal("0.9"),
+    daily_payout_usd=Decimal(500),
+    active_swaps=20,
 )
 
 
@@ -50,6 +55,9 @@ class Config:
     deposit_window_seconds: float = 7200
     network_loop_seconds: float = 5
     network_timeout_seconds: float = 10
+    shown_balance_max_age_seconds: float = 60
+    shown_balance_wait_seconds: float = 1
+    settled_payout_margin_seconds: float = 600
     workers_start_delay_seconds: float = 0
     memory_networks: bool = False
     memory_block_seconds: float = 3

@@ -19,7 +19,7 @@ from cambista.bot_check.turnstile import TurnstileCheck
 from cambista.chains.eth_address import is_eth_address
 from cambista.chains.memory import MemoryNetwork
 from cambista.chains.sol_address import is_sol_address
-from cambista.config import MEMORY_NETWORK_FEES, OFFER, Config, load_config
+from cambista.config import MEMORY_NETWORK_FEES, MEMORY_WALLET_FUNDS, OFFER, Config, load_config
 from cambista.db.database import MIGRATIONS_DIRECTORY, Database
 from cambista.prices.kraken import KrakenPrices
 from cambista.services.deposits import Deposits
@@ -30,6 +30,7 @@ from cambista.services.payments import Payments
 from cambista.services.prices import Prices
 from cambista.services.quotes import Quotes
 from cambista.services.swaps import Swaps
+from cambista.services.wallets import Wallets
 from cambista.workers.loops import Loop, Loops
 
 if TYPE_CHECKING:
@@ -54,7 +55,7 @@ def utc_now() -> datetime:
 
 def memory_networks() -> dict[str, MemoryNetwork]:
     return {
-        asset.code: MemoryNetwork(asset.code, ADDRESS_CHECKS[asset.code], asset.confirmations, MEMORY_NETWORK_FEES[asset.code])
+        asset.code: MemoryNetwork(asset.code, ADDRESS_CHECKS[asset.code], asset.confirmations, MEMORY_NETWORK_FEES[asset.code], MEMORY_WALLET_FUNDS)
         for asset in OFFER.assets
     }
 
@@ -108,7 +109,8 @@ def create_app(
     database = Database(config, migrations_directory)
     migrations = Migrations(database, config.migration_retry_seconds, stop_process)
     loops = Loops(background_loops(database, config, outside), migrations.wait_until_done, config.loop_restart_delay_seconds)
-    swaps = Swaps(database, config, outside.networks, outside.bot_check, outside.clock)
+    wallets = Wallets(config, outside.networks, outside.clock)
+    swaps = Swaps(database, config, wallets, outside.bot_check, outside.clock)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
@@ -121,6 +123,7 @@ def create_app(
             yield
         finally:
             await loops.stop(config.database_connect_timeout_seconds)
+            await wallets.stop(config.database_connect_timeout_seconds)
             await migrations.stop(config.database_connect_timeout_seconds)
             await database.close()
 
@@ -136,7 +139,7 @@ def create_app(
     app.add_middleware(CORSMiddleware, allow_origins=[config.frontend_origin], allow_methods=["GET", "POST"])
     add_error_handlers(app)
     app.include_router(health_router(Health(database, migrations, config.health_timeout_seconds)))
-    app.include_router(quote_router(Quotes(database, config.offer), config.offer))
+    app.include_router(quote_router(Quotes(database, config.offer, wallets, outside.clock), config.offer))
     app.include_router(swaps_router(swaps, config.offer, config.max_request_body_bytes))
 
     if payers := {asset: network.pay for asset, network in in_memory_networks(outside).items()}:
