@@ -49,7 +49,7 @@ if TYPE_CHECKING:
     from controlled_network import ControlledNetwork
     from lagging_solana import Snapshot
     from solders.instruction import Instruction
-    from stage import Stage
+    from stage import Copy, Stage
 
     from cambista.chains.base import Cursor, Reading
 
@@ -535,17 +535,21 @@ async def test_a_read_of_a_working_validator_is_complete_and_recent(network: Loc
     assert abs(time.time() - clock["unixTimestamp"]) < SOLANA.newest_slot_seconds / 2
 
 
-async def test_a_flood_of_one_address_holds_back_no_other_swap(stage: Stage, network: LocalSolana) -> None:
-    flooded, honest = await stage.create(**SOL_TO_ETH), await stage.create(**SOL_TO_ETH)
-    paid(network, flooded["deposit_address"], from_lamports(network.smallest_account))
+async def find_beside_a_flood(stage: Stage, network: LocalSolana, copy: Copy, flooded: dict[str, str], honest: dict[str, str]) -> None:
     flood(network, flooded["deposit_address"])
     stage.deposit(honest)
     network.mine()
+    await copy.find_deposits("SOL")
+
+    assert await stage.status(honest) == "paying_out"
+
+
+async def test_a_flood_of_one_address_holds_back_no_other_swap(stage: Stage, network: LocalSolana) -> None:
+    flooded, honest = await stage.create(**SOL_TO_ETH), await stage.create(**SOL_TO_ETH)
+    paid(network, flooded["deposit_address"], from_lamports(network.smallest_account))
 
     async with stage.copy() as copy:
-        await copy.find_deposits("SOL")
-        assert await stage.status(honest) == "paying_out"
-
+        await find_beside_a_flood(stage, network, copy, flooded, honest)
         await stage.finish(copy, passes=6)
 
     assert (await stage.status(honest), stage.paid_out(honest)) == ("completed", [honest["payout_amount"]])
@@ -585,14 +589,9 @@ async def test_a_flood_of_deposits_gives_ten_refunds_one_payout_and_one_notice(s
         network.pay(flooded["deposit_address"], amount)
 
     network.mine()
-    flood(network, flooded["deposit_address"])
-    stage.deposit(honest)
-    network.mine()
 
     async with stage.copy() as copy:
-        await copy.find_deposits("SOL")
-        assert await stage.status(honest) == "paying_out"
-
+        await find_beside_a_flood(stage, network, copy, flooded, honest)
         await stage.finish(copy)
         assert (await stage.status(honest), await stage.status(flooded)) == ("completed", "completed")
         assert len(await stage.tx_hashes()) < 12
