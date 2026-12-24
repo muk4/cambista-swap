@@ -1,4 +1,5 @@
 import asyncio
+import shutil
 from typing import TYPE_CHECKING
 
 import asyncpg
@@ -6,7 +7,7 @@ import pytest
 from database_session import first_column
 
 from cambista.config import Config
-from cambista.db.database import Database
+from cambista.db.database import MIGRATIONS_DIRECTORY, Database
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -55,6 +56,24 @@ async def test_a_failing_migration_leaves_the_schema_as_it_was(database_url: str
         await migrate_once(Config(database_url=database_url), tmp_path)
 
     assert await first_column(database_url, "SELECT tablename FROM pg_tables WHERE schemaname = 'public'") == []
+
+
+async def test_the_new_cursor_starts_where_the_old_copy_had_read_to(database_url: str, tmp_path: Path) -> None:
+    for migration in sorted(MIGRATIONS_DIRECTORY.glob("*.sql"))[:4]:
+        shutil.copy(migration, tmp_path)
+
+    config = Config(database_url=database_url)
+    await migrate_once(config, tmp_path)
+    old_copy = await asyncpg.connect(database_url)
+
+    try:
+        await old_copy.execute("UPDATE chain_state SET cursor = 'read-to-here' WHERE asset = 'ETH'")
+    finally:
+        await old_copy.close()
+
+    await migrate_once(config, MIGRATIONS_DIRECTORY)
+
+    assert await first_column(database_url, "SELECT watch_cursor FROM chain_state ORDER BY asset") == [None, "read-to-here", None]
 
 
 async def test_an_old_copy_starts_on_a_schema_from_a_newer_one(database_url: str, tmp_path: Path) -> None:

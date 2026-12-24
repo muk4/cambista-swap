@@ -16,9 +16,8 @@ from cambista.db.payments import (
 from cambista.db.steps import save_step
 from cambista.db.swaps import lock_swap
 from cambista.domain.events import ConfirmedTransfer, EventType, NewEvent, confirmations_event
-from cambista.domain.flow import complete_refund, complete_swap, fail_refund_below_fee
+from cambista.domain.flow import complete_refund, complete_swap, confirm_further_refund, fail_refund_below_fee, leave_further_deposit
 from cambista.domain.payment import PaymentKind, PaymentStatus
-from cambista.domain.swap import SwapStatus
 
 if TYPE_CHECKING:
     from asyncpg.pool import PoolConnectionProxy
@@ -31,7 +30,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-PAYING_STATUS = {PaymentKind.PAYOUT: SwapStatus.PAYING_OUT, PaymentKind.REFUND: SwapStatus.REFUNDING}
 SENT_EVENT = {PaymentKind.PAYOUT: EventType.PAYOUT_SENT, PaymentKind.REFUND: EventType.REFUND_SENT}
 CONFIRMED_TRANSFER = {PaymentKind.PAYOUT: ConfirmedTransfer.PAYOUT, PaymentKind.REFUND: ConfirmedTransfer.REFUND}
 COMPLETION = {PaymentKind.PAYOUT: complete_swap, PaymentKind.REFUND: complete_refund}
@@ -84,7 +82,8 @@ class Payments:
 
             if state.kind is TxKind.CONFIRMED:
                 await save_payment_status(connection, payment.id, PaymentStatus.CONFIRMED)
-                await save_step(connection, COMPLETION[payment.kind](self._context.offer, swap), self._context.clock())
+                completion = COMPLETION[payment.kind] if payment.is_main else confirm_further_refund
+                await save_step(connection, completion(self._context.offer, swap), self._context.clock())
             elif counted > known:
                 await add_event(connection, swap.id, self._confirmations(payment, counted), self._context.clock())
 
@@ -139,14 +138,15 @@ class Payments:
 
             if swap is not None:
                 await save_payment_status(connection, payment.id, PaymentStatus.FAILED)
-                await save_step(connection, fail_refund_below_fee(swap), self._context.clock())
+                step = fail_refund_below_fee(swap) if payment.is_main else leave_further_deposit(swap)
+                await save_step(connection, step, self._context.clock())
 
     async def _lock_unsent(self, connection: PoolConnectionProxy, payment: Payment) -> Swap | None:
         swap = await lock_swap(connection, payment.swap_id)
         is_queued = await lock_payment(connection, payment.id) is PaymentStatus.QUEUED
         has_tx = await read_tx_confirmations(connection, payment.id) is not None
 
-        return swap if swap.status is PAYING_STATUS[payment.kind] and is_queued and not has_tx else None
+        return swap if payment.is_due(swap.status) and is_queued and not has_tx else None
 
     async def _broadcast(self, tx: SignedTx) -> None:
         try:

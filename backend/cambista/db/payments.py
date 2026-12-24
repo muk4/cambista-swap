@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 from cambista.chains.base import SignedTx, TxKind
 from cambista.domain.payment import Payment, PaymentKind, PaymentStatus
+from cambista.domain.swap import SwapStatus
 
 if TYPE_CHECKING:
     from decimal import Decimal
@@ -16,9 +17,9 @@ if TYPE_CHECKING:
     from cambista.domain.swap import Swap
 
 
-PAYMENTS = "payments LEFT JOIN swaps ON swaps.id = payments.swap_id"
+PAYMENTS = "payments LEFT JOIN swaps ON swaps.id = payments.swap_id LEFT JOIN deposits ON deposits.id = payments.deposit_id"
 FROM_INDEX = "CASE WHEN payments.kind = 'refund' THEN swaps.deposit_index END AS from_index"
-COLUMNS = f"payments.id, payments.kind, payments.swap_id, {FROM_INDEX}, payments.to_address, payments.amount"
+COLUMNS = f"payments.id, payments.kind, payments.swap_id, {FROM_INDEX}, payments.to_address, payments.amount, deposits.is_main"
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,7 @@ def _payment(record: Record) -> Payment:
         from_index=record["from_index"],
         to_address=record["to_address"],
         amount=record["amount"],
+        is_main=record["is_main"],
     )
 
 
@@ -96,9 +98,13 @@ async def read_ledger(connection: PoolConnectionProxy, asset: str) -> Ledger:
         PaymentStatus.SENT,
     )
     queued = await connection.fetch(
-        f"SELECT {COLUMNS} FROM {PAYMENTS} WHERE payments.asset = $1 AND payments.status = $2 ORDER BY payments.id",  # noqa: S608 - fixed parts
+        f"""
+        SELECT {COLUMNS} FROM {PAYMENTS}
+        WHERE payments.asset = $1 AND payments.status = $2 AND swaps.status IS DISTINCT FROM $3 ORDER BY payments.id
+        """,  # noqa: S608 - fixed parts of the query
         asset,
         PaymentStatus.QUEUED,
+        SwapStatus.FAILED,
     )
 
     return Ledger(list(map(_sent_payment, sent)), list(map(_payment, queued)), await read_last_tx_ids(connection, asset))

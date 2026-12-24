@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import asyncpg
 import pytest
 from database_session import session
-from interfering_network import Crash, InterferingNetwork, crash, meeting
+from interfering_network import NETWORK_CALLS, InterferingNetwork, crash, meeting, two_meeting_networks
 from stage import wait_until_blocked
 from swapping import REFUND_ETH, SOL_TO_ETH
 
@@ -32,7 +32,6 @@ STORY = [
     "confirmations 0 refund 6",
     "refund_confirmed 6 6",
 ]
-CALLS = ["find_deposits", "deposit_state", "sign", "broadcast", "tx_state"]
 PAYMENTS = "SELECT kind || ' ' || status FROM payments ORDER BY id"
 
 
@@ -157,21 +156,14 @@ async def test_a_wrong_deposit_is_not_refunded_until_it_is_confirmed(stage: Stag
 
 
 @pytest.mark.parametrize("moment", ["before", "after"])
-@pytest.mark.parametrize("call", CALLS)
+@pytest.mark.parametrize("call", NETWORK_CALLS)
 async def test_a_crash_around_any_network_call_never_refunds_twice(stage: Stage, moment: str, call: str) -> None:
     network = InterferingNetwork(stage.networks["ETH"])
     getattr(network, moment)[call] = crash
     swap = await stage.create()
     stage.deposit(swap, "0.5")
 
-    async with stage.copy(ETH=network) as crashing:
-        with pytest.raises(Crash):
-            await stage.finish(crashing)
-
-    saved = await stage.tx_hashes()
-
-    async with stage.copy() as restarted:
-        await stage.finish(restarted, passes=5)
+    saved = await stage.crash_and_restart(network)
 
     await assert_refunded_once(stage, swap)
     assert (await stage.tx_hashes())[: len(saved)] == saved
@@ -184,32 +176,18 @@ async def test_a_crash_while_saving_never_leaves_half_a_refund(stage: Stage, tab
     stage.deposit(swap, "0.5")
 
     async with stage.copy() as copy:
-        for loop in ("ETH deposit loop", "ETH deposit loop", "ETH payment loop", "ETH payment loop"):
-            async with stage.crash_on_writing(table):
-                await asyncio.gather(copy.loops[loop](), return_exceptions=True)
-
-            await copy.loops[loop]()
-            stage.networks["ETH"].mine(6)
+        await stage.work_through_crashes(copy, table)
 
     await assert_refunded_once(stage, swap)
     assert await stage.log(swap) == STORY
 
 
 async def test_two_copies_doing_everything_at_once_refund_once(stage: Stage, caplog: pytest.LogCaptureFixture) -> None:
-    networks = [InterferingNetwork(stage.networks["ETH"]) for _ in range(2)]
-
-    for call in CALLS:
-        networks[0].after[call] = networks[1].after[call] = meeting(2)
-
+    networks = two_meeting_networks(stage.networks["ETH"])
     swap = await stage.create()
     stage.deposit(swap, "0.5")
 
-    async with stage.copy(ETH=networks[0]) as old, stage.copy(ETH=networks[1]) as new:
-        for blocks in (0, 6, 0, 6):
-            stage.networks["ETH"].mine(blocks)
-            await asyncio.gather(*(loop() for copy in (old, new) for loop in copy.loops.values()))
-
-        await asyncio.gather(old.work(), new.work())
+    await stage.work_in_two_copies(networks)
 
     assert [network.calls.count("sign") for network in networks] == [1, 1]
     assert [record for record in caplog.records if record.levelno >= logging.ERROR] == []
@@ -385,7 +363,7 @@ async def test_a_refund_that_stopped_being_due_during_the_signing_is_not_sent(st
     assert (await stage.tx_hashes(), stage.refunded(swap)) == ([], [])
 
 
-async def test_further_deposits_are_recorded_and_change_nothing_in_the_refund(stage: Stage) -> None:
+async def test_further_deposits_go_back_and_change_nothing_in_the_refund_of_the_first(stage: Stage) -> None:
     async with stage.copy() as copy:
         swap = await stage.create()
         stage.deposit(swap, "0.5")
@@ -395,10 +373,12 @@ async def test_further_deposits_are_recorded_and_change_nothing_in_the_refund(st
         stage.deposit(swap, "0.3")
         await stage.finish(copy)
 
-    await assert_refunded_once(stage, swap)
-    assert await stage.log(swap) == STORY
-    assert await stage.column("SELECT is_main FROM deposits ORDER BY id") == [True, False]
-    assert stage.networks["ETH"].held(swap["deposit_address"]) == Decimal("0.31")
+    assert await shown(stage, swap) == ("refunded", "wrong_amount", {"received_amount": "0.5", "sent_amount": "0.4999"}, {"count": 6, "required": 6})
+    assert stage.refunded(swap) == ["0.4999", "0.0099", "0.2999"]
+    assert [line for line in await stage.log(swap) if line in STORY][: len(STORY)] == STORY
+    assert await stage.column("SELECT is_main FROM deposits ORDER BY id") == [True, False, False]
+    assert await stage.column(PAYMENTS) == ["refund confirmed"] * 3
+    assert stage.networks["ETH"].held(swap["deposit_address"]) == 0
 
 
 async def test_a_wrong_deposit_noted_by_an_older_copy_is_refunded(stage: Stage) -> None:
@@ -406,15 +386,9 @@ async def test_a_wrong_deposit_noted_by_an_older_copy_is_refunded(stage: Stage) 
     tx_hash = stage.deposit(swap, "0.5")
     _, cursor = await stage.networks["ETH"].find_deposits([], None)
 
+    await stage.note_deposit_as_an_older_copy(swap, tx_hash, "0.5", is_main=True)
+
     async with session(stage.database_url) as older_copy:
-        await older_copy.execute(
-            """
-            INSERT INTO deposits (swap_id, tx_hash, amount, is_main, state, confirmations, detected_at)
-            VALUES ($1, $2, 0.5, true, 'pending', 0, now())
-            """,
-            swap["id"],
-            tx_hash,
-        )
         await older_copy.execute("UPDATE chain_state SET cursor = $1 WHERE asset = 'ETH'", cursor)
 
     assert (await shown(stage, swap))[2:] == (None, None)

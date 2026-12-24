@@ -2,7 +2,7 @@ import os
 import signal
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from fastapi import FastAPI
@@ -72,7 +72,7 @@ def network_work(database: Database, config: Config, outside: Outside) -> dict[s
 
     for asset, network in outside.networks.items():
         context = NetworkContext(asset, network, config.network_timeout_seconds, database, config.offer, outside.clock)
-        work[f"{asset} deposit loop"] = Deposits(context).run_once
+        work[f"{asset} deposit loop"] = Deposits(context, timedelta(seconds=config.watch_window_seconds)).run_once
         work[f"{asset} payment loop"] = Payments(context).run_once
 
     return work

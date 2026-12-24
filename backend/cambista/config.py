@@ -46,6 +46,7 @@ class Config:
     price_timeout_seconds: float = 10
     loop_restart_delay_seconds: float = 5
     deposit_window_seconds: float = 7200
+    watch_window_seconds: float = 21600
     network_loop_seconds: float = 5
     network_timeout_seconds: float = 10
     workers_start_delay_seconds: float = 0

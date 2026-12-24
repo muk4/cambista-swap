@@ -67,6 +67,7 @@ def swaps_router(swaps: Swaps, offer: Offer, max_body_bytes: int) -> APIRouter:
         deposit_address: str
         payout_address: str
         seconds_left: int
+        refund_until: datetime | None
         refund: RefundBody | None
         confirmations: ConfirmationsBody | None
 
@@ -88,6 +89,7 @@ def swaps_router(swaps: Swaps, offer: Offer, max_body_bytes: int) -> APIRouter:
             deposit_address=swap.deposit_address,
             payout_address=swap.payout_address,
             seconds_left=view.seconds_left,
+            refund_until=view.refund_until,
             refund=None
             if refund is None
             else RefundBody(received_amount=plain(refund.received_amount), sent_amount=plain_or_none(refund.sent_amount)),

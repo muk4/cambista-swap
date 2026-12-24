@@ -220,6 +220,8 @@ export interface components {
             payout_address: string;
             /** Seconds Left */
             seconds_left: number;
+            /** Refund Until */
+            refund_until: string | null;
             refund: components["schemas"]["RefundBody"] | null;
             confirmations: components["schemas"]["ConfirmationsBody"] | null;
         };

@@ -51,6 +51,7 @@ class SwapView:
     received_amount: Decimal | None = None
     refund: Refund | None = None
     confirmations: Confirmations | None = None
+    refund_until: datetime | None = None
 
 
 class Swaps:
@@ -93,7 +94,8 @@ class Swaps:
             if payout_amount is None:
                 payout_amount = estimated_payout(self._config.offer, await read_prices(connection), swap)
 
-        view = SwapView(swap, payout_amount, swap.seconds_left(self._clock()))
+        refund_until = swap.watch_until if swap.status is SwapStatus.EXPIRED else None
+        view = SwapView(swap, payout_amount, swap.seconds_left(self._clock()), refund_until=refund_until)
 
         if main_deposit is None or swap.status is SwapStatus.WAITING_DEPOSIT:
             return view
