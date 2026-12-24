@@ -7,7 +7,9 @@ import pytest
 from eth_account import Account
 from eth_account.typed_transactions.typed_transaction import TypedTransaction
 from hexbytes import HexBytes
+from interfering_network import InterferingNetwork
 from local_ethereum import DEPOSIT_SEED, PLAIN_TRANSFER_GAS, SETTINGS, SOMEBODY, LocalEthereum
+from swapping import SOL_TO_ETH
 
 from cambista.chains.base import AmountBelowFeeError, Deposit, ProviderUnavailableError, RejectedError, Transfer, TxKind, TxState, WrongNetworkError
 from cambista.chains.eth.blocks import EthereumBlocks
@@ -16,6 +18,7 @@ from cambista.chains.eth.wei import to_wei
 
 if TYPE_CHECKING:
     from controlled_network import ControlledNetwork
+    from stage import Stage
 
     from cambista.chains.base import Cursor, SignedTx
 
@@ -170,16 +173,17 @@ async def test_a_deposit_moved_by_a_reorganisation_is_found_again(network: Local
     assert [deposit.tx_hash for deposit in found] == [lost]
 
     raw_tx = network.anvil.ask("eth_getRawTransactionByHash", lost)
-    network.anvil.ask("anvil_reorg", 5, [])
+    network.anvil.ask("anvil_rollback", 5)
     network.anvil.ask("anvil_dropAllTransactions")
     assert (await network.deposit_state(found[0])).kind is TxKind.UNKNOWN
 
-    network.anvil.ask("eth_sendRawTransaction", raw_tx)
     network.mine()
+    network.anvil.ask("eth_sendRawTransaction", raw_tx)
+    network.mine(5)
     found, _, _ = await read_all(reader(network), [address], cursor)
 
     assert [deposit.tx_hash for deposit in found] == [lost]
-    assert await network.deposit_state(found[0]) == TxState(TxKind.PENDING, 1)
+    assert await network.deposit_state(found[0]) == TxState(TxKind.PENDING, 5)
 
 
 async def test_a_node_that_is_behind_takes_no_deposit_away(network: LocalEthereum) -> None:
@@ -262,7 +266,7 @@ async def test_sending_again_is_no_refusal_while_the_transaction_waits_and_after
     assert await network.tx_state(tx) == TxState(TxKind.PENDING, 1)
 
 
-async def test_the_network_refuses_a_transaction_whose_nonce_or_money_is_gone(network: LocalEthereum) -> None:
+async def test_missing_money_is_a_refusal_and_a_used_nonce_ends_as_dead(network: LocalEthereum) -> None:
     late, without_money = await network.sign(Transfer(None, SOMEBODY, AMOUNT)), await network.sign(Transfer(None, SOMEBODY, AMOUNT))
     funds = network.funds
     network.funds = AMOUNT / 2
@@ -274,8 +278,10 @@ async def test_the_network_refuses_a_transaction_whose_nonce_or_money_is_gone(ne
     await network.send(Transfer(None, NEW_ADDRESS, AMOUNT))
     network.mine()
 
-    with pytest.raises(RejectedError, match="nonce too low"):
-        await network.broadcast(late)
+    await network.broadcast(late)
+    network.mine(5)
+
+    assert await network.tx_state(late) == TxState(TxKind.DEAD)
 
 
 async def test_nothing_is_signed_with_a_nonce_that_the_last_transaction_used(network: LocalEthereum) -> None:
@@ -291,6 +297,33 @@ async def test_nothing_is_signed_with_a_nonce_that_the_last_transaction_used(net
     assert (content(first)["nonce"], content(second)["nonce"]) == (0, 1)
 
 
+async def test_the_next_payout_waits_for_a_node_that_does_not_know_the_last_one_yet(stage: Stage, network: LocalEthereum) -> None:
+    lagging = InterferingNetwork(network)
+
+    async with stage.copy(ETH=lagging) as copy:
+        await stage.queue_payout(copy, **SOL_TO_ETH)
+        await copy.pay_out("ETH")
+        second = await stage.queue_payout(copy, **SOL_TO_ETH)
+        before_the_payout = int(network.anvil.ask("eth_blockNumber"), 16)
+        network.mine()
+
+        async def ask_a_node_that_is_behind() -> None:
+            network.provider.outdated_head = before_the_payout
+
+        lagging.before["sign"] = ask_a_node_that_is_behind
+        await copy.pay_out("ETH")
+        network.catch_up()
+
+        assert len(await stage.tx_hashes()) == 1
+        assert await stage.column("SELECT status || ' ' || attempts FROM payments ORDER BY id") == ["sent 0", "queued 0"]
+
+        lagging.before.clear()
+        await stage.finish(copy)
+
+    assert await stage.status(second) == "completed"
+    assert await stage.column("SELECT state FROM payment_txs") == [TxKind.CONFIRMED, TxKind.CONFIRMED]
+
+
 async def test_a_transaction_the_owner_sent_from_the_wallet_keeps_its_nonce(network: LocalEthereum) -> None:
     await network.send(Transfer(None, NEW_ADDRESS, AMOUNT))
     tx = await network.send(Transfer(None, SOMEBODY, AMOUNT))
@@ -300,7 +333,9 @@ async def test_a_transaction_the_owner_sent_from_the_wallet_keeps_its_nonce(netw
     assert (await network.tx_state(tx)).kind is TxKind.CONFIRMED
 
 
-@pytest.mark.parametrize("code", ["0x60006000fd", "0xfe", "0x5b5f56"], ids=["reverts", "burns everything", "loops"])
+@pytest.mark.parametrize(
+    "code", ["0x60006000fd", "0xfe", "0x5b5f56", "0x61ffff5b600190038060035700"], ids=["reverts", "burns everything", "loops", "costs a lot"]
+)
 async def test_a_contract_that_takes_no_plain_transfers_is_refused_before_anything_is_signed(network: LocalEthereum, code: str) -> None:
     network.anvil.ask("anvil_setCode", CONTRACT, code)
 

@@ -10,6 +10,7 @@ from serving import eventually, health, outside_world, serving
 from swapping import ETH_TO_SOL, create, refusal, swapping, told
 
 from cambista.chains.base import WrongNetworkError
+from cambista.chains.eth.keys import EthereumKeys
 from cambista.config import Config, load_config
 from cambista.main import create_app, outside_networks
 
@@ -92,7 +93,8 @@ async def test_all_the_keys_turn_ethereum_on() -> None:
     networks = outside_networks(load_config({**DATABASE, **KEYS}))
 
     assert list(networks) == ["ETH"]
-    assert networks["ETH"].payout_address() == "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+    assert networks["ETH"].payout_address() == EthereumKeys("PAYOUT_SEED", PAYOUT_SEED).address(0)
+    assert networks["ETH"].deposit_address(1) == EthereumKeys("DEPOSIT_SEED", DEPOSIT_SEED).address(1)
 
 
 @pytest.mark.parametrize("missing", KEYS)

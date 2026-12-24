@@ -118,21 +118,19 @@ async def test_a_key_repeated_by_the_provider_is_not_passed_on(provider: Scripte
 
 
 @pytest.mark.parametrize(
-    ("said", "is_in_a_block", "is_refused"),
+    ("said", "is_refused"),
     [
-        ("already known", False, False),
-        ("AlreadyKnown", False, False),
-        ("nonce too low: next nonce 5, tx nonce 4", True, False),
-        ("nonce too low: next nonce 5, tx nonce 4", False, True),
-        ("insufficient funds for gas * price + value", False, True),
-        ("replacement transaction underpriced", False, True),
+        ("already known", False),
+        ("AlreadyKnown", False),
+        ("nonce too low: next nonce 5, tx nonce 4", False),
+        ("insufficient funds for gas * price + value", True),
+        ("replacement transaction underpriced", True),
     ],
 )
-async def test_only_a_transaction_the_network_does_not_have_is_refused(
-    provider: ScriptedProvider, network: EthereumNetwork, said: str, *, is_in_a_block: bool, is_refused: bool
+async def test_an_answer_that_can_mean_the_network_has_the_transaction_is_no_refusal(
+    provider: ScriptedProvider, network: EthereumNetwork, said: str, *, is_refused: bool
 ) -> None:
     provider.answers["eth_sendRawTransaction"] = Failure(-32000, said)
-    provider.answers["eth_getTransactionReceipt"] = {"blockNumber": "0x1"} if is_in_a_block else None
 
     if is_refused:
         with pytest.raises(RejectedError):
