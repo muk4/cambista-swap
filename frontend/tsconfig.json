@@ -17,7 +17,6 @@
     "noPropertyAccessFromIndexSignature": true,
     "experimentalDecorators": true,
     "isolatedModules": true,
-    "skipLibCheck": true,
     "types": []
   },
   "angularCompilerOptions": {
