@@ -346,6 +346,25 @@ async def test_two_examples_at_once_for_the_last_place_give_one(stage: Stage, ro
     assert await stage.column(KINDS) == ["example_deposit"]
 
 
+@pytest.mark.parametrize(("short_by", "second"), [("0", 201), ("0.000000000000000001", 429)])
+async def test_an_open_deposit_is_taken_off_the_test_wallet_together_with_its_fee(stage: Stage, short_by: str, second: int) -> None:
+    fund(stage, (AMOUNT + stage.networks["ETH"].fee) * 2 - Decimal(short_by))
+
+    async with examples(stage) as demo:
+        assert [await demo.status_of(), await demo.status_of()] == [201, second]
+
+
+async def test_a_network_that_refuses_to_tell_the_fee_refuses_the_example_as_used_up(stage: Stage) -> None:
+    eth = InterferingNetwork(stage.networks["ETH"])
+
+    async with examples(stage, ETH=eth) as demo:
+        eth.before["transfer_fee"] = refuse_to_sign
+
+        assert await demo.told() == USED_UP
+
+    assert await stage.column(EXAMPLES) == []
+
+
 @pytest.mark.parametrize(("short_by", "status"), [("0", 201), ("0.000000000000000001", 429)])
 async def test_the_test_wallet_has_to_cover_the_amount_and_the_fee(stage: Stage, short_by: str, status: int) -> None:
     fund(stage, AMOUNT + stage.networks["ETH"].fee - Decimal(short_by))

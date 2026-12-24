@@ -61,4 +61,14 @@ describe("swap page of an example", () => {
     expect(swap.stepsDone()).toEqual(["failed", "ahead", "ahead", "ahead"]);
     expect(swap.lines().map((line) => line.replace(/^\S+ /u, ""))).toEqual([retrying, failed]);
   });
+
+  it("does not blame the deposit when the example failed for another reason before any confirmation", async () => {
+    const swap = await openSwap("en-US");
+
+    await swap.answer(swapBody({ ...notDeposited, reason: "below_fee" }));
+
+    expect(swap.texts("app-instruction .failed > p")[0]).toBe(
+      "The deposit is smaller than the refund fee, we cannot send it back. Your deposit is recorded, do not send another one.",
+    );
+  });
 });

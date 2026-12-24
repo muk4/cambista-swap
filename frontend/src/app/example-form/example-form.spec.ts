@@ -96,6 +96,18 @@ describe("creating the example swap", () => {
     await vi.waitFor(() => expect(TestBed.inject(Router).url).toBe(`/swap/${ID}`));
   });
 
+  it("creates one swap also when the form is submitted again while it is being sent", async () => {
+    const example = await openExample("en-US");
+
+    await example.answer();
+    const first = await example.submit();
+
+    find<HTMLFormElement>(example.page, "form").requestSubmit();
+    const second = await example.submit();
+
+    expect([first.length, second.length]).toEqual([1, 0]);
+  });
+
   it.each([
     ["en-US", "Today's examples are used up. Try again tomorrow."],
     ["pl-PL", "Dzisiejsze przykłady się skończyły. Spróbuj ponownie jutro."],
