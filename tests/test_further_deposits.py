@@ -313,6 +313,17 @@ async def test_a_swap_that_fails_while_its_further_refund_is_being_signed_sends_
     assert (eth.calls.count("sign"), stage.refunded(swap), len(await stage.tx_hashes())) == (1, [], 1)
 
 
+async def test_a_swap_that_fails_while_its_further_deposit_is_checked_queues_no_refund(stage: Stage, eth: InterferingNetwork) -> None:
+    async with stage.copy(ETH=eth) as copy:
+        swap = await swap_at(stage, copy, PAYING_OUT)
+        stage.deposit(swap, "0.3")
+        stage.networks["ETH"].mine(6)
+        eth.after["deposit_state"] = partial(fail_every_swap, stage)
+        await copy.find_deposits()
+
+    assert (await stage.status(swap), await stage.column(PAYMENTS)) == ("failed", ["payout queued"])
+
+
 async def test_the_page_shows_the_payout_although_a_further_refund_was_queued_before_it(stage: Stage) -> None:
     async with stage.copy() as copy:
         swap = await stage.create()
