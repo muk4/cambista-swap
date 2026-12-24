@@ -166,7 +166,8 @@ async def read_ledger(connection: PoolConnectionProxy, asset: str, now: datetime
         f"""
         WITH ready AS (
             SELECT {COLUMNS}, payments.deposit_id, swaps.status AS swap_status FROM {PAYMENTS}
-            WHERE payments.asset = $1 AND (payments.status = $2 OR (payments.status = $3 AND payments.next_attempt_at <= $4))
+            WHERE payments.asset = $1 AND payments.kind = ANY($7)
+                AND (payments.status = $2 OR (payments.status = $3 AND payments.next_attempt_at <= $4))
                 AND (payments.kind <> 'sweep' OR ({owes_nothing("$4", "$5", "$6")}))
         )
         SELECT * FROM ready WHERE deposit_id IS NULL OR is_main OR deposit_id IN ({returned_deposits("SELECT swap_id FROM ready", "$5")})
@@ -178,6 +179,7 @@ async def read_ledger(connection: PoolConnectionProxy, asset: str, now: datetime
         now,
         limits.further_deposits,
         limits.watch_margin,
+        list(PaymentKind),
     )
     ready = [payment for record in records if (payment := _payment(record)).is_due(SwapStatus(record["swap_status"]))]
 
