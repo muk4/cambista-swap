@@ -3,15 +3,14 @@ import { toObservable, toSignal } from "@angular/core/rxjs-interop";
 import { RouterLink } from "@angular/router";
 import { InputText } from "primeng/inputtext";
 import { switchMap, tap } from "rxjs";
-import { readAmount, shortenAmount, withDots } from "../amount";
+import { readAmount, withDots } from "../amount";
 import { offer } from "../api/schema";
-import { config } from "../config";
 import { Faucet } from "../faucet/faucet";
 import { PageLink } from "../page-link";
 import { ServerNotice } from "../server-notice/server-notice";
 import { Texts } from "../texts/texts";
 import type { Limits } from "./limits";
-import { type Answer, type AssetCode, type Question, Quotes, type RateType } from "./quotes";
+import { type Answer, type AssetCode, type Question, Quotes, quotedPayout, type RateType } from "./quotes";
 import { RatePicker } from "./rate-picker";
 import { ReturnLink } from "./return-link";
 import { SwapOrder } from "./swap-order";
@@ -115,13 +114,7 @@ export class SwapForm {
   protected readonly payoutText = computed(() => {
     const quote = this.fitting()?.quote;
 
-    if (!quote) {
-      return "";
-    }
-
-    const amount = shortenAmount(quote.payoutAmount, config.payoutShownDigits);
-
-    return this.rateType() === "floating" ? `≈ ${amount}` : amount;
+    return quote ? quotedPayout(quote.payoutAmount, this.rateType()) : "";
   });
 
   protected typeAmount(input: HTMLInputElement): void {

@@ -3,12 +3,10 @@ import { toObservable, toSignal } from "@angular/core/rxjs-interop";
 import { RouterLink } from "@angular/router";
 import { InputText } from "primeng/inputtext";
 import { switchMap } from "rxjs";
-import { shortenAmount } from "../amount";
 import { offer } from "../api/schema";
-import { config } from "../config";
 import { PageLink } from "../page-link";
 import { ServerNotice } from "../server-notice/server-notice";
-import { type AssetCode, Quotes, type RateType } from "../swap-form/quotes";
+import { type AssetCode, Quotes, quotedPayout, type RateType } from "../swap-form/quotes";
 import { RatePicker } from "../swap-form/rate-picker";
 import { knownRefusal } from "../swap-form/refusal";
 import { ReturnLink } from "../swap-form/return-link";
@@ -45,13 +43,7 @@ export class ExampleForm {
   protected readonly payoutText = computed(() => {
     const offered = this.offered();
 
-    if (!offered) {
-      return "";
-    }
-
-    const amount = shortenAmount(offered.payout_amount, config.payoutShownDigits);
-
-    return this.rateType() === "floating" ? `≈ ${amount}` : amount;
+    return offered ? quotedPayout(offered.payout_amount, this.rateType()) : "";
   });
   protected readonly create = computed<CreateSwap>(() => {
     const rateType = this.rateType();
