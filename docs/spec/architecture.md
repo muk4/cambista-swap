@@ -105,8 +105,8 @@ TxState(kind, confirmations)
 
 | Table | What it holds | Key columns |
 |---|---|---|
-| `swaps` | one swap | `id` (GUID), pair, rate type, `status`, `reason`, amounts, rate, addresses, `deposit_index`, `reserved_amount`, `is_example`, `expires_at`, `watch_until` |
-| `deposits` | every detected deposit | `swap_id`, `tx_hash`, `amount`, `is_main`, `state`, `detected_at`, `confirm_deadline`, `answered_at`, `gone_since` |
+| `swaps` | one swap | `id` (GUID), pair, rate type, `status`, `reason`, amounts, rate, addresses, `deposit_index`, `reserved_amount`, `is_example`, `expires_at`, `watch_until`, `is_deposit_limit_reached` |
+| `deposits` | every detected deposit up to the limit of a swap | `swap_id`, `tx_hash`, `amount`, `is_main`, `state`, `detected_at`, `confirm_deadline`, `answered_at`, `gone_since` |
 | `payments` | the intent to send money | `kind`, `swap_id`, `deposit_id`, `asset`, `to_address`, `amount`, `status`, `attempts`, `next_attempt_at`, `confirm_deadline` |
 | `payment_txs` | every signed transaction | `payment_id`, `tx_hash`, `raw_tx`, `chain_data`, `amount`, `state`, `answered_at`, `refusals` |
 | `events` | console entries | `id` (increasing), `swap_id`, `type`, `data`, `created_at` |
@@ -189,7 +189,10 @@ Rules that must not be broken:
 - **After a `failed` payment** the system sends nothing for it (FR-29). Before a manual payout the owner checks in the explorer that the transaction did not go through.
 - **After `failed`** a swap sends nothing new, further deposits included. The money stays on the deposit address, and the page tells the user to contact us about it (FR-26, FR-29). The address is no longer watched, so only a deposit found by a read that was already under way is still recorded, and its console line says the same. A further refund that was already signed and sent is followed to its end, like any sent transaction.
 - **Further refunds wait** while the swap is `refunding`, and go out once its own refund is confirmed. They never change the status, also when they fail: the swap records the error and the money stays on the address. One queued before the swap turned into a refund waits too.
-- **Fund collection** takes the whole balance of the address of a `completed` swap, once `watch_until` has passed and no deposit is waiting for confirmation or refund. It skips addresses where a refund failed.
+- **At most 10 further deposits** of a swap are returned (`further_deposits`), because anybody can send thousands of tiny ones to an address. What counts is the order in which the deposits of a swap were saved: the first 11 are the main one and 10 further ones, whatever their amount and fate, and a new main deposit changes nothing about it. The read that saves the 11th also sets `is_deposit_limit_reached` and adds one console line, in the same database transaction. The rest of that read is not saved, the address is not watched any more, and the API tells the page to show the notice. The money stays on the address and the owner returns it manually. Refunds of the first 10 go on to their end.
+- **A deposit over the limit**, saved by an older copy that did not know the limit, is never asked about, signed for or given the place of a lost main deposit. Only one that an older copy already made the main one is followed as such.
+- **When the main deposit is lost after the limit**, a new one from the user is not seen. One of the first 10 takes its place, or the swap fails after the 24 hours. Both ways the page says that further deposits are not returned and whom to write to, so the money waits for the owner and is not lost.
+- **Fund collection** takes the whole balance of the address of a `completed` swap, once `watch_until` has passed and no deposit is waiting for confirmation or refund. It skips addresses where a refund failed or the limit of further deposits was reached.
 
 How the system tells a failure from a delay:
 
@@ -204,6 +207,7 @@ How the system tells a failure from a delay:
 - We check deadlines only at the end of a read that reached the last block, and compare them with the time that read started. After a break we first catch up on deposits, and only then close swaps.
 - We save `watch_cursor`, and `read_through`, the start of that read, together with the found deposits, in one database transaction. The older `cursor` is left to a copy from before the watching of finished swaps, so it cannot read past a deposit that the new copy has not seen.
 - A main deposit without the required confirmations at its `confirm_deadline`, 24 hours after it was detected, fails the swap (FR-19). An answer that it is confirmed always wins over the deadline. The deadline is checked at the end of a complete read, against the time that read started, and only when the network answered about every deposit of the swap that has no payment. An `unknown` younger than a minute is not such an answer, and neither is a first answer of `dead`, so a replacement that has just arrived is not missed.
+- A pass asks first about the swaps with the fewest waiting deposits, so many deposits of one swap do not use up the requests that another one needs.
 - `confirm_deadline` of a deposit moves by itself like the one of a payment: a break between two answers (`answered_at`) counts for at most a minute.
 - A further deposit without confirmations is asked about on every pass until its `confirm_deadline`, and then once an hour (`lost_check_seconds`). It is never given up, so one that comes back later, also after the address is no longer watched, is still refunded.
 - `ProviderDown` records `down_since`. When the network comes back, `next_attempt_at` of that network is moved by the outage time. `confirm_deadline` moves on its own: the hour starts with the first answer about the transaction, and a break between two answers (`answered_at`) counts for at most a minute, also when the service itself was off. An outage does not block the application startup: the loops of that network wait until `check_testnet` passes. A network that turns out not to be a testnet stops the startup, or the running application when it answers only later.

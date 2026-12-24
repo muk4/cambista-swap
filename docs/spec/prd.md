@@ -97,8 +97,8 @@ The counter (x/N) and the "confirmations" events are the same for every network.
 
 | ID | Requirement |
 |---|---|
-| FR-25 | The system watches the address for the whole swap and for 6 more hours after the Completed, Expired or Refunded status. A deposit after expiry gives "Refund in progress". |
-| FR-26 | Every further deposit goes back to the refund address and never changes the status. When it is smaller than the fee, or its refund fails, it stays on the address. After the Failed status it stays there too, unless its refund was already sent (FR-29). |
+| FR-25 | The system watches the address for the whole swap and for 6 more hours after the Completed, Expired or Refunded status, or until the limit of further deposits is reached (FR-26). A deposit after expiry gives "Refund in progress". |
+| FR-26 | The first 10 further deposits of a swap go back to the refund address and never change the status. Every one counts, whatever its amount and whatever happens to it. Later ones stay on the address: the address is no longer watched, one console line says that further deposits are not returned automatically any more and to contact us, and the page says it below the status from then on, with the "Contact us" link. When a further deposit is smaller than the fee, or its refund fails, it stays on the address. After the Failed status it stays there too, unless its refund was already sent (FR-29). |
 | FR-27 | A refund is sent after the deposit is confirmed, from the deposit address, minus the network fee. After that it works as in FR-23 and FR-24. |
 | FR-28 | A first deposit smaller than the refund fee is not returned. The swap ends with the Failed status and the text "The deposit is smaller than the refund fee, we cannot send it back". |
 | FR-29 | In the Failed status the system sends nothing more, also not for further deposits: the page says that they are not returned automatically and that the user should contact us about them. The "Contact us" link in the error box (address from the `CONTACT_EMAIL` environment variable) opens an email with a link to the swap. The owner handles the rest manually, after checking in the explorer that the sent transaction did not go through. |
@@ -136,6 +136,7 @@ The values are in configuration, not in code.
 | Deposit tolerance | ±2% |
 | Time to deposit | 2 hours |
 | Watching the address after a final status | 6 hours |
+| Further deposits returned automatically | the first 10 of a swap (FR-26) |
 | Rate refresh | every 60 seconds (FR-21) |
 | Active swaps (no final status) | 20 per deposit network |
 | Fund reservation | sum of payouts of active swaps up to 90% of the wallet balance, released in a final status, for a refund already when its deposit is confirmed, and for a failed payout only when its transaction can no longer go through |
