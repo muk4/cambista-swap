@@ -70,6 +70,12 @@ class Swap:
     def seconds_left(self, now: datetime) -> int:
         return max(0, int((self.expires_at - now).total_seconds()))
 
+    def refund_until(self, now: datetime) -> datetime | None:
+        if self.status is not SwapStatus.EXPIRED or self.watch_until is None or now > self.watch_until:
+            return None
+
+        return self.watch_until
+
 
 def agreed_fee(offer: Offer, swap: Swap) -> Decimal:
     return offer.fees[swap.rate_type] if swap.fee is None else swap.fee

@@ -47,6 +47,14 @@ describe("swap page of an expired swap", () => {
     expect(swap.page.querySelector(".time-left, .deposit-address, .warning")).toBeNull();
   });
 
+  it("promises nothing once a late deposit is no longer refunded", async () => {
+    const swap = await openSwap("en-US");
+
+    await swap.answer(swapBody({ status: "expired" }));
+
+    expect(swap.texts("app-instruction .expired > *")).toEqual(["Time is up, do not send a deposit"]);
+  });
+
   it.each([
     ["en-US", "Swap expired", "Deposit after the deadline"],
     ["pl-PL", "Swap wygasł", "Wpłata po terminie"],

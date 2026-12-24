@@ -75,6 +75,18 @@ async def test_an_expired_swap_says_until_when_a_late_deposit_goes_back(stage: S
     assert await stage.column("SELECT count(*) FROM payments") == [0]
 
 
+@pytest.mark.parametrize(("waited", "promised"), [(WINDOW, "2026-12-23T20:04:00Z"), (WINDOW + 1, None)])
+async def test_the_refund_is_promised_only_while_the_6_hours_last(stage: Stage, waited: float, promised: str | None) -> None:
+    async with stage.copy() as copy:
+        swap = await expired(stage, copy)
+        stage.clock.advance(waited)
+        assert await shown(stage, swap) == ("expired", None, promised)
+
+        await copy.find_deposits()
+
+    assert await shown(stage, swap) == ("expired", None, promised)
+
+
 async def test_an_empty_transfer_does_not_keep_a_swap_open(stage: Stage) -> None:
     swap = await stage.create()
     stage.deposit(swap, "0")
