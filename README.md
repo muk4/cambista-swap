@@ -29,3 +29,11 @@ Needs Node 24, [uv](https://docs.astral.sh/uv/) and Docker. The networks are sim
 3. Create a swap on the page, copy its link and run `npm run fake-deposit -- <link>`. The page then goes through the whole swap in about a minute.
 
 Any valid addresses will do, for example `So11111111111111111111111111111111111111112` for Solana and `0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed` for Ethereum. An amount after the link, as in `npm run fake-deposit -- <link> 0.5`, deposits that amount instead of the right one. More than 2% off, it is refunded, and at or below the simulated network fee (0.0001 ETH or 0.00001 SOL) the swap fails. The simulated networks forget everything when the server stops, while the swaps stay in the database. `docker compose down` removes the database.
+
+## Tests
+
+`npm run check` runs every gate with the networks simulated in memory. `npm run test:full` runs the scenarios with real Ethereum transactions on a local [Anvil](https://getfoundry.sh/anvil/overview) network in Docker. Both need Docker, and the containers disappear with the tests.
+
+## A stuck Ethereum transaction
+
+When `GET /health` says `QUEUE_STUCK ETH`, the owner replaces the transaction with the same payment and a higher fee. On a computer with the seed copy, put `ALCHEMY_API_KEY`, `PAYOUT_SEED` and `DEPOSIT_SEED` in `.env`, which git ignores, and run `npm run unstick -- <transaction hash>`. When the network has forgotten the hash, give the content of `payment_txs.raw_tx` instead. A stuck refund also needs `--deposit-index` with the `deposit_index` of its swap, and usually a little ETH on its deposit address for the higher fee. The script shows the hash of the new transaction before it sends it. When the answer gets lost, check both hashes in the explorer before paying in any other way. The script saves nothing to the database.

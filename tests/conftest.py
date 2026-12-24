@@ -1,96 +1,62 @@
 import asyncio
-import shutil
-import subprocess
-import time
 import uuid
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 import asyncpg
 import pytest
+from containers import container, run_docker, wait_until
 from interfering_network import CRASH_POINTS, InterferingNetwork, crash
+from local_networks import local_networks, started
 from stage import Stage, staged
 from tcp_switch import TcpSwitch
 
+from cambista.config import OFFER
+
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+
+    from controlled_network import ControlledNetwork
+    from local_networks import LocalNetworks
 
 POSTGRES_IMAGE = "postgres:17-alpine"
 POSTGRES_PASSWORD = uuid.uuid4().hex
 POSTGRES_DATA = "/var/lib/postgresql/data"
 POSTGRES_DATA_LIMIT = "512m"
-POSTGRES_LIFETIME_SECONDS = 3600
-READY_TIMEOUT_SECONDS = 60
+LOCAL_MODE = "local"
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
-    parser.addoption("--networks", choices=("memory", "local"), default="memory")
+    parser.addoption("--networks", choices=("memory", LOCAL_MODE), default="memory")
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    if config.getoption("--networks") == "local":
-        pytest.exit("Full mode has no local networks yet, so nothing was tested.", returncode=1)
+    config.addinivalue_line("markers", "both_modes: runs on in-memory networks, and on local networks with --networks=local")
+    config.addinivalue_line("markers", "local_only: needs local networks, so it runs only with --networks=local")
 
 
-def _docker(*arguments: str) -> str:
-    executable = shutil.which("docker")
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    def is_selected(item: pytest.Item) -> bool:
+        is_local_only = item.get_closest_marker("local_only") is not None
 
-    if executable is None:
-        pytest.fail("Docker is required for the database tests, but the docker command was not found.", pytrace=False)
+        if config.getoption("--networks") == LOCAL_MODE:
+            return is_local_only or item.get_closest_marker("both_modes") is not None
 
-    result = subprocess.run([executable, *arguments], capture_output=True, text=True, check=False)  # noqa: S603 - fixed arguments, no outside input
+        return not is_local_only
 
-    if result.returncode != 0:
-        pytest.fail(f"Docker is required for the database tests, but `docker {arguments[0]}` failed: {result.stderr.strip()}", pytrace=False)
-
-    return result.stdout.strip()
-
-
-def _wait_until_ready(container: str) -> None:
-    executable = shutil.which("docker") or "docker"
-    probe = [executable, "exec", container, "pg_isready", "--host", "127.0.0.1", "--username", "postgres"]
-    deadline = time.monotonic() + READY_TIMEOUT_SECONDS
-
-    while subprocess.run(probe, capture_output=True, check=False).returncode != 0:  # noqa: S603 - fixed arguments, no outside input
-        if time.monotonic() > deadline:
-            pytest.fail(f"Postgres in Docker was not ready after {READY_TIMEOUT_SECONDS} seconds.", pytrace=False)
-
-        time.sleep(0.2)
+    config.hook.pytest_deselected(items=[item for item in items if not is_selected(item)])
+    items[:] = filter(is_selected, items)
 
 
 @pytest.fixture(scope="session")
 def postgres_url() -> Iterator[str]:
-    _docker("info", "--format", "{{.ServerVersion}}")
-    container = f"cambista-test-{uuid.uuid4().hex[:12]}"
-    _docker(
-        "run",
-        "--detach",
-        "--rm",
-        "--name",
-        container,
-        "--publish",
-        "127.0.0.1::5432",
-        "--env",
-        f"POSTGRES_PASSWORD={POSTGRES_PASSWORD}",
-        "--tmpfs",
-        f"{POSTGRES_DATA}:size={POSTGRES_DATA_LIMIT}",
-        "--entrypoint",
-        "timeout",
-        POSTGRES_IMAGE,
-        "-s",
-        "INT",
-        str(POSTGRES_LIFETIME_SECONDS),
-        "docker-entrypoint.sh",
-        "postgres",
-    )
+    options = ["--tmpfs", f"{POSTGRES_DATA}:size={POSTGRES_DATA_LIMIT}", "--env", f"POSTGRES_PASSWORD={POSTGRES_PASSWORD}"]
 
-    try:
-        _wait_until_ready(container)
-        address = _docker("port", container, "5432/tcp").splitlines()[0]
+    with container(POSTGRES_IMAGE, "docker-entrypoint.sh postgres", 5432, options) as (name, address):
+        probe = ("exec", name, "pg_isready", "--host", "127.0.0.1", "--username", "postgres")
+        wait_until("Postgres", lambda: run_docker(*probe).returncode == 0)
 
         yield f"postgresql://postgres:{POSTGRES_PASSWORD}@{address}/postgres"
-    finally:
-        _docker("rm", "--force", "--volumes", container)
 
 
 @pytest.fixture
@@ -129,9 +95,29 @@ async def database_url(new_database: Callable[[], Awaitable[str]]) -> str:
     return await new_database()
 
 
+@pytest.fixture(scope="session")
+def local_starts(request: pytest.FixtureRequest) -> Iterator[LocalNetworks]:
+    if request.config.getoption("--networks") == LOCAL_MODE:
+        with local_networks() as starts:
+            yield starts
+    else:
+        yield {}
+
+
 @pytest.fixture
-async def stage(database_url: str) -> AsyncIterator[Stage]:
-    async with staged(database_url) as ready:
+async def networks(local_starts: LocalNetworks) -> AsyncIterator[dict[str, ControlledNetwork]]:
+    async with started(local_starts) as networks:
+        yield networks
+
+
+@pytest.fixture(params=[asset.code for asset in OFFER.assets])
+def network(networks: dict[str, ControlledNetwork], request: pytest.FixtureRequest) -> ControlledNetwork:
+    return networks[request.param]
+
+
+@pytest.fixture
+async def stage(database_url: str, networks: dict[str, ControlledNetwork]) -> AsyncIterator[Stage]:
+    async with staged(database_url, networks) as ready:
         yield ready
 
 

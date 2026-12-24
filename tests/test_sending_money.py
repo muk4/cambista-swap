@@ -6,13 +6,13 @@ from typing import TYPE_CHECKING
 import asyncpg
 import pytest
 from database_session import session
-from interfering_network import Crash, InterferingNetwork, crash, meeting, provider_down
+from interfering_network import Crash, InterferingNetwork, crash, meeting, provider_down, signing_together
 from stage import wait_until_blocked
 from swapping import ETH_TO_SOL, PAYOUT_SOL, REFUND_ETH, SOL_TO_ETH
 
 from cambista.chains.base import RejectedError, TxKind, TxState
 from cambista.config import Config
-from cambista.db.payments import read_last_tx_ids
+from cambista.db.payments import LastTx, read_last_txs
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -195,8 +195,7 @@ async def test_a_transaction_the_network_dropped_is_sent_again_unchanged(stage: 
 
 
 async def test_two_copies_signing_the_same_payment_save_and_send_one_transaction(stage: Stage) -> None:
-    first, second = InterferingNetwork(stage.networks["SOL"]), InterferingNetwork(stage.networks["SOL"])
-    first.after["sign"] = second.after["sign"] = meeting(2)
+    first, second = signing_together(stage.networks["SOL"])
 
     async with stage.copy(SOL=first) as old, stage.copy(SOL=second) as new:
         swap = await stage.queue_payout(old)
@@ -354,13 +353,13 @@ async def test_a_copy_that_signed_while_another_one_was_sending_throws_its_trans
 
 async def test_a_copy_reads_its_ledger_from_one_moment(stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None:
     def pay_during_the_read(_network: InterferingNetwork, other: Copy) -> None:
-        async def pay_and_read(connection: PoolConnectionProxy, asset: str) -> dict[int | None, int]:
+        async def pay_and_read(connection: PoolConnectionProxy, asset: str) -> dict[int | None, LastTx]:
             monkeypatch.undo()
             await other.pay_out()
 
-            return await read_last_tx_ids(connection, asset)
+            return await read_last_txs(connection, asset)
 
-        monkeypatch.setattr("cambista.db.payments.read_last_tx_ids", pay_and_read)
+        monkeypatch.setattr("cambista.db.payments.read_last_txs", pay_and_read)
 
     await pay_the_first_one_from_another_copy(stage, pay_during_the_read)
 

@@ -33,6 +33,13 @@ def meeting(copies: int) -> Interference:
     return meet
 
 
+def signing_together(network: ChainAdapter) -> tuple[InterferingNetwork, InterferingNetwork]:
+    first, second = InterferingNetwork(network), InterferingNetwork(network)
+    first.after["sign"] = second.after["sign"] = meeting(2)
+
+    return first, second
+
+
 async def provider_down() -> None:
     message = "the provider is down"
     raise ConnectionError(message)

@@ -33,6 +33,24 @@ jobs:
       - run: npm ci
       - run: npm run check
 
+  full:
+    name: full tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: npm run test:full
+
   deploy-settings:
     name: deploy settings
     needs: check
@@ -71,7 +89,7 @@ jobs:
 
   deploy:
     name: deploy
-    needs: [check, deploy-settings]
+    needs: [check, full, deploy-settings]
     if: needs.deploy-settings.outputs.ready == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15

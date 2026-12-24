@@ -33,7 +33,8 @@
     "local:server": "uv run --locked --directory backend --env-file ../local.env uvicorn cambista.main:create_app_from_environment --factory",
     "local:page": "npm start --workspace frontend",
     "fake-deposit": "uv run --locked --directory backend python -m cambista.tools.fake_deposit",
-    "test:full": "uv run --locked --directory backend pytest --networks=local"
+    "unstick": "uv run --locked --directory backend --env-file ../.env python -m cambista.tools.unstick",
+    "test:full": "uv run --locked --directory backend pytest -n 4 --networks=local"
   },
   "engines": {
     "node": ">=24"

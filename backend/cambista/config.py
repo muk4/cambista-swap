@@ -33,6 +33,26 @@ OFFER = Offer(
 
 PAYMENT_LIMITS = PaymentLimits(retry_waits_seconds=(60, 600, 3600), confirm_seconds=3600, counted_silence_seconds=60, refusals=120)
 
+
+@dataclass(frozen=True)
+class EthereumConfig:
+    provider_url: str = "https://eth-sepolia.g.alchemy.com/v2"
+    chain_id: int = 11155111
+    confirmations: int = OFFER.asset("ETH").confirmations
+    call_seconds: float = 8
+    estimate_seconds: float = 2
+    fee_multiplier: Decimal = Decimal("2.5")
+    replacement_multiplier: Decimal = Decimal("1.25")
+    most_gas: int = 300_000
+    first_read_blocks: int = 100
+    newest_block_seconds: float = 120
+    blocks_at_once: int = 5
+
+
+ETHEREUM = EthereumConfig()
+
+KEY_VARIABLES = ("ALCHEMY_API_KEY", "PAYOUT_SEED", "DEPOSIT_SEED")
+
 MEMORY_NETWORK_FEES = {"ETH": Decimal("0.0001"), "SOL": Decimal("0.00001")}
 
 
@@ -69,6 +89,10 @@ class Config:
     contact_email: str = ""
     turnstile_url: str = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
     turnstile_secret_key: str = field(default="", repr=False)
+    ethereum: EthereumConfig = ETHEREUM
+    alchemy_api_key: str = field(default="", repr=False)
+    payout_seed: str = field(default="", repr=False)
+    deposit_seed: str = field(default="", repr=False)
     bot_check_timeout_seconds: float = 5
     max_request_body_bytes: int = 4096
     request_limit: int = 120
@@ -78,12 +102,35 @@ class Config:
     client_address_header: str = ""
 
 
-def load_config(environment: Mapping[str, str]) -> Config:
-    database_url = environment.get("DATABASE_URL")
+def required(environment: Mapping[str, str], name: str) -> str:
+    value = environment.get(name)
 
-    if not database_url:
-        message = "DATABASE_URL is not set"
+    if not value:
+        message = f"{name} is not set"
         raise ValueError(message)
+
+    return value
+
+
+def check_networks(environment: Mapping[str, str]) -> None:
+    missing = [name for name in KEY_VARIABLES if not environment.get(name)]
+
+    if 0 < len(missing) < len(KEY_VARIABLES):
+        message = f"Without {' and '.join(missing)} no network can be turned on, set all of {', '.join(KEY_VARIABLES)} or none"
+        raise ValueError(message)
+
+    if not missing and environment["PAYOUT_SEED"].split() == environment["DEPOSIT_SEED"].split():
+        message = "PAYOUT_SEED and DEPOSIT_SEED must be two different seeds"
+        raise ValueError(message)
+
+    if environment.get("MEMORY_NETWORKS") == "true" and environment.get("RENDER") == "true":
+        message = "MEMORY_NETWORKS is only for local runs, so it cannot be turned on on Render"
+        raise ValueError(message)
+
+
+def load_config(environment: Mapping[str, str]) -> Config:
+    database_url = required(environment, "DATABASE_URL")
+    check_networks(environment)
 
     return Config(
         database_url=database_url,
@@ -92,5 +139,8 @@ def load_config(environment: Mapping[str, str]) -> Config:
         memory_networks=environment.get("MEMORY_NETWORKS") == "true",
         contact_email=environment.get("CONTACT_EMAIL") or "",
         turnstile_secret_key=environment.get("TURNSTILE_SECRET_KEY") or "",
+        alchemy_api_key=environment.get("ALCHEMY_API_KEY") or "",
+        payout_seed=environment.get("PAYOUT_SEED") or "",
+        deposit_seed=environment.get("DEPOSIT_SEED") or "",
         client_address_header=RENDER_CLIENT_ADDRESS_HEADER if environment.get("RENDER") == "true" else "",
     )

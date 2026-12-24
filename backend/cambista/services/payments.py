@@ -12,7 +12,7 @@ from cambista.db.payments import (
     insert_tx,
     lock_payment,
     read_confirm_window,
-    read_last_tx_ids,
+    read_last_txs,
     read_ledger,
     read_tx_confirmations,
     save_confirm_window,
@@ -42,7 +42,7 @@ if TYPE_CHECKING:
     from asyncpg.pool import PoolConnectionProxy
 
     from cambista.chains.base import SignedTx
-    from cambista.db.payments import Ledger, SentPayment
+    from cambista.db.payments import LastTx, Ledger, SentPayment
     from cambista.domain.payment import Payment
     from cambista.domain.payment_limits import PaymentLimits
     from cambista.domain.swap import Swap
@@ -168,8 +168,11 @@ class Payments:
             if payment.from_index in busy:
                 continue
 
+            last_tx = ledger.last_txs.get(payment.from_index)
+            transfer = Transfer(payment.from_index, payment.to_address, payment.amount, after=last_tx and last_tx.chain_data)
+
             try:
-                tx = await self._context.answer(self._context.network.sign(Transfer(payment.from_index, payment.to_address, payment.amount)))
+                tx = await self._context.answer(self._context.network.sign(transfer))
             except (AmountBelowFeeError, RejectedError) as error:
                 await self._leave_unsigned(payment, error)
                 continue
@@ -182,7 +185,7 @@ class Payments:
                 continue
 
             try:
-                is_saved = await self._save_the_only_tx(payment, tx, ledger.last_tx_ids.get(payment.from_index))
+                is_saved = await self._save_the_only_tx(payment, tx, last_tx)
             except UnsavableTxError:
                 logger.exception("The transaction of the %s payment %s cannot be saved, so it is not sent", self._context.asset, payment.id)
                 await self._count_failed_signing(payment)
@@ -246,13 +249,13 @@ class Payments:
             event = retry_event(CONFIRMED_TRANSFER[payment.kind], payment.attempts, len(self._limits.retry_waits_seconds))
             await add_event(connection, payment.swap_id, event, self._context.clock())
 
-    async def _save_the_only_tx(self, payment: Payment, tx: SignedTx, last_tx_id: int | None) -> bool:
+    async def _save_the_only_tx(self, payment: Payment, tx: SignedTx, last_tx: LastTx | None) -> bool:
         async with self._context.database.connection() as connection, connection.transaction():
             await lock_chain_state(connection, self._context.asset)
             swap = await self._lock_unsent(connection, payment)
-            last_tx_ids = await read_last_tx_ids(connection, self._context.asset)
+            last_txs = await read_last_txs(connection, self._context.asset)
 
-            if swap is None or last_tx_ids.get(payment.from_index) != last_tx_id:
+            if swap is None or last_txs.get(payment.from_index) != last_tx:
                 return False
 
             await insert_tx(connection, payment.id, tx)

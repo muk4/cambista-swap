@@ -186,7 +186,7 @@ async def test_no_lock_and_no_connection_is_held_while_the_balance_is_read(stage
         shown = await quoted(stage, client)
 
     assert (created.status_code, shown["shortage"]) == (201, None)
-    assert network.calls == ["balance"] * 3
+    assert network.calls == ["check_testnet", "balance", "balance", "balance"]
 
 
 async def test_the_balance_for_the_form_is_read_once_a_minute_and_for_a_new_swap_every_time(stage: Stage) -> None:
@@ -319,7 +319,7 @@ async def test_a_balance_that_was_never_read_holds_no_quote_for_long_and_the_rea
         assert [(await quoted(stage, client))["maximum"] for _ in range(3)] == ["0.03125"] * 3
         stage.clock.advance(60)
         await quoted(stage, client)
-        assert (network.calls, ended) == (["balance"], [])
+        assert (network.calls, ended) == (["check_testnet", "balance"], [])
 
     assert ended == ["balance"]
 
@@ -336,7 +336,7 @@ async def test_a_quote_that_comes_during_the_very_first_read_waits_for_it_briefl
         answers.set()
 
         assert (await waiting)["maximum"] == "0.01855"
-        assert network.calls == ["balance"]
+        assert network.calls == ["check_testnet", "balance"]
 
 
 async def test_the_hint_agrees_with_a_refusal_and_the_balance_is_read_again_a_minute_after_it(stage: Stage) -> None:
