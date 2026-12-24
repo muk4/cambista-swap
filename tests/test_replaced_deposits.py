@@ -178,6 +178,13 @@ async def test_the_place_is_handed_over_exactly_when_the_deposit_was_unknown_for
         assert (await stage.column("SELECT is_main FROM deposits ORDER BY id"))[-2:] == places
 
 
+async def test_a_dead_deposit_is_replaced_at_once(stage: Stage, copy: Copy, swap: dict[str, str]) -> None:
+    force(stage, await detected(stage, copy, swap), TxKind.DEAD)
+    await detected(stage, copy, swap)
+
+    assert await stage.column(MAIN) == [False, True]
+
+
 async def test_many_passes_in_the_same_moment_are_not_enough(stage: Stage, copy: Copy, swap: dict[str, str]) -> None:
     await doubted_beside_another(stage, copy, swap)
 
