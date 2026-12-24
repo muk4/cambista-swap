@@ -1,4 +1,5 @@
 import asyncio
+import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -23,11 +24,12 @@ UNKNOWN_HASH = ""
 class _Progress:
     number: int
     block_hash: str
+    block_time: int | None = None
     found: list[Deposit] = field(default_factory=list[Deposit])
 
     @property
     def cursor(self) -> Cursor:
-        return f"{self.number}:{self.block_hash}"
+        return f"{self.number}:{self.block_hash}:{self.block_time or ''}"
 
 
 class DepositReader:
@@ -38,22 +40,26 @@ class DepositReader:
 
     async def read(self, addresses: Collection[str], cursor: Cursor | None) -> Reading:
         progress: _Progress | None = None
-        head = 0
+        head, start = 0, ""
         watched = {address.lower(): address for address in addresses}
 
         try:
             async with asyncio.timeout(self._config.call_seconds):
                 head = await self._blocks.head()
                 progress = self._start(cursor, head)
+                start = progress.cursor
 
                 while progress.number < head:
                     await self._read_next(progress, head, watched)
         except (ProviderUnavailableError, TimeoutError) as error:
-            if progress is None or progress.cursor == cursor:
+            if progress is None or progress.cursor == start:
                 message = f"No block was read: {str(error) or 'the provider did not answer in time'}"
                 raise ProviderUnavailableError(message) from None
 
-        return Reading(progress.found, progress.cursor, is_complete=progress.number == head)
+        return Reading(progress.found, progress.cursor, is_complete=progress.number == head and self._is_recent(progress.block_time))
+
+    def _is_recent(self, block_time: int | None) -> bool:
+        return block_time is not None and time.time() - block_time <= self._config.newest_block_seconds
 
     def _start(self, cursor: Cursor | None, head: int) -> _Progress:
         if cursor is None:
@@ -67,12 +73,12 @@ class DepositReader:
         for block in await asyncio.gather(*map(self._blocks.read, numbers)):
             if progress.block_hash not in {UNKNOWN_HASH, block.parent_hash}:
                 progress.number = max(0, progress.number - self._blocks.required_confirmations)
-                progress.block_hash = UNKNOWN_HASH
+                progress.block_hash, progress.block_time = UNKNOWN_HASH, None
 
                 return
 
             progress.found += await self._deposits_in(block, watched)
-            progress.number, progress.block_hash = block.number, block.hash
+            progress.number, progress.block_hash, progress.block_time = block.number, block.hash, block.time
 
     async def _deposits_in(self, block: Block, watched: Mapping[str, str]) -> list[Deposit]:
         transfers = [

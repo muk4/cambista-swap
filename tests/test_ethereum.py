@@ -22,10 +22,12 @@ from cambista.chains.base import (
     TxState,
     WrongNetworkError,
 )
+from cambista.chains.eth import refusals
 from cambista.chains.eth.blocks import EthereumBlocks
 from cambista.chains.eth.deposit_reader import DepositReader
 from cambista.chains.eth.provider import ProviderRefusalError
 from cambista.chains.eth.wei import from_wei, to_wei
+from cambista.config import PAYMENT_LIMITS, Config
 
 if TYPE_CHECKING:
     from controlled_network import ControlledNetwork
@@ -42,6 +44,8 @@ FORWARDING_CODE = "0x5f5f5f5f3473{address}5af1"
 TRANSFER_EVENT = "ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
 TOKEN_CODE = f"0x600a5f5260043573{SOMEBODY[2:]}7f{TRANSFER_EVENT}60205fa300"
 NEW_ACCOUNT_GAS = 204_600
+STACK_EXHAUSTING_CODE = "0x5b5f5f56"
+GAS_BURNING_CODE = "0x5b5f56"
 
 
 @pytest.fixture
@@ -63,10 +67,8 @@ async def read_ten_blocks(network: LocalEthereum) -> tuple[str, Cursor]:
     return address, (await network.find_deposits([address], None)).cursor
 
 
-def reader(network: LocalEthereum, call_seconds: float = SETTINGS.call_seconds) -> DepositReader:
-    blocks = EthereumBlocks(network.provider, SETTINGS.confirmations)
-
-    return DepositReader(network.provider, blocks, replace(SETTINGS, call_seconds=call_seconds))
+def reader(network: LocalEthereum) -> DepositReader:
+    return DepositReader(network.provider, EthereumBlocks(network.provider, SETTINGS.confirmations), SETTINGS)
 
 
 async def read_all(reader: DepositReader, addresses: list[str], cursor: Cursor | None) -> tuple[list[Deposit], Cursor, int]:
@@ -161,7 +163,63 @@ async def test_a_first_read_goes_a_hundred_blocks_back(network: LocalEthereum) -
     assert [deposit.tx_hash for deposit in found] == [recent]
 
 
-async def test_a_long_read_continues_where_it_ran_out_of_time_and_loses_nothing(network: LocalEthereum) -> None:
+@pytest.mark.parametrize("from_index", [None, 1], ids=["payout", "refund"])
+@pytest.mark.parametrize("code", [STACK_EXHAUSTING_CODE, GAS_BURNING_CODE], ids=["stack", "gas"])
+@pytest.mark.parametrize("known", [refusals.REFUSALS, ()], ids=["listed", "unlisted"])
+async def test_a_contract_that_breaks_the_estimate_is_refused_also_with_an_unlisted_answer(
+    network: LocalEthereum, monkeypatch: pytest.MonkeyPatch, from_index: int | None, code: str, known: tuple[str, ...]
+) -> None:
+    network.pay(network.deposit_address(1), AMOUNT)
+    network.mine()
+    network.anvil.ask("anvil_setCode", CONTRACT, code)
+    monkeypatch.setattr(refusals, "REFUSALS", known)
+
+    with pytest.raises(RejectedError, match="cannot take the transfer" if known else "cannot take the transfer, although"):
+        await network.sign(Transfer(from_index, CONTRACT, AMOUNT))
+
+
+async def test_a_payout_to_a_contract_that_breaks_the_estimate_fails_after_the_retries_and_holds_nobody_back(
+    stage: Stage, network: LocalEthereum, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(refusals, "REFUSALS", ())
+    network.anvil.ask("anvil_setCode", CONTRACT, STACK_EXHAUSTING_CODE)
+
+    async with stage.copy() as copy:
+        failing = await stage.queue_payout(copy, **{**SOL_TO_ETH, "payout_address": CONTRACT})
+        good = await stage.queue_payout(copy, **SOL_TO_ETH)
+        await stage.finish(copy)
+        assert (await stage.status(failing), await stage.status(good)) == ("paying_out", "completed")
+
+        for wait in PAYMENT_LIMITS.retry_waits_seconds:
+            assert await stage.status(failing) == "paying_out"
+            stage.clock.advance(wait)
+            await copy.pay_out("ETH")
+
+    assert (await stage.status(failing), (await stage.read(failing))["reason"]) == ("failed", "payment_failed")
+    assert len(await stage.tx_hashes()) == 1
+
+
+async def test_a_swap_paid_on_time_does_not_expire_while_the_node_stands_still(stage: Stage, network: LocalEthereum) -> None:
+    async with stage.copy() as copy:
+        swap = await stage.create()
+        network.fall_behind()
+        network.provider.block_age_seconds = 3600
+        stage.deposit(swap)
+        network.mine()
+        stage.clock.advance(Config.deposit_window_seconds)
+
+        for _ in range(2):
+            await copy.find_deposits()
+            assert await stage.status(swap) == "waiting_deposit"
+
+        network.provider.block_age_seconds = 0
+        network.catch_up()
+        await stage.finish(copy)
+
+    assert (await stage.status(swap), stage.refunded(swap)) == ("completed", [])
+
+
+async def test_a_long_read_continues_where_it_was_cut_off_and_loses_nothing(network: LocalEthereum) -> None:
     address = network.deposit_address(1)
     cursor = (await network.find_deposits([address], None)).cursor
     paid: list[str] = []
@@ -170,11 +228,12 @@ async def test_a_long_read_continues_where_it_ran_out_of_time_and_loses_nothing(
         paid.append(network.pay(address, AMOUNT))
         network.mine(500)
 
-    found, cursor, reads = await read_all(reader(network, call_seconds=0.5), [address], cursor)
+    network.provider.answers_between_outages = 1500
+    found, cursor, reads = await read_all(reader(network), [address], cursor)
 
     assert [deposit.tx_hash for deposit in found] == paid
     assert reads > 2, "One read was enough, so nothing was continued"
-    assert cursor.startswith("5000:")
+    assert cursor.startswith("5001:")
 
 
 async def test_a_deposit_moved_by_a_reorganisation_is_found_again(network: LocalEthereum) -> None:

@@ -14,6 +14,10 @@ FAILED_EXECUTION = (
     "invalid opcode",
     "invalid jump",
     "stack underflow",
+    "stack limit reached",
+    "gas uint64 overflow",
+    "return data out of bounds",
+    "out of memory",
 )
 REFUSED_TRANSACTION = ("insufficient funds", "underpriced", "intrinsic gas too low", "exceeds block gas limit", "invalid sender", "invalid chain id")
 REFUSALS = (*ALREADY_KNOWN, *NONCE_USED, *FAILED_EXECUTION, *REFUSED_TRANSACTION)

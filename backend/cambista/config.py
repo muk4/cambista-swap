@@ -43,10 +43,12 @@ class EthereumConfig:
     chain_id: int = 11155111
     confirmations: int = OFFER.asset("ETH").confirmations
     call_seconds: float = 8
+    estimate_seconds: float = 2
     fee_multiplier: Decimal = Decimal("2.5")
     replacement_multiplier: Decimal = Decimal("1.25")
     most_gas: int = 300_000
     first_read_blocks: int = 100
+    newest_block_seconds: float = 120
     blocks_at_once: int = 5
 
 

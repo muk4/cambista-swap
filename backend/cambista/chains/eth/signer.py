@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 from eth_utils.address import to_checksum_address
 
-from cambista.chains.base import RejectedError, SignedTx
+from cambista.chains.base import ProviderUnavailableError, RejectedError, SignedTx
 from cambista.chains.eth.provider import ProviderRefusalError, quantity
 from cambista.chains.eth.wei import from_wei
 
@@ -41,20 +41,37 @@ class EthereumSigner:
     async def raised_gas_price(self) -> int:
         return int(Decimal(await self._provider.number("eth_gasPrice")) * self._config.fee_multiplier)
 
-    async def gas(self, sender: str, to_address: str, value: int) -> int:
-        call = {"from": sender, "to": to_address, "value": hex(value)}
-
+    async def gas(self, sender: str, to_address: str, value: int, own_address: str) -> int:
         try:
-            gas = quantity(await self._provider.ask("eth_estimateGas", call))
+            gas = await self._estimate(sender, to_address, value)
         except ProviderRefusalError as error:
             message = f"{to_address} cannot take the transfer: {error}"
             raise RejectedError(message) from None
+        except ProviderUnavailableError:
+            gas = await self._estimate_unless_receiver_fails(sender, to_address, value, own_address)
 
         if gas > self._config.most_gas:
             message = f"A transfer to {to_address} takes {gas} gas, more than {self._config.most_gas}"
             raise RejectedError(message)
 
         return gas
+
+    async def _estimate(self, sender: str, to_address: str, value: int) -> int:
+        call = {"from": sender, "to": to_address, "value": hex(value)}
+
+        return quantity(await self._provider.in_time(self._provider.ask("eth_estimateGas", call), self._config.estimate_seconds))
+
+    async def _estimate_unless_receiver_fails(self, sender: str, to_address: str, value: int, own_address: str) -> int:
+        try:
+            await self._estimate(sender, own_address, value)
+        except ProviderRefusalError as error:
+            raise ProviderUnavailableError(str(error)) from None
+
+        try:
+            return await self._estimate(sender, to_address, value)
+        except (ProviderRefusalError, ProviderUnavailableError) as error:
+            message = f"{to_address} cannot take the transfer, although {own_address} can: {error}"
+            raise RejectedError(message) from None
 
     def sign(self, account: LocalAccount, payment: Payment) -> SignedTx:
         signed = account.sign_transaction(
