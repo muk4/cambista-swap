@@ -318,9 +318,26 @@ async def test_a_balance_that_was_never_read_holds_no_quote_for_long_and_the_rea
 
     async with asyncio.timeout(15), server(stage, IMPATIENT, SOL=network) as client:
         assert [(await quoted(stage, client))["maximum"] for _ in range(3)] == ["0.03125"] * 3
+        stage.clock.advance(60)
+        await quoted(stage, client)
         assert (network.calls, ended) == (["balance"], [])
 
     assert ended == ["balance"]
+
+
+async def test_a_quote_that_comes_during_the_very_first_read_waits_for_it_briefly(stage: Stage) -> None:
+    fund(stage, "0.4")
+    network = InterferingNetwork(stage.networks["SOL"])
+    answers = asyncio.Event()
+    network.before["balance"] = wait_for(answers)
+
+    async with server(stage, SOL=network) as client:
+        waiting = asyncio.create_task(quoted(stage, client))
+        await asyncio.sleep(0.2)
+        answers.set()
+
+        assert (await waiting)["maximum"] == "0.01855"
+        assert network.calls == ["balance"]
 
 
 async def test_the_hint_agrees_with_a_refusal_and_the_balance_is_read_again_a_minute_after_it(stage: Stage) -> None:
@@ -502,6 +519,16 @@ async def test_a_payout_a_lagging_node_has_not_seen_is_taken_off_its_balance_unt
         assert answer.status_code == 201
     else:
         assert told(answer) == refusal(503, "NO_LIQUIDITY", asset=asset, maximum=maximum)
+
+
+async def test_a_payout_from_before_midnight_is_still_taken_off_after_it_but_not_from_the_new_day(stage: Stage) -> None:
+    network = InterferingNetwork(stage.networks["SOL"])
+    stage.clock.advance(11 * 3600 + 55 * 60)
+    await pay_out_unseen(stage, "0.4", {"payout_asset": "SOL"}, network)
+    stage.clock.advance(120)
+
+    async with server(stage, with_limits(daily_payout_usd=Decimal(20)), SOL=network) as client:
+        assert (await quoted(stage, client))["maximum"] == "0.008556"
 
 
 async def test_two_server_copies_never_reserve_money_already_paid_out_when_one_asks_a_lagging_node(stage: Stage) -> None:
