@@ -5,7 +5,18 @@ from typing import TYPE_CHECKING
 import asyncpg
 import pytest
 from database_session import session
-from failing_payments import OTHER_ETH, PAYOUT, REFUND, TO_OTHER_ETH, TO_THIRD_ETH, BreakingNetwork, let_time_pass, wait_out
+from failing_payments import (
+    OTHER_ETH,
+    PAYOUT,
+    REFUND,
+    TO_OTHER_ETH,
+    TO_THIRD_ETH,
+    BreakingNetwork,
+    assert_paid_out_once,
+    breaking,
+    let_time_pass,
+    wait_out,
+)
 from interfering_network import Crash, crash, meeting
 from swapping import REFUND_ETH
 
@@ -41,10 +52,7 @@ def story_of_a_failure(name: str) -> list[str]:
 async def test_a_payment_that_cannot_be_signed_is_tried_after_1_10_and_60_minutes_and_then_fails(
     stage: Stage, direction: Direction, error: Exception
 ) -> None:
-    network = BreakingNetwork(stage.networks["ETH"])
-    network.broken[REFUND_ETH] = error
-
-    async with stage.copy(ETH=network) as copy:
+    async with breaking(stage, **{REFUND_ETH: error}) as (network, copy):
         swap = await direction.queue(stage, copy)
         await copy.pay_out("ETH")
 
@@ -70,10 +78,7 @@ async def test_a_payment_that_cannot_be_signed_is_tried_after_1_10_and_60_minute
 
 
 async def test_a_payout_said_to_be_below_the_fee_every_time_fails_in_the_end(stage: Stage) -> None:
-    network = BreakingNetwork(stage.networks["ETH"])
-    network.broken[REFUND_ETH] = AmountBelowFeeError("the fee takes all of it")
-
-    async with stage.copy(ETH=network) as copy:
+    async with breaking(stage, **{REFUND_ETH: AmountBelowFeeError("the fee takes all of it")}) as (network, copy):
         swap = await PAYOUT.queue(stage, copy)
         await let_time_pass(stage, copy, 2 * HOURS)
 
@@ -82,10 +87,7 @@ async def test_a_payout_said_to_be_below_the_fee_every_time_fails_in_the_end(sta
 
 @pytest.mark.parametrize("direction", [PAYOUT, REFUND], ids=str)
 async def test_a_payment_goes_out_as_soon_as_a_retry_can_be_signed(stage: Stage, direction: Direction) -> None:
-    network = BreakingNetwork(stage.networks["ETH"])
-    network.broken[REFUND_ETH] = NO_FUNDS
-
-    async with stage.copy(ETH=network) as copy:
+    async with breaking(stage, **{REFUND_ETH: NO_FUNDS}) as (network, copy):
         swap = await direction.queue(stage, copy)
         await wait_out(stage, copy, 60)
         network.broken.clear()
@@ -104,10 +106,7 @@ async def test_a_payment_goes_out_as_soon_as_a_retry_can_be_signed(stage: Stage,
 
 
 async def test_a_refund_that_falls_below_the_fee_on_a_retry_says_so(stage: Stage) -> None:
-    network = BreakingNetwork(stage.networks["ETH"])
-    network.broken[REFUND_ETH] = NO_FUNDS
-
-    async with stage.copy(ETH=network) as copy:
+    async with breaking(stage, **{REFUND_ETH: NO_FUNDS}) as (network, copy):
         swap = await stage.queue_refund(copy)
         await copy.pay_out("ETH")
         network.broken[REFUND_ETH] = AmountBelowFeeError("the fee takes all of it")
@@ -119,10 +118,7 @@ async def test_a_refund_that_falls_below_the_fee_on_a_retry_says_so(stage: Stage
 
 @pytest.mark.parametrize("error", [NO_FUNDS, TimeoutError(), ValueError("a bug"), ProviderDownError("only here")], ids=repr)
 async def test_a_payment_that_always_breaks_holds_nobody_back(stage: Stage, error: Exception) -> None:
-    network = BreakingNetwork(stage.networks["ETH"])
-    network.broken[REFUND_ETH] = error
-
-    async with stage.copy(ETH=network) as copy:
+    async with breaking(stage, **{REFUND_ETH: error}) as (_network, copy):
         broken = await PAYOUT.queue(stage, copy)
         second = await stage.queue_payout(copy, **TO_OTHER_ETH)
         await stage.finish(copy)
@@ -135,9 +131,7 @@ async def test_a_payment_that_always_breaks_holds_nobody_back(stage: Stage, erro
 @pytest.mark.parametrize("error", [ProviderDownError("no answer"), TimeoutError(), ConnectionError("refused")], ids=repr)
 @pytest.mark.parametrize("direction", [PAYOUT, REFUND], ids=str)
 async def test_an_outage_of_several_hours_uses_up_no_attempts(stage: Stage, direction: Direction, error: Exception) -> None:
-    network = BreakingNetwork(stage.networks["ETH"])
-
-    async with stage.copy(ETH=network) as copy:
+    async with breaking(stage) as (network, copy):
         swap = await direction.queue(stage, copy)
         network.go_down(error)
         await let_time_pass(stage, copy, 5 * HOURS)
@@ -150,10 +144,7 @@ async def test_an_outage_of_several_hours_uses_up_no_attempts(stage: Stage, dire
 
 
 async def test_an_outage_in_the_middle_of_the_retries_costs_none_of_them(stage: Stage) -> None:
-    network = BreakingNetwork(stage.networks["ETH"])
-    network.broken[REFUND_ETH] = NO_FUNDS
-
-    async with stage.copy(ETH=network) as copy:
+    async with breaking(stage, **{REFUND_ETH: NO_FUNDS}) as (network, copy):
         await PAYOUT.queue(stage, copy)
         await wait_out(stage, copy, 60)
         network.broken.clear()
@@ -164,10 +155,7 @@ async def test_an_outage_in_the_middle_of_the_retries_costs_none_of_them(stage: 
 
 
 async def test_a_provider_that_fails_only_the_signing_makes_no_payment_fail(stage: Stage) -> None:
-    network = BreakingNetwork(stage.networks["ETH"])
-    network.broken[REFUND_ETH] = ProviderDownError("no answer")
-
-    async with stage.copy(ETH=network) as copy:
+    async with breaking(stage, **{REFUND_ETH: ProviderDownError("no answer")}) as (_network, copy):
         await PAYOUT.queue(stage, copy)
         await let_time_pass(stage, copy, 5 * HOURS)
 
@@ -175,9 +163,7 @@ async def test_a_provider_that_fails_only_the_signing_makes_no_payment_fail(stag
 
 
 async def test_a_network_that_is_down_is_not_asked_about_every_payment(stage: Stage) -> None:
-    network = BreakingNetwork(stage.networks["ETH"])
-
-    async with stage.copy(ETH=network) as copy:
+    async with breaking(stage) as (network, copy):
         for _ in range(3):
             await PAYOUT.queue(stage, copy)
 
@@ -240,10 +226,7 @@ async def test_a_copy_that_signs_late_does_not_send_a_payment_another_copy_has_g
     ids=str,
 )
 async def test_a_crash_while_counting_a_failed_signing_leaves_nothing_half_saved(stage: Stage, table: str, waits: tuple[int, ...]) -> None:
-    network = BreakingNetwork(stage.networks["ETH"])
-    network.broken[REFUND_ETH] = NO_FUNDS
-
-    async with stage.copy(ETH=network) as copy:
+    async with breaking(stage, **{REFUND_ETH: NO_FUNDS}) as (_network, copy):
         swap = await PAYOUT.queue(stage, copy)
 
         if waits:
@@ -279,12 +262,13 @@ async def test_a_crash_around_a_failed_signing_starts_the_count_where_it_was(sta
         with pytest.raises(Crash):
             await copy.pay_out("ETH")
 
-    assert await stage.column(PAYMENTS) == ["payout queued 0"]
+        assert await stage.column(PAYMENTS) == ["payout queued 0"]
+        assert await stage.tx_hashes() == []
 
     async with stage.copy() as restarted:
         await stage.finish(restarted)
 
-    assert (await stage.status(swap), len(stage.networks["ETH"].received(REFUND_ETH))) == ("completed", 1)
+    await assert_paid_out_once(stage, swap)
 
 
 async def test_a_payment_that_waits_is_left_alone_until_its_time_also_after_a_restart(stage: Stage) -> None:
@@ -324,9 +308,7 @@ async def test_no_lock_is_held_while_a_broken_signing_is_looked_into(stage: Stag
 
 
 async def test_only_a_payment_that_broke_by_itself_is_an_error_in_the_log(stage: Stage, caplog: pytest.LogCaptureFixture) -> None:
-    network = BreakingNetwork(stage.networks["ETH"])
-
-    async with stage.copy(ETH=network) as copy:
+    async with breaking(stage) as (network, copy):
         await PAYOUT.queue(stage, copy)
         network.go_down()
         await copy.pay_out("ETH")

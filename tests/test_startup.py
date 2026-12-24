@@ -67,7 +67,12 @@ def quick_config(database_url: str) -> Config:
 
 
 def write(directory: Path, sql: str) -> None:
+    copytree(MIGRATIONS_DIRECTORY, directory, dirs_exist_ok=True)
     (directory / "0001_change.sql").write_text(sql, encoding="utf-8")
+
+
+def names(directory: Path) -> list[str]:
+    return sorted(file.name for file in directory.iterdir())
 
 
 async def assert_503_at_once(client: AsyncClient) -> None:
@@ -79,7 +84,6 @@ async def assert_503_at_once(client: AsyncClient) -> None:
 
 
 async def test_health_does_not_wait_for_a_migration_that_is_still_running(database_url: str, tmp_path: Path) -> None:
-    copytree(MIGRATIONS_DIRECTORY, tmp_path, dirs_exist_ok=True)
     write(tmp_path, SLOW_MIGRATION)
 
     async with serving(quick_config(database_url), tmp_path) as client:
@@ -194,7 +198,7 @@ async def test_a_passing_database_error_delays_the_migration_instead_of_stopping
     async with serving(quick_config(database_url), tmp_path) as client:
         await wait_until_healthy(client)
 
-    assert await first_column(database_url, "SELECT name FROM schema_migrations") == ["0001_change.sql"]
+    assert await first_column(database_url, "SELECT name FROM schema_migrations ORDER BY name COLLATE \"C\"") == names(tmp_path)
 
 
 async def test_two_copies_start_while_a_migration_outlasts_the_lock_timeout(database_url: str, tmp_path: Path) -> None:

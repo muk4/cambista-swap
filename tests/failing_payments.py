@@ -1,13 +1,14 @@
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, override
 
 from interfering_network import InterferingNetwork
-from swapping import SOL_TO_ETH
+from swapping import REFUND_ETH, SOL_TO_ETH
 
 from cambista.chains.base import ProviderDownError
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import AsyncGenerator, Awaitable, Callable
 
     from interfering_network import Interference
     from stage import Copy, Stage
@@ -72,6 +73,15 @@ def failing(error: Exception) -> Interference:
     return fail
 
 
+@asynccontextmanager
+async def breaking(stage: Stage, **broken: Exception) -> AsyncGenerator[tuple[BreakingNetwork, Copy]]:
+    network = BreakingNetwork(stage.networks["ETH"])
+    network.broken |= broken
+
+    async with stage.copy(ETH=network) as copy:
+        yield network, copy
+
+
 async def wait_out(stage: Stage, copy: Copy, *waits: int) -> None:
     await copy.pay_out("ETH")
 
@@ -84,3 +94,9 @@ async def let_time_pass(stage: Stage, copy: Copy, seconds: int, step: int = 60) 
     for _ in range(seconds // step):
         stage.clock.advance(step)
         await copy.pay_out("ETH")
+
+
+async def assert_paid_out_once(stage: Stage, swap: dict[str, str]) -> None:
+    assert await stage.status(swap) == "completed"
+    assert list(stage.networks["ETH"].received(REFUND_ETH)) == await stage.tx_hashes()
+    assert len(await stage.tx_hashes()) == 1

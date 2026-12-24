@@ -3,7 +3,7 @@ import logging
 from typing import TYPE_CHECKING
 
 import pytest
-from failing_payments import OTHER_ETH, PAYOUT, REFUND, TO_OTHER_ETH, BreakingNetwork, failing, let_time_pass
+from failing_payments import OTHER_ETH, PAYOUT, REFUND, TO_OTHER_ETH, BreakingNetwork, assert_paid_out_once, breaking, failing, let_time_pass
 from interfering_network import Crash, crash, meeting
 from serving import health
 from swapping import REFUND_ETH
@@ -41,6 +41,18 @@ async def send(stage: Stage, copy: Copy, direction: Direction) -> tuple[dict[str
     return swap, str((await stage.tx_hashes())[0])
 
 
+async def get_stuck(stage: Stage, copy: Copy) -> str:
+    _, tx_hash = await send(stage, copy, PAYOUT)
+    await let_time_pass(stage, copy, HOUR + MINUTE)
+
+    return tx_hash
+
+
+async def assert_queue_moves_on(stage: Stage, copy: Copy) -> None:
+    await copy.pay_out("ETH")
+    assert (len(await stage.tx_hashes()), await health(stage.client)) == (2, (200, "OK"))
+
+
 def force(stage: Stage, tx_hash: str, kind: TxKind, confirmations: int = 0) -> None:
     stage.networks["ETH"].forced_states[tx_hash] = TxState(kind, confirmations)
 
@@ -50,9 +62,7 @@ def force(stage: Stage, tx_hash: str, kind: TxKind, confirmations: int = 0) -> N
 async def test_a_transaction_that_can_no_longer_go_through_fails_the_swap_at_once(
     stage: Stage, direction: Direction, kind: TxKind, confirmations: int
 ) -> None:
-    network = BreakingNetwork(stage.networks["ETH"])
-
-    async with stage.copy(ETH=network) as copy:
+    async with breaking(stage) as (network, copy):
         swap, tx_hash = await send(stage, copy, direction)
         force(stage, tx_hash, kind, confirmations)
         await copy.pay_out("ETH")
@@ -71,9 +81,7 @@ async def test_a_transaction_that_can_no_longer_go_through_fails_the_swap_at_onc
 @pytest.mark.parametrize("direction", [PAYOUT, REFUND], ids=str)
 @pytest.mark.parametrize("kind", [TxKind.PENDING, TxKind.UNKNOWN])
 async def test_an_hour_without_a_block_fails_the_swap_and_nothing_more_is_sent(stage: Stage, direction: Direction, kind: TxKind) -> None:
-    network = BreakingNetwork(stage.networks["ETH"])
-
-    async with stage.copy(ETH=network) as copy:
+    async with breaking(stage) as (network, copy):
         swap, tx_hash = await send(stage, copy, direction)
         force(stage, tx_hash, kind)
         await let_time_pass(stage, copy, HOUR)
@@ -89,15 +97,13 @@ async def test_an_hour_without_a_block_fails_the_swap_and_nothing_more_is_sent(s
 
 async def test_a_stuck_transaction_holds_the_queue_until_the_owner_replaces_it(stage: Stage) -> None:
     async with stage.copy() as copy:
-        _, tx_hash = await send(stage, copy, PAYOUT)
-        await let_time_pass(stage, copy, HOUR + MINUTE)
+        tx_hash = await get_stuck(stage, copy)
         waiting = await stage.queue_payout(copy, **TO_OTHER_ETH)
         await let_time_pass(stage, copy, 5 * HOUR)
         assert (await stage.status(waiting), len(await stage.tx_hashes()), await health(stage.client)) == ("paying_out", 1, STUCK)
 
         force(stage, tx_hash, TxKind.DEAD)
-        await copy.pay_out("ETH")
-        assert (len(await stage.tx_hashes()), await health(stage.client)) == (2, (200, "OK"))
+        await assert_queue_moves_on(stage, copy)
 
         await stage.finish(copy)
 
@@ -105,11 +111,8 @@ async def test_a_stuck_transaction_holds_the_queue_until_the_owner_replaces_it(s
 
 
 async def test_the_queue_waits_when_the_network_does_not_say_what_happened_to_a_stuck_transaction(stage: Stage) -> None:
-    network = BreakingNetwork(stage.networks["ETH"])
-
-    async with stage.copy(ETH=network) as copy:
-        await send(stage, copy, PAYOUT)
-        await let_time_pass(stage, copy, HOUR + MINUTE)
+    async with breaking(stage) as (network, copy):
+        await get_stuck(stage, copy)
         await stage.queue_payout(copy, **TO_OTHER_ETH)
         network.before["tx_state"] = failing(ProviderDownError("no answer"))
         await copy.pay_out("ETH")
@@ -166,12 +169,10 @@ async def test_a_transaction_confirmed_at_the_last_moment_completes_the_swap(sta
 
 async def test_a_given_up_transaction_that_got_into_a_block_lets_the_queue_move_on(stage: Stage) -> None:
     async with stage.copy() as copy:
-        await send(stage, copy, PAYOUT)
-        await let_time_pass(stage, copy, HOUR + MINUTE)
+        await get_stuck(stage, copy)
         stage.networks["ETH"].mine()
         await stage.queue_payout(copy, **TO_OTHER_ETH)
-        await copy.pay_out("ETH")
-        assert (len(await stage.tx_hashes()), await health(stage.client)) == (2, (200, "OK"))
+        await assert_queue_moves_on(stage, copy)
 
         stage.networks["ETH"].mine(6)
         await copy.pay_out("ETH")
@@ -181,9 +182,7 @@ async def test_a_given_up_transaction_that_got_into_a_block_lets_the_queue_move_
 
 @pytest.mark.parametrize("error", [ProviderDownError("no answer"), TimeoutError()], ids=repr)
 async def test_an_outage_of_several_hours_does_not_count_towards_the_hour(stage: Stage, error: Exception) -> None:
-    network = BreakingNetwork(stage.networks["ETH"])
-
-    async with stage.copy(ETH=network) as copy:
+    async with breaking(stage) as (network, copy):
         swap, tx_hash = await send(stage, copy, PAYOUT)
         await let_time_pass(stage, copy, HOUR // 2)
         network.go_down(error)
@@ -217,7 +216,7 @@ async def test_a_service_that_was_off_for_hours_sends_the_saved_transaction_agai
         assert await stage.status(swap) == "paying_out"
         await stage.finish(restarted)
 
-    assert (await stage.status(swap), len(stage.networks["ETH"].received(REFUND_ETH))) == ("completed", 1)
+    await assert_paid_out_once(stage, swap)
 
 
 async def test_a_transaction_in_a_block_is_not_given_up_for_missing_confirmations(stage: Stage) -> None:
@@ -260,9 +259,7 @@ async def test_a_transaction_the_network_keeps_refusing_fails_the_swap_and_is_no
 
 
 async def test_a_transaction_accepted_in_between_is_not_given_up_for_refusals(stage: Stage) -> None:
-    network = BreakingNetwork(stage.networks["ETH"])
-
-    async with stage.copy(ETH=network) as copy:
+    async with breaking(stage) as (network, copy):
         swap, tx_hash = await send(stage, copy, PAYOUT)
         force(stage, tx_hash, TxKind.UNKNOWN)
 
@@ -277,9 +274,7 @@ async def test_a_transaction_accepted_in_between_is_not_given_up_for_refusals(st
 
 
 async def test_refusing_a_transaction_the_network_knows_or_had_in_a_block_is_no_failure(stage: Stage) -> None:
-    network = BreakingNetwork(stage.networks["ETH"])
-
-    async with stage.copy(ETH=network) as copy:
+    async with breaking(stage) as (network, copy):
         swap, tx_hash = await send(stage, copy, PAYOUT)
         network.before["broadcast"] = failing(REFUSED)
         await refuse_for(stage, copy, 2 * PAYMENT_LIMITS.refusals)
@@ -292,7 +287,7 @@ async def test_refusing_a_transaction_the_network_knows_or_had_in_a_block_is_no_
         stage.networks["ETH"].forced_states.clear()
         await stage.finish(copy)
 
-    assert (await stage.status(swap), len(stage.networks["ETH"].received(REFUND_ETH))) == ("completed", 1)
+    await assert_paid_out_once(stage, swap)
 
 
 @pytest.mark.parametrize("kind", [TxKind.PENDING, TxKind.DEAD])
@@ -365,9 +360,7 @@ async def test_a_crash_while_giving_up_leaves_nothing_half_saved(stage: Stage, t
 
 @pytest.mark.parametrize("moment", ["before", "after"])
 async def test_a_crash_while_asking_about_a_transaction_gives_nothing_up_and_sends_nothing_new(stage: Stage, moment: str) -> None:
-    network = BreakingNetwork(stage.networks["ETH"])
-
-    async with stage.copy(ETH=network) as copy:
+    async with breaking(stage) as (network, copy):
         swap, tx_hash = await send(stage, copy, PAYOUT)
         await let_time_pass(stage, copy, HOUR)
         stage.clock.advance(MINUTE)

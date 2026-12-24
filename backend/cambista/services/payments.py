@@ -195,9 +195,10 @@ class Payments:
             await self._count_failed_signing(payment)
 
     async def _leave_broken(self, payment: Payment, error: Exception) -> None:
-        logger.error("The %s payment %s was not signed", self._context.asset, payment.id, exc_info=error)
-
-        if not isinstance(error, ProviderDownError):
+        if isinstance(error, ProviderDownError):
+            logger.warning("The %s payment %s was not signed and will be tried again: %s", self._context.asset, payment.id, error)
+        else:
+            logger.error("The %s payment %s was not signed", self._context.asset, payment.id, exc_info=error)
             await self._count_failed_signing(payment)
 
     async def _count_failed_signing(self, payment: Payment) -> None:
