@@ -12,6 +12,11 @@ import { Texts } from "../texts/texts";
     </p>
   `,
   styles: `
+    :host {
+      display: block;
+      margin-top: 0.75rem;
+    }
+
     p {
       margin: 0;
       color: var(--faint-ink);
