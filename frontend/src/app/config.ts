@@ -11,6 +11,7 @@ export const config = {
   payoutShownDigits: 6,
   swapRefreshMs: 5000,
   expiryWarningSeconds: 600,
+  copiedNoticeMs: 4000,
   addressMaxLength: 128,
   turnstileTimeoutMs: 30_000,
   turnstileSiteKey: TURNSTILE_SITE_KEY,

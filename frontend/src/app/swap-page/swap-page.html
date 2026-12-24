@@ -30,6 +30,7 @@
   } @else {
     <app-instruction [swap]="swap" [payout]="payout()" />
   }
+  <app-swap-actions [swap]="swap" />
   <app-event-log [events]="found.events" [isLive]="found.isLive" />
 }
 @if (isRateLimited()) {
