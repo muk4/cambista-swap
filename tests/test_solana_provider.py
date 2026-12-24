@@ -94,11 +94,14 @@ def row(signature: str, slot: int, err: object = None) -> dict[str, object]:
     return {"signature": signature, "slot": slot, "err": err}
 
 
-def arrival(lamports: int, balance: int, address: str = DEPOSIT_ADDRESS) -> dict[str, object]:
-    transfer = {"program": "system", "parsed": {"type": "transfer", "info": {"source": PAYOUT_SOL, "destination": address, "lamports": lamports}}}
+def arrival(
+    lamports: int, balance: int, address: str = DEPOSIT_ADDRESS, instruction: tuple[str, str] = ("system", "transfer"), err: object = None
+) -> dict[str, object]:
+    [program, kind] = instruction
+    transfer = {"program": program, "parsed": {"type": kind, "info": {"source": PAYOUT_SOL, "destination": address, "lamports": lamports}}}
 
     return {
-        "meta": {"err": None, "postBalances": [1, balance]},
+        "meta": {"err": err, "postBalances": [1, balance]},
         "transaction": {"message": {"accountKeys": [{"pubkey": PAYOUT_SOL}, {"pubkey": address}], "instructions": [transfer]}},
     }
 
@@ -666,3 +669,52 @@ async def test_a_part_of_a_history_never_ends_in_the_middle_of_a_slot(provider: 
 
     assert parts == [signatures[:1], signatures[1:4], signatures[4:]]
     assert [first.is_complete, second.is_complete, third.is_complete] == [False, False, True]
+
+
+async def test_a_first_read_without_addresses_remembers_where_to_start(provider: ScriptedProvider, network: SolanaNetwork) -> None:
+    provider.answers["getSlot"] = SOLANA.first_read_slots + SLOT
+    cursor = (await network.find_deposits([], None)).cursor
+
+    assert json.loads(cursor) == {"slot": SLOT, "accounts": {}}
+
+
+async def test_a_transfer_from_after_the_balance_was_read_is_left_for_the_next_read(provider: ScriptedProvider, network: SolanaNetwork) -> None:
+    provider.answers |= {
+        "getMultipleAccounts": watched(SLOT, 10),
+        "getSignaturesForAddress": [row(OTHER_SIGNATURE, SLOT + 1), row(SIGNATURE, SLOT - 1)],
+        "getTransaction": arrival(10, balance=10),
+    }
+    reading = await network.find_deposits([DEPOSIT_ADDRESS], None)
+
+    assert ([deposit.tx_hash for deposit in reading.deposits], reading.is_complete) == ([SIGNATURE], True)
+
+
+async def test_no_older_page_is_asked_for_once_the_known_slot_is_reached(provider: ScriptedProvider) -> None:
+    asked = SolanaProvider(f"{provider.url}/{API_KEY}", SOLANA.call_seconds)
+    provider.answers["getSignaturesForAddress"] = in_turn([row(OTHER_SIGNATURE, SLOT - 1), row(SIGNATURE, SLOT - 5)], [])
+    entries = await SolanaHistory(asked, 2).between(DEPOSIT_ADDRESS, SLOT - 5, SLOT)
+
+    assert [entry.signature for entry in entries.new] == [OTHER_SIGNATURE]
+    assert provider.asked["getSignaturesForAddress"] == 1
+    await asked.close()
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        arrival(10, balance=10, instruction=("other", "transfer")),
+        arrival(10, balance=10, instruction=("system", "transferWithSeed")),
+        arrival(10, balance=10, err={"InstructionError": [2, {"Custom": 1}]}),
+    ],
+    ids=["another program", "another instruction", "failed"],
+)
+async def test_only_a_plain_transfer_that_went_through_is_a_deposit(
+    provider: ScriptedProvider, network: SolanaNetwork, content: dict[str, object]
+) -> None:
+    provider.answers |= {
+        "getMultipleAccounts": watched(SLOT, 10),
+        "getSignaturesForAddress": [row(SIGNATURE, SLOT - 1)],
+        "getTransaction": content,
+    }
+
+    assert (await network.find_deposits([DEPOSIT_ADDRESS], None)).deposits == []

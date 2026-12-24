@@ -99,7 +99,7 @@ TxState(kind, confirmations)
 
 | Difference | Ethereum | Solana | Bitcoin (stage 2) |
 |---|---|---|---|
-| Finding deposits | consecutive blocks, stepping back 6 blocks when the hash of the last read block no longer matches | the address transaction history since the last known slot; a balance change is only a signal, so an address with money is also read once a minute, and a read counts only when the history explains the balance; several transfers in one transaction are added up, transfers made by programs do not count | WebSocket, with reading addresses as a fallback |
+| Finding deposits | consecutive blocks, stepping back 6 blocks when the hash of the last read block no longer matches | the address transaction history since the last known slot; a balance change is only a signal, so an address with money is also read after a start, after money left it and once an hour, and a read counts only when the history explains the balance; several transfers in one transaction are added up, transfers made by programs do not count | WebSocket, with reading addresses as a fallback |
 | When `dead` | another transaction with 6 confirmations used its nonce; `reverted` also only after 6 | its blockhash expired at the `finalized` level and it is neither in the full history nor among the transactions of its sender; we check with a margin of blocks, and a read error is never `dead` | another, confirmed transaction spent its funds |
 
 ### Tables
