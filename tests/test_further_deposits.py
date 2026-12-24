@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from decimal import Decimal
 from functools import partial
@@ -7,6 +8,7 @@ import asyncpg
 import pytest
 from database_session import session
 from interfering_network import InterferingNetwork, provider_down, two_meeting_networks
+from stage import wait_until_blocked
 
 from cambista.chains.base import RejectedError, TxKind, TxState
 from cambista.config import Config
@@ -372,6 +374,28 @@ async def test_two_copies_return_a_further_deposit_once(stage: Stage, caplog: py
     assert [record for record in caplog.records if record.levelno >= logging.ERROR] == []
     await assert_paid_and_the_rest_returned(stage, swap)
     assert [line for line in await stage.log(swap) if line in FURTHER_STORY] == FURTHER_STORY
+
+
+async def test_stamping_the_watch_deadlines_never_deadlocks_with_the_read_of_another_copy(stage: Stage) -> None:
+    async with stage.copy() as copy:
+        await finished(stage, copy)
+        await finished(stage, copy)
+
+        async with session(stage.database_url) as other_copy:
+            await other_copy.execute("UPDATE swaps SET watch_until = NULL")
+            first, second = await stage.column("SELECT id FROM swaps ORDER BY ctid")
+            lock_the_swap = "SELECT 1 FROM swaps WHERE id = $1 FOR UPDATE"
+
+            async with other_copy.transaction():
+                await other_copy.execute("SELECT 1 FROM chain_state WHERE asset = 'ETH' FOR UPDATE")
+                await other_copy.execute(lock_the_swap, second)
+                reading = asyncio.create_task(copy.find_deposits())
+                await wait_until_blocked(other_copy, reading)
+                await other_copy.execute(lock_the_swap, first)
+
+            await reading
+
+    assert await stage.column("SELECT count(*) FROM swaps WHERE watch_until IS NULL") == [0]
 
 
 async def move_the_cursor_of_an_older_copy_to_the_newest_block(stage: Stage) -> None:

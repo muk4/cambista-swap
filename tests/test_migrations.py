@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 import asyncpg
 import pytest
 from database_session import first_column, session
+from stage import wait_until_blocked
 
 from cambista.config import Config
 from cambista.db.database import MIGRATIONS_DIRECTORY, Database
@@ -84,6 +85,25 @@ async def test_the_new_cursor_starts_where_the_old_copy_had_read_to(database_url
     await migrate_once(config, MIGRATIONS_DIRECTORY)
 
     assert await first_column(database_url, "SELECT watch_cursor FROM chain_state ORDER BY asset") == [None, "read-to-here", None]
+
+
+async def test_the_migration_does_not_deadlock_with_an_older_copy_creating_a_swap(database_url: str, tmp_path: Path) -> None:
+    for migration in sorted(MIGRATIONS_DIRECTORY.glob("*.sql"))[:5]:
+        shutil.copy(migration, tmp_path)
+
+    config = Config(database_url=database_url)
+    await migrate_once(config, tmp_path)
+
+    async with session(database_url) as older_copy:
+        async with older_copy.transaction():
+            await older_copy.execute("SELECT 1 FROM chain_state WHERE asset = ANY('{ETH,SOL}') ORDER BY asset FOR UPDATE")
+            migrating = asyncio.create_task(migrate_once(config, MIGRATIONS_DIRECTORY))
+            await wait_until_blocked(older_copy, migrating)
+            await older_copy.execute(SWAP_AND_ITS_EVENTS)
+
+        await migrating
+
+    assert await first_column(database_url, "SELECT count(*) FROM schema_migrations") == [6]
 
 
 async def test_an_old_copy_starts_on_a_schema_from_a_newer_one(database_url: str, tmp_path: Path) -> None:

@@ -2,7 +2,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from cambista.chains.base import TxKind, TxState
-from cambista.db.chain_state import lock_chain_state, read_cursor, save_cursor
+from cambista.db.chain_state import lock_chain_state, save_cursor
 from cambista.db.deposits import (
     UNSETTLED_STATUSES,
     insert_deposit,
@@ -62,9 +62,9 @@ class Deposits:
     async def _find(self) -> None:
         read_started = self._context.clock()
 
-        async with self._context.database.connection() as connection:
+        async with self._context.database.connection() as connection, connection.transaction():
+            cursor = await lock_chain_state(connection, self._context.asset)
             await set_missing_watch_deadlines(connection, self._context.asset, read_started + self._watch_window)
-            cursor = await read_cursor(connection, self._context.asset)
             watched = await read_watched_addresses(connection, self._context.asset)
 
         reading = await self._context.answer(self._context.network.find_deposits(watched.keys(), cursor))

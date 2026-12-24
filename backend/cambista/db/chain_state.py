@@ -8,10 +8,6 @@ if TYPE_CHECKING:
     from cambista.chains.base import Cursor
 
 
-async def read_cursor(connection: PoolConnectionProxy, asset: str) -> Cursor | None:
-    return await connection.fetchval("SELECT watch_cursor FROM chain_state WHERE asset = $1", asset)
-
-
 async def lock_chain_state(connection: PoolConnectionProxy, asset: str) -> Cursor | None:
     return await connection.fetchval("SELECT watch_cursor FROM chain_state WHERE asset = $1 FOR UPDATE", asset)
 

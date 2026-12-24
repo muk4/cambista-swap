@@ -1,8 +1,8 @@
-ALTER TABLE swaps ADD COLUMN watch_until timestamptz;
-
 ALTER TABLE chain_state ADD COLUMN watch_cursor text;
 ALTER TABLE chain_state ADD COLUMN read_through timestamptz;
 UPDATE chain_state SET watch_cursor = cursor;
+
+ALTER TABLE swaps ADD COLUMN watch_until timestamptz;
 
 CREATE FUNCTION refuse_a_refund_without_its_swap_and_deposit() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
