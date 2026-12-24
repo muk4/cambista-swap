@@ -108,7 +108,7 @@ class EthereumReplacement:
             raise RejectedError(message)
 
         fee = await self._higher_fee(old.fee)
-        payment = Payment(old.nonce, old.to_address, self._value_beside(old, fee), fee)
+        payment = Payment(old.nonce, old.to_address, self._replacement_value(old, fee), fee)
         missing = payment.value + payment.fee.wei - await self._provider.number("eth_getBalance", sender, "latest")
 
         if missing > 0:
@@ -144,7 +144,7 @@ class EthereumReplacement:
 
         return _rebuild(found, given)
 
-    def _value_beside(self, old: Payment, fee: Fee) -> int:
+    def _replacement_value(self, old: Payment, fee: Fee) -> int:
         is_from_the_payout_wallet = self._account.address == self._payout_address
 
         if is_from_the_payout_wallet or old.to_address != self._payout_address.lower():
