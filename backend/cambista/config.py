@@ -55,6 +55,7 @@ class Config:
     workers_start_delay_seconds: float = 0
     memory_networks: bool = False
     memory_block_seconds: float = 3
+    contact_email: str = ""
     turnstile_url: str = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
     turnstile_secret_key: str = field(default="", repr=False)
     bot_check_timeout_seconds: float = 5
@@ -78,6 +79,7 @@ def load_config(environment: Mapping[str, str]) -> Config:
         frontend_origin=environment.get("FRONTEND_ORIGIN") or Config.frontend_origin,
         workers_start_delay_seconds=int(environment.get("WORKERS_START_DELAY_SECONDS") or 0),
         memory_networks=environment.get("MEMORY_NETWORKS") == "true",
+        contact_email=environment.get("CONTACT_EMAIL") or "",
         turnstile_secret_key=environment.get("TURNSTILE_SECRET_KEY") or "",
         client_address_header=RENDER_CLIENT_ADDRESS_HEADER if environment.get("RENDER") == "true" else "",
     )

@@ -222,6 +222,8 @@ export interface components {
             seconds_left: number;
             refund: components["schemas"]["RefundBody"] | null;
             confirmations: components["schemas"]["ConfirmationsBody"] | null;
+            /** Contact Email */
+            contact_email: string | null;
         };
         /**
          * SwapReason

@@ -69,6 +69,7 @@ async def test_a_new_swap_waits_for_a_deposit_to_its_own_address(database_url: s
         "seconds_left": body["seconds_left"],
         "refund": None,
         "confirmations": None,
+        "contact_email": None,
     }
     assert 7190 <= body["seconds_left"] <= 7200
     assert read.status_code == 200
@@ -451,3 +452,18 @@ async def test_the_body_limit_comes_from_the_configuration(database_url: str) ->
         response = await create(client, turnstile_token=GOOD_TOKEN)
 
     assert told(response) == refusal(422, "VALIDATION", "body")
+
+
+@pytest.mark.parametrize(
+    ("status", "address", "shown"),
+    [("failed", "us@demo.example", "us@demo.example"), ("failed", "", None), ("paying_out", "us@demo.example", None)],
+)
+async def test_only_a_failed_swap_tells_whom_to_write_to(database_url: str, status: str, address: str, shown: str | None) -> None:
+    async with swapping(database_url, config=Config(database_url="", contact_email=address)) as client:
+        swap = (await create(client)).json()
+        assert swap["contact_email"] is None
+
+        async with session(database_url) as owner:
+            await owner.execute("UPDATE swaps SET status = $1", status)
+
+        assert (await client.get(f"/swaps/{swap['id']}")).json()["contact_email"] == shown

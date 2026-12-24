@@ -41,7 +41,7 @@ def plain_or_none(amount: Decimal | None) -> str | None:
     return None if amount is None else plain(amount)
 
 
-def swaps_router(swaps: Swaps, offer: Offer, max_body_bytes: int) -> APIRouter:
+def swaps_router(swaps: Swaps, offer: Offer, contact_email: str, max_body_bytes: int) -> APIRouter:
     router = APIRouter()
     offered = asset_choices(offer)
 
@@ -69,6 +69,7 @@ def swaps_router(swaps: Swaps, offer: Offer, max_body_bytes: int) -> APIRouter:
         seconds_left: int
         refund: RefundBody | None
         confirmations: ConfirmationsBody | None
+        contact_email: str | None
 
     def body(view: SwapView) -> SwapBody:
         swap = view.swap
@@ -92,6 +93,7 @@ def swaps_router(swaps: Swaps, offer: Offer, max_body_bytes: int) -> APIRouter:
             if refund is None
             else RefundBody(received_amount=plain(refund.received_amount), sent_amount=plain_or_none(refund.sent_amount)),
             confirmations=None if confirmations is None else ConfirmationsBody(count=confirmations.count, required=confirmations.required),
+            contact_email=contact_email or None if swap.status is SwapStatus.FAILED else None,
         )
 
     @router.post(

@@ -137,7 +137,7 @@ def create_app(
     add_error_handlers(app)
     app.include_router(health_router(Health(database, migrations, config.health_timeout_seconds)))
     app.include_router(quote_router(Quotes(database, config.offer), config.offer))
-    app.include_router(swaps_router(swaps, config.offer, config.max_request_body_bytes))
+    app.include_router(swaps_router(swaps, config.offer, config.contact_email, config.max_request_body_bytes))
 
     if payers := {asset: network.pay for asset, network in in_memory_networks(outside).items()}:
         app.include_router(memory_deposits_router(payers, config.offer.amount_format, config.max_request_body_bytes))

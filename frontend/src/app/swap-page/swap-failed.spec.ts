@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest";
+import { useFakeClock } from "../../testing/fake-clock";
+import { atTime, eventBody, ID, openSwap, type Swap, type SwapPageUnderTest, swapBody } from "../../testing/swap-page";
+
+const failed = {
+  status: "failed",
+  reason: "payment_failed",
+  confirmations: { count: 0, required: 1 },
+  ...Object.fromEntries([
+    ["received_amount", "0.00201"],
+    ["contact_email", "us@demo.example"],
+  ]),
+} satisfies Partial<Swap>;
+const refund = Object.fromEntries([
+  ["received_amount", "0.5"],
+  ["sent_amount", null],
+]) as Swap["refund"];
+
+function emailOf(swap: SwapPageUnderTest) {
+  const link = swap.page.querySelector<HTMLAnchorElement>("app-instruction .failed a");
+  const [address, query] = link?.href.split("?") ?? [];
+
+  return { text: link?.textContent?.trim(), address, fields: Object.fromEntries(new URLSearchParams(query)) };
+}
+
+describe("swap page of a failed payment", () => {
+  useFakeClock();
+
+  it.each([
+    ["en-US", "The swap failed, contact us", "Your deposit is recorded, do not send another one.", "Contact us", "Failed swap"],
+    ["pl-PL", "Swap się nie udał, napisz do nas", "Twoja wpłata jest zapisana, nie wysyłaj kolejnej.", "Napisz do nas", "Nieudany swap"],
+  ])("says whom to write to, with a link to the swap in the email (%s)", async (language, title, details, contact, subject) => {
+    const swap = await openSwap(language);
+
+    await swap.answer(swapBody(failed));
+
+    expect(swap.texts("app-instruction .failed > *")).toEqual([title, details, contact]);
+    expect(emailOf(swap)).toEqual({
+      text: contact,
+      address: "mailto:us@demo.example",
+      fields: { subject, body: `${location.origin}/swap/${ID}` },
+    });
+    expect(swap.page.querySelector<HTMLAnchorElement>(".failed a")?.href).not.toContain("+");
+  });
+
+  it("marks the payout as the step that failed", async () => {
+    const swap = await openSwap("en-US");
+
+    await swap.answer(swapBody(failed));
+
+    expect(swap.texts("app-steps li")).toEqual(["Deposit", "Confirmations", "Payout", "Done"]);
+    expect(swap.stepsDone()).toEqual(["done", "done", "failed", "ahead"]);
+    expect(swap.text(".pair")).toBe("0.00201 ETH →to 0.048 SOL");
+  });
+
+  it("marks the refund as the step that failed", async () => {
+    const swap = await openSwap("en-US");
+
+    await swap.answer(swapBody({ ...failed, ...Object.fromEntries([["received_amount", null]]), refund }));
+
+    expect(swap.texts("app-steps li")).toEqual(["Deposit", "Refund", "Refunded"]);
+    expect(swap.stepsDone()).toEqual(["done", "failed", "ahead"]);
+    expect(emailOf(swap).text).toBe("Contact us");
+  });
+
+  it("shows no link when the server gives no address", async () => {
+    const swap = await openSwap("en-US");
+
+    await swap.answer(swapBody({ ...failed, ...Object.fromEntries([["contact_email", null]]) }));
+
+    expect(swap.page.querySelector("app-instruction a")).toBeNull();
+  });
+});
+
+describe("swap page console of a failed payment", () => {
+  useFakeClock();
+
+  it.each([
+    ["en-US", "payout", ["Payout failed, retrying (1/3)", "Payout failed"]],
+    ["en-US", "refund", ["Refund failed, retrying (1/3)", "Refund failed"]],
+    ["pl-PL", "payout", ["Wypłata nieudana, ponawiamy (1/3)", "Wypłata nie powiodła się"]],
+    ["pl-PL", "refund", ["Zwrot nieudany, ponawiamy (1/3)", "Zwrot nie powiódł się"]],
+  ])("tells about every retry and the end (%s, %s)", async (language, of, lines) => {
+    const swap = await openSwap(language);
+
+    await swap.answer(swapBody(failed), [
+      eventBody(1, "payout_retrying", { of, count: "1", required: "3" }),
+      eventBody(2, "error", { of, reason: "payment_failed" }),
+      eventBody(3, "payout_retrying", { of: "something else", count: "1", required: "3" }),
+    ]);
+
+    expect(swap.lines()).toEqual(lines.map(atTime));
+  });
+});
