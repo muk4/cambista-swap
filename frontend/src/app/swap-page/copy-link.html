@@ -1,0 +1,23 @@
+@let page = texts.current().swapPage;
+<div class="save">
+  <p>{{ page.saveLink }}</p>
+  <button type="button" (click)="copy()">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+      <path d="M9 9h11v11H9zM5 15H4V4h11v1" />
+    </svg>
+    {{ page.copyLink }}
+  </button>
+</div>
+<p class="outcome" role="status">
+  @switch (outcome()) {
+    @case ("copied") {
+      {{ page.linkCopied }}
+    }
+    @case ("refused") {
+      {{ page.copyRefused }}
+    }
+  }
+</p>
+@if (outcome() === "refused") {
+  <textarea #field readonly rows="3" [attr.aria-label]="page.swapLink" [value]="link()"></textarea>
+}

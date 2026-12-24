@@ -1,12 +1,15 @@
 import { DOCUMENT } from "@angular/common";
 import { Component, computed, inject, input } from "@angular/core";
 import { shortenAddress } from "../address";
+import { swapLink } from "../swap-link";
 import type { Swap } from "../swaps";
 import { Texts } from "../texts/texts";
 import { timeOfDay } from "../time-of-day";
+import { ExplorerLink } from "./explorer-link";
 
 @Component({
   selector: "app-instruction",
+  imports: [ExplorerLink],
   template: `
     @let page = texts.current().swapPage;
     @switch (swap().status) {
@@ -22,6 +25,9 @@ import { timeOfDay } from "../time-of-day";
         <div class="completed">
           <h1>{{ page.completed }}</h1>
           <p>{{ page.paidOut(payout(), address()) }}</p>
+          @if (swap().payment_tx_hash; as hash) {
+            <app-explorer-link [asset]="swap().payout_asset" [hash]="hash">{{ page.seePayout }}</app-explorer-link>
+          }
         </div>
       }
       @case ("expired") {
@@ -40,6 +46,9 @@ import { timeOfDay } from "../time-of-day";
         <div class="refunded">
           <h1>{{ page.refunded }}</h1>
           <p>{{ refundReason() }} {{ page.refundSent(swap().refund?.sent_amount + " " + swap().deposit_asset) }}</p>
+          @if (swap().payment_tx_hash; as hash) {
+            <app-explorer-link [asset]="swap().deposit_asset" [hash]="hash">{{ page.seeRefund }}</app-explorer-link>
+          }
         </div>
       }
       @case ("failed") {
@@ -71,7 +80,7 @@ export class Instruction {
   protected readonly contactLink = computed(() => {
     const { id, contact_email: email } = this.swap();
     const subject = encodeURIComponent(this.texts.current().swapPage.contact.subject);
-    const link = encodeURIComponent(new URL(`/swap/${id}`, this.document.baseURI).href);
+    const link = encodeURIComponent(swapLink(id, this.document.baseURI));
 
     return email ? `mailto:${encodeURI(email)}?subject=${subject}&body=${link}` : null;
   });

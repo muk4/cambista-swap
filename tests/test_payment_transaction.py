@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
 import pytest
@@ -5,7 +6,9 @@ import pytest
 from cambista.chains.base import TxKind, TxState
 
 if TYPE_CHECKING:
-    from stage import Stage
+    from collections.abc import AsyncGenerator
+
+    from stage import Copy, Stage
 
 pytestmark = pytest.mark.anyio
 
@@ -16,12 +19,19 @@ async def shown(stage: Stage, swap: dict[str, str]) -> tuple[object, object]:
     return body["status"], body["payment_tx_hash"]
 
 
-async def test_the_payout_is_named_only_once_the_network_has_confirmed_it(stage: Stage) -> None:
+@asynccontextmanager
+async def signed(stage: Stage, amount: str | None = None) -> AsyncGenerator[tuple[Copy, dict[str, str], str]]:
     swap = await stage.create()
 
     async with stage.copy() as copy:
-        await stage.queue_and_sign(copy, swap)
-        [payout] = await stage.tx_hashes()
+        await stage.queue_and_sign(copy, swap, amount)
+        [tx_hash] = await stage.tx_hashes()
+
+        yield copy, swap, str(tx_hash)
+
+
+async def test_the_payout_is_named_only_once_the_network_has_confirmed_it(stage: Stage) -> None:
+    async with signed(stage) as (copy, swap, payout):
         assert await shown(stage, swap) == ("paying_out", None)
 
         await stage.finish(copy)
@@ -35,11 +45,7 @@ async def test_the_payout_is_named_only_once_the_network_has_confirmed_it(stage:
 
 
 async def test_the_refund_is_named_only_once_the_network_has_confirmed_it(stage: Stage) -> None:
-    swap = await stage.create()
-
-    async with stage.copy() as copy:
-        await stage.queue_and_sign(copy, swap, "0.5")
-        [refund] = await stage.tx_hashes()
+    async with signed(stage, "0.5") as (copy, swap, refund):
         assert await shown(stage, swap) == ("refunding", None)
 
         await stage.finish(copy)
@@ -48,12 +54,8 @@ async def test_the_refund_is_named_only_once_the_network_has_confirmed_it(stage:
 
 
 async def test_a_payout_that_failed_is_not_named(stage: Stage) -> None:
-    swap = await stage.create()
-
-    async with stage.copy() as copy:
-        await stage.queue_and_sign(copy, swap)
-        [payout] = await stage.tx_hashes()
-        stage.networks["SOL"].forced_states[str(payout)] = TxState(TxKind.REVERTED)
+    async with signed(stage) as (copy, swap, payout):
+        stage.networks["SOL"].forced_states[payout] = TxState(TxKind.REVERTED)
         await copy.work()
 
     assert await shown(stage, swap) == ("failed", None)
