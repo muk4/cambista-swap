@@ -12,6 +12,7 @@ import { Texts } from "../texts/texts";
 import { EventLog } from "./event-log";
 import { Instruction } from "./instruction";
 import { Steps } from "./steps";
+import { SwapActions } from "./swap-actions";
 
 function countdown(swap: Swap | undefined): Observable<number> {
   if (!swap) {
@@ -34,7 +35,7 @@ function clockTime(seconds: number): string {
 
 @Component({
   selector: "app-swap-page",
-  imports: [EventLog, Instruction, RouterLink, ServerNotice, Steps],
+  imports: [EventLog, Instruction, RouterLink, ServerNotice, Steps, SwapActions],
   templateUrl: "./swap-page.html",
   styleUrl: "./swap-page.css",
 })

@@ -1,8 +1,9 @@
 import { HttpClient, HttpErrorResponse } from "@angular/common/http";
 import { Injectable, inject } from "@angular/core";
-import { catchError, concatMap, map, type Observable, of, repeat, retry, takeWhile, throwError, timeout, timer } from "rxjs";
+import { catchError, concatMap, map, type Observable, of, repeat, retry, takeWhile, tap, throwError, timeout, timer } from "rxjs";
 import type { components } from "./api/schema";
 import { config } from "./config";
+import { LastSwap } from "./last-swap";
 import { RateLimit } from "./rate-limit";
 import { retryDelayAfter } from "./too-many-requests";
 
@@ -18,6 +19,10 @@ function isUnknown(error: unknown): boolean {
   return error instanceof HttpErrorResponse && error.status === 404;
 }
 
+function saysNoSuchSwap(error: unknown): boolean {
+  return error instanceof HttpErrorResponse && error.error?.code === "NOT_FOUND";
+}
+
 function retried(error: unknown): Observable<unknown> {
   return isUnknown(error) ? throwError(() => error) : timer(retryDelayAfter(error));
 }
@@ -26,9 +31,13 @@ function retried(error: unknown): Observable<unknown> {
 export class Swaps {
   private readonly http = inject(HttpClient);
   private readonly rateLimit = inject(RateLimit);
+  private readonly lastSwap = inject(LastSwap);
 
   create(swap: NewSwap): Observable<Swap> {
-    return this.http.post<Swap>(`${config.backendUrl}/swaps`, swap).pipe(timeout(config.serverRequestTimeoutMs));
+    return this.http.post<Swap>(`${config.backendUrl}/swaps`, swap).pipe(
+      timeout(config.serverRequestTimeoutMs),
+      tap((created) => this.lastSwap.remember(created.id)),
+    );
   }
 
   watch(id: string): Observable<Watched> {
@@ -50,7 +59,13 @@ export class Swaps {
       retry({ delay: retried }),
       repeat({ delay: config.swapRefreshMs }),
       takeWhile((watched) => watched.kind === "found" && watched.isLive, true),
-      catchError((error: unknown) => (isUnknown(error) ? of<Watched>({ kind: "missing" }) : throwError(() => error))),
+      catchError((error: unknown) => {
+        if (saysNoSuchSwap(error)) {
+          this.lastSwap.forget(id);
+        }
+
+        return isUnknown(error) ? of<Watched>({ kind: "missing" }) : throwError(() => error);
+      }),
     );
   }
 }

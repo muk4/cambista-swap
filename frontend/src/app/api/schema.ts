@@ -234,6 +234,8 @@ export interface components {
             confirmations: components["schemas"]["ConfirmationsBody"] | null;
             /** Contact Email */
             contact_email: string | null;
+            /** Payment Tx Hash */
+            payment_tx_hash: string | null;
         };
         /**
          * SwapReason
@@ -479,11 +481,13 @@ export const offer = {
   "networks": {
     "ETH": {
       "chain": "Ethereum",
-      "name": "Ethereum Sepolia"
+      "name": "Ethereum Sepolia",
+      "explorer": "https://sepolia.etherscan.io/{path}"
     },
     "SOL": {
       "chain": "Solana",
-      "name": "Solana devnet"
+      "name": "Solana devnet",
+      "explorer": "https://explorer.solana.com/{path}?cluster=devnet"
     }
   },
   "tolerancePercent": "2"
