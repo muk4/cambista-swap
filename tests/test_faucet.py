@@ -432,6 +432,56 @@ async def test_two_claims_at_once_for_the_last_coins_give_them_once(stage: Stage
     assert len(await stage.column(STATUSES)) == 1
 
 
+async def claim_in_turn(claims: Claims, count: int) -> list[int]:
+    return [await claims.status_of(address=f"0x{number:040x}", ip=f"198.51.100.{number}") for number in range(1, count + 1)]
+
+
+async def test_all_claims_together_get_100_usd_of_a_coin_a_day(stage: Stage) -> None:
+    eth = InterferingNetwork(stage.networks["ETH"])
+
+    async with faucet(stage, ETH=eth) as claims:
+        assert [await claims.status_of("SOL", PAYOUT_SOL, THIRD_IP), *await claim_in_turn(claims, 10)] == [201] * 11
+
+        async with session(stage.database_url) as owner:
+            await owner.execute("UPDATE payments SET status = 'failed' WHERE kind = 'faucet'")
+
+        eth.calls.clear()
+
+        assert await claims.told() == EMPTY
+        assert eth.calls == []
+        assert await claims.status_of("SOL") == 201
+
+    assert len(await stage.column(CLAIMS)) == 12
+
+
+async def test_a_claim_refused_for_the_daily_total_may_be_made_a_day_after_the_first_ones(stage: Stage) -> None:
+    async with faucet(stage) as claims:
+        await claim_in_turn(claims, 10)
+        stage.clock.advance(DAY - 1)
+
+        assert await claims.told() == EMPTY
+
+        stage.clock.advance(1)
+
+        assert await claims.status_of() == 201
+
+
+@pytest.mark.parametrize("copies", [1, 2])
+async def test_two_claims_at_once_for_the_last_place_of_the_day_give_coins_once(stage: Stage, copies: int) -> None:
+    async with faucet(stage) as first, faucet(stage) as other, session(stage.database_url) as owner:
+        await claim_in_turn(first, 9)
+        await hold_inserts(owner, "faucet_claims")
+        held = asyncio.create_task(first.claim())
+        await until_waiting_in_the_database(owner, 1, held)
+        late = asyncio.create_task((other if copies == 2 else first).claim(address=THIRD_ETH, ip=OTHER_IP))
+        await until_waiting_in_the_database(owner, 2, late)
+        await release_inserts(owner)
+
+        assert [answer.status_code for answer in await asyncio.gather(held, late)] == [201, 503]
+
+    assert (len(await stage.column(CLAIMS)), len(await stage.column(STATUSES))) == (10, 10)
+
+
 async def until_waiting_in_the_database(owner: asyncpg.Connection, sessions: int, task: asyncio.Task[Response]) -> None:
     query = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
 
@@ -440,20 +490,28 @@ async def until_waiting_in_the_database(owner: asyncpg.Connection, sessions: int
             pass
 
 
+async def hold_inserts(owner: asyncpg.Connection, table: str) -> None:
+    await owner.execute("CREATE FUNCTION held() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_advisory_xact_lock(1); RETURN NEW; END'")
+    await owner.execute(f"CREATE TRIGGER held BEFORE INSERT ON {table} EXECUTE FUNCTION held()")
+    await owner.execute("SELECT pg_advisory_lock(1)")
+
+
+async def release_inserts(owner: asyncpg.Connection) -> None:
+    await owner.execute("SELECT pg_advisory_unlock(1)")
+
+
 @pytest.mark.parametrize("first", ["faucet_claims", "swaps"], ids=["the claim saves first", "the swap saves first"])
 async def test_a_claim_and_a_swap_at_once_never_get_the_same_coins(stage: Stage, first: str) -> None:
     fund(stage, "0.012")
 
     async with faucet(stage) as claims, session(stage.database_url) as owner:
-        await owner.execute("CREATE FUNCTION held() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_advisory_xact_lock(1); RETURN NEW; END'")
-        await owner.execute(f"CREATE TRIGGER held BEFORE INSERT ON {first} EXECUTE FUNCTION held()")
-        await owner.execute("SELECT pg_advisory_lock(1)")
+        await hold_inserts(owner, first)
         requests = {"faucet_claims": claims.claim, "swaps": partial(create, claims.client, **SOL_TO_ETH)}
         held = asyncio.create_task(requests.pop(first)())
         await until_waiting_in_the_database(owner, 1, held)
         [other] = [asyncio.create_task(request()) for request in requests.values()]
         await until_waiting_in_the_database(owner, 2, other)
-        await owner.execute("SELECT pg_advisory_unlock(1)")
+        await release_inserts(owner)
         answers = await asyncio.gather(held, other)
 
     assert [answer.status_code for answer in answers] == [201, 503]
