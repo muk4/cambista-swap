@@ -18,6 +18,8 @@ from cambista.api.memory_deposits import memory_deposits_router
 from cambista.api.quote import quote_router
 from cambista.api.rate_limit import RateLimitMiddleware, RequestLimit
 from cambista.api.swaps import swaps_router
+from cambista.api.unhandled_errors import UnhandledErrorMiddleware
+from cambista.api.wallets import wallets_router
 from cambista.bot_check.turnstile import TurnstileCheck
 from cambista.chains.eth.keys import EthereumKeys
 from cambista.chains.eth.network import EthereumNetwork
@@ -34,7 +36,9 @@ from cambista.db.database import MIGRATIONS_DIRECTORY, Database
 from cambista.own_log import show_own_log
 from cambista.prices.kraken import KrakenPrices
 from cambista.services.deposits import Deposits
-from cambista.services.health import Health
+from cambista.services.health import Health, Monitored
+from cambista.services.health_journal import HealthJournal
+from cambista.services.loop_watch import LoopWatch
 from cambista.services.migrations import Migrations
 from cambista.services.network_checks import NetworkChecks
 from cambista.services.network_context import NetworkContext
@@ -43,6 +47,7 @@ from cambista.services.payments import Payments
 from cambista.services.prices import Prices
 from cambista.services.quotes import Quotes
 from cambista.services.swaps import Swaps
+from cambista.services.wallet_states import WalletStates
 from cambista.services.wallets import Wallets
 from cambista.workers.loops import Loop, Loops
 
@@ -126,13 +131,16 @@ def outside_networks(config: Config) -> dict[str, ChainAdapter]:
     return {"ETH": ethereum_network(config), "SOL": solana_network(config)} if config.alchemy_api_key else {}
 
 
-def network_work(database: Database, config: Config, outside: Outside) -> dict[str, Callable[[], Awaitable[None]]]:
+def network_work(
+    database: Database, config: Config, outside: Outside, journal: HealthJournal | None = None
+) -> dict[str, Callable[[], Awaitable[None]]]:
     work: dict[str, Callable[[], Awaitable[None]]] = {}
+    journal = journal or HealthJournal(database, config, outside.clock)
     outages = Outages(database, outside.clock, config.outage_seconds, config.payment_limits.retry_waits_seconds)
     watch_window = timedelta(seconds=config.watch_window_seconds)
 
     for asset, network in outside.networks.items():
-        context = NetworkContext(asset, network, config.network_timeout_seconds, database, config.offer, outside.clock)
+        context = NetworkContext(asset, network, config.network_timeout_seconds, database, config.offer, outside.clock, journal)
         work[f"{asset} deposit loop"] = Deposits(context, watch_window, config.deposit_limits, outages).run_once
         work[f"{asset} payment loop"] = Payments(context, config.payment_limits, config.deposit_limits.further_deposits).run_once
 
@@ -143,7 +151,7 @@ def in_memory_networks(outside: Outside) -> dict[str, MemoryNetwork]:
     return {asset: network for asset, network in outside.networks.items() if isinstance(network, MemoryNetwork)}
 
 
-def background_loops(database: Database, config: Config, outside: Outside, checks: NetworkChecks) -> list[Loop]:
+def background_loops(database: Database, config: Config, outside: Outside, checks: NetworkChecks, journal: HealthJournal) -> list[Loop]:
     prices = Prices(database, outside.prices, config.price_timeout_seconds)
     loops = [Loop("price loop", prices.refresh, config.price_refresh_seconds)]
 
@@ -159,13 +167,13 @@ def background_loops(database: Database, config: Config, outside: Outside, check
     for asset, network in outside.networks.items():
         is_checked = partial(checks.wait_until_passed, asset)
 
-        for name, work in network_work(database, config, replace(outside, networks={asset: network})).items():
-            loops.append(Loop(name, work, *times, is_checked))
+        for name, work in network_work(database, config, replace(outside, networks={asset: network}), journal).items():
+            loops.append(Loop(name, work, *times, is_checked, asset))
 
     return loops
 
 
-def add_rate_limit(app: FastAPI, config: Config, clock: Callable[[], datetime]) -> None:
+def add_rate_limit(app: FastAPI, config: Config, clock: Callable[[], datetime], note: Callable[[str], Awaitable[None]]) -> None:
     requests = RequestLimit(
         limit=config.request_limit,
         window_seconds=config.request_window_seconds,
@@ -173,7 +181,14 @@ def add_rate_limit(app: FastAPI, config: Config, clock: Callable[[], datetime]) 
         clock=clock,
     )
     client_address = ClientAddress(config.client_address_header, config.request_limit_ipv6_prefix_bits)
-    app.add_middleware(RateLimitMiddleware, requests=requests, client_address=client_address)
+    app.add_middleware(RateLimitMiddleware, requests=requests, client_address=client_address, note=note)
+
+
+def add_guards(app: FastAPI, config: Config, clock: Callable[[], datetime], journal: HealthJournal) -> None:
+    add_rate_limit(app, config, clock, journal.note)
+    app.add_middleware(UnhandledErrorMiddleware, note=journal.note)
+    app.add_middleware(CORSMiddleware, allow_origins=[config.frontend_origin], allow_methods=["GET", "POST"])
+    add_error_handlers(app, journal.note)
 
 
 def add_swap_routes(app: FastAPI, config: Config, outside: Outside, database: Database, wallets: Wallets) -> None:
@@ -195,8 +210,12 @@ def create_app(
     migrations = Migrations(database, config.migration_retry_seconds, stop_process)
     note_silence = Outages(database, outside.clock, config.outage_seconds, config.payment_limits.retry_waits_seconds).note_silence
     checks = NetworkChecks(outside.networks, config.network_timeout_seconds, config.network_loop_seconds, note_silence, stop_process)
-    loops = Loops(background_loops(database, config, outside, checks), migrations.wait_until_done, config.loop_restart_delay_seconds)
+    journal = HealthJournal(database, config, outside.clock)
+    watch = LoopWatch(journal, config.loop_silence_seconds)
+    background = background_loops(database, config, outside, checks, journal)
+    loops = Loops(background, migrations.wait_until_done, config.loop_restart_delay_seconds, watch)
     wallets = Wallets(config, outside.networks, outside.clock)
+    health = Health(database, migrations, config, Monitored(wallets, journal, watch, outside.clock, checks.has_passed))
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
@@ -216,10 +235,9 @@ def create_app(
             await asyncio.gather(*(close() for close in outside.close))
 
     app = FastAPI(title="cambista-swap", lifespan=lifespan)
-    add_rate_limit(app, config, outside.clock)
-    app.add_middleware(CORSMiddleware, allow_origins=[config.frontend_origin], allow_methods=["GET", "POST"])
-    add_error_handlers(app)
-    app.include_router(health_router(Health(database, migrations, config.health_timeout_seconds)))
+    add_guards(app, config, outside.clock, journal)
+    app.include_router(health_router(health))
+    app.include_router(wallets_router(WalletStates(database, config, wallets, outside.clock), config.offer))
     add_swap_routes(app, config, outside, database, wallets)
 
     return app

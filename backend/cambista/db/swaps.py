@@ -61,6 +61,10 @@ async def lock_swap(connection: PoolConnectionProxy, swap_id: UUID) -> Swap:
     return _swap(records[0])
 
 
+async def read_swap_status(connection: PoolConnectionProxy, swap_id: UUID) -> str | None:
+    return await connection.fetchval("SELECT status FROM swaps WHERE id = $1", swap_id)
+
+
 async def save_progress(connection: PoolConnectionProxy, swap: Swap) -> None:
     await connection.execute(
         """

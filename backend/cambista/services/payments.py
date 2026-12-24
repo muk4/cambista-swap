@@ -34,6 +34,7 @@ from cambista.domain.flow import (
     give_up_further_refund,
     leave_further_deposit,
 )
+from cambista.domain.health import HealthCode
 from cambista.domain.payment import PaymentKind, PaymentStatus
 from cambista.services.network_context import NO_ANSWER
 
@@ -66,6 +67,7 @@ class Payments:
         self._context = context
         self._limits = limits
         self._further_deposits = further_deposits
+        self._unanswered_since: dict[int, datetime] = {}
 
     async def run_once(self) -> None:
         async with self._context.database.connection() as connection, connection.transaction(isolation="repeatable_read", readonly=True):
@@ -73,15 +75,19 @@ class Payments:
             ledger = await read_ledger(connection, self._context.asset, self._context.clock(), self._further_deposits)
 
         busy: set[int | None] = set()
+        self._forget_payments_other_than(ledger)
 
         for follow, payments in ((self._follow, ledger.sent), (self._watch_given_up, ledger.given_up)):
             for sent in payments:
                 try:
                     state = await follow(sent)
-                except Exception:
+                except Exception as error:
                     logger.exception("The %s payment %s was not checked and will be tried again", self._context.asset, sent.payment.id)
                     busy.add(sent.payment.from_index)
+                    await self._note_failure(sent.payment, error)
                 else:
+                    self._unanswered_since.pop(sent.payment.id, None)
+
                     if _may_wait_for_a_block(state):
                         busy.add(sent.payment.from_index)
 
@@ -183,20 +189,27 @@ class Payments:
             try:
                 tx = await self._context.answer(self._context.network.sign(transfer))
             except (AmountBelowFeeError, RejectedError) as error:
+                self._unanswered_since.pop(payment.id, None)
                 await self._leave_unsigned(payment, error)
                 continue
             except Exception as error:  # noqa: BLE001 - one payment that breaks must not stop the others
                 if not await self._is_network_up():
                     logger.warning("The %s network does not answer, so signing waits until it does: %r", self._context.asset, error)
+                    await self._note_unanswered(payment)
+                    await self._context.note_unhandled(error)
                     return
 
                 await self._leave_broken(payment, error)
+                await self._note_failure(payment, error)
                 continue
+
+            self._unanswered_since.pop(payment.id, None)
 
             try:
                 is_saved = await self._save_the_only_tx(payment, tx, last_tx)
-            except UnsavableTxError:
+            except UnsavableTxError as error:
                 logger.exception("The transaction of the %s payment %s cannot be saved, so it is not sent", self._context.asset, payment.id)
+                await self._context.note_unhandled(error)
                 await self._count_failed_signing(payment)
                 continue
 
@@ -205,11 +218,29 @@ class Payments:
             if is_saved:
                 await self._broadcast(tx)
 
+    def _forget_payments_other_than(self, ledger: Ledger) -> None:
+        waiting = {sent.payment.id for sent in (*ledger.sent, *ledger.given_up)} | {payment.id for payment in ledger.ready}
+        self._unanswered_since = {payment_id: since for payment_id, since in self._unanswered_since.items() if payment_id in waiting}
+
+    async def _note_failure(self, payment: Payment, error: Exception) -> None:
+        if isinstance(error, NO_ANSWER):
+            await self._note_unanswered(payment)
+        else:
+            await self._context.note_unhandled(error)
+
+    async def _note_unanswered(self, payment: Payment) -> None:
+        now = self._context.clock()
+        since = self._unanswered_since.setdefault(payment.id, now)
+
+        if now - since >= timedelta(seconds=self._limits.unanswered_seconds):
+            await self._context.journal.note(HealthCode.PROVIDER_DOWN, self._context.asset)
+
     async def _is_network_up(self) -> bool:
         try:
             await self._context.answer(self._context.network.check_testnet())
         except Exception as error:  # noqa: BLE001 - any failure to answer means the network is down
             logger.info("The %s network did not pass its check: %r", self._context.asset, error)
+            await self._context.note_unhandled(error)
 
             return False
 

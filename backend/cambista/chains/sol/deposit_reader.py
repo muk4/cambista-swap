@@ -62,16 +62,20 @@ class DepositReader:
         readers = [self._reader(history, start, now) for history, now in zip(histories, balances.values(), strict=True)]
         due = self._in_turn([reader for reader in readers if reader.is_due])
 
+        failures: list[Exception] = []
+
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout_at(deadline):
-                await self._read_histories(due, whole)
+                await self._read_histories(due, whole, failures)
 
         reached = SavedProgress(
             min((balance.slot for balance in balances.values()), default=start.slot), {reader.address: reader.progress for reader in readers}
         )
         deposits = [deposit for reader in due for deposit in reader.deposits]
 
-        return Reading(deposits, reached.cursor, is_complete=is_recent and all(reader.is_done for reader in due), is_current=is_recent)
+        is_complete = is_recent and all(reader.is_done for reader in due)
+
+        return Reading(deposits, reached.cursor, is_complete=is_complete, is_current=is_recent, failures=tuple(failures))
 
     def _has_just_answered(self) -> bool:
         return self._answered_at is not None and time.monotonic() - self._answered_at < self._config.idle_seconds
@@ -121,12 +125,12 @@ class DepositReader:
 
         return sorted(due, key=lambda reader: self._last_read[reader.address])
 
-    async def _read_histories(self, due: list[AddressReader], whole: RequestAllowance) -> None:
+    async def _read_histories(self, due: list[AddressReader], whole: RequestAllowance, failures: list[Exception]) -> None:
         waiting = iter(due)
 
-        await asyncio.gather(*(self._read_waiting(waiting, whole) for _ in range(self._config.histories_at_once)))
+        await asyncio.gather(*(self._read_waiting(waiting, whole, failures) for _ in range(self._config.histories_at_once)))
 
-    async def _read_waiting(self, waiting: Iterator[AddressReader], whole: RequestAllowance) -> None:
+    async def _read_waiting(self, waiting: Iterator[AddressReader], whole: RequestAllowance, failures: list[Exception]) -> None:
         for reader in waiting:
             if whole.is_used_up:
                 return
@@ -140,3 +144,4 @@ class DepositReader:
                 logger.info("%s has more transactions than one read may ask for, so the next read goes on with them", reader.address)
             except Exception as error:  # noqa: BLE001 - one address that cannot be read must not hold back the others
                 logger.warning("The transactions of %s were not read to the end and will be read again: %r", reader.address, error)
+                failures.append(error)
