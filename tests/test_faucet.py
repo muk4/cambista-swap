@@ -305,6 +305,21 @@ async def test_an_open_claim_is_not_promised_to_a_swap(stage: Stage) -> None:
     assert (response.status_code, response.json()["code"]) == (503, "NO_LIQUIDITY")
 
 
+async def test_a_claim_that_waits_for_a_retry_stays_taken_off(stage: Stage) -> None:
+    fund(stage, "0.012")
+    stage.networks["ETH"].refused_addresses.add(OTHER_ETH)
+
+    async with faucet(stage) as claims:
+        await claims.claim()
+        await send(stage, passes=1)
+
+        assert await stage.column(STATUSES) == ["retry_wait"]
+
+        response = await create(claims.client, **SOL_TO_ETH)
+
+    assert (response.status_code, response.json()["code"]) == (503, "NO_LIQUIDITY")
+
+
 @pytest.mark.parametrize("state", [TxKind.UNKNOWN, TxKind.PENDING])
 async def test_a_failed_claim_whose_transaction_may_still_go_through_stays_taken_off(stage: Stage, state: TxKind) -> None:
     fund(stage, "0.02")
