@@ -61,6 +61,14 @@ class Collections:
                 if (more := amount - collectable.settled) > 0:
                     logger.warning("%s holds %s %s more than the main deposit, all collected", collectable.address, more, self._context.asset)
 
+                if (left := balance - amount) > 0:
+                    logger.warning(
+                        "%s holds %s %s beside the main deposit, not collected because a deposit of its swap was lost and may come back",
+                        collectable.address,
+                        left,
+                        self._context.asset,
+                    )
+
             await note_collection(connection, collectable.swap_id, payment_id, self._context.clock())
 
     async def _next(self, connection: PoolConnectionProxy) -> Collectable | None:

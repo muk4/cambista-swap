@@ -87,9 +87,10 @@ def _rebuild(found: Mapping[str, Any], tx_hash: HexBytes) -> HexBytes:
 
 
 class EthereumReplacement:
-    def __init__(self, provider: EthereumProvider, keys: EthereumKeys, index: int, config: EthereumConfig) -> None:
+    def __init__(self, provider: EthereumProvider, keys: EthereumKeys, index: int, payout_address: str, config: EthereumConfig) -> None:
         self._provider = provider
         self._account = keys.account(index)
+        self._payout_address = payout_address
         self._config = config
         self._signer = EthereumSigner(provider, config)
 
@@ -106,7 +107,8 @@ class EthereumReplacement:
             message = f"a transaction with nonce {old.nonce} is already in a block, look for it at {sender} in the explorer"
             raise RejectedError(message)
 
-        payment = Payment(old.nonce, old.to_address, old.value, await self._higher_fee(old.fee))
+        fee = await self._higher_fee(old.fee)
+        payment = Payment(old.nonce, old.to_address, self._replacement_value(old, fee), fee)
         missing = payment.value + payment.fee.wei - await self._provider.number("eth_getBalance", sender, "latest")
 
         if missing > 0:
@@ -141,6 +143,23 @@ class EthereumReplacement:
             raise RejectedError(message)
 
         return _rebuild(found, given)
+
+    def _replacement_value(self, old: Payment, fee: Fee) -> int:
+        is_from_the_payout_wallet = self._account.address == self._payout_address
+
+        if is_from_the_payout_wallet or old.to_address != self._payout_address.lower():
+            return old.value
+
+        increase = fee.wei - old.fee.wei
+
+        if old.value <= increase:
+            message = (
+                f"the fee goes up by {from_wei(increase).normalize():f} ETH, which takes all of the {from_wei(old.value).normalize():f} ETH "
+                "this transfer to the payout wallet sends, so wait until the network fee is lower"
+            )
+            raise RejectedError(message)
+
+        return old.value - increase
 
     async def _higher_fee(self, old: Fee) -> Fee:
         lowest_accepted = int(old.gas_price * self._config.replacement_multiplier) + 1
