@@ -36,8 +36,7 @@ class Wallets:
 
     async def ask(self, asset: str) -> Wallet:
         network = self.network(asset)
-
-        settled_before = self._clock() - timedelta(seconds=self._config.settled_payout_margin_seconds)
+        asked_at = self._clock()
 
         try:
             async with asyncio.timeout(self._config.network_timeout_seconds):
@@ -46,7 +45,14 @@ class Wallets:
             logger.exception("The balance of the %s payout wallet was not read", asset)
             raise ProviderDownError(asset) from error
 
-        return Wallet(balance, settled_before)
+        wallet = Wallet(balance, asked_at - timedelta(seconds=self._config.settled_payout_margin_seconds))
+        known = self._known.get(asset)
+
+        if known is None or known.settled_before <= wallet.settled_before:
+            self._known[asset] = wallet
+            self._refreshed_at[asset] = asked_at
+
+        return wallet
 
     async def shown(self, asset: str) -> Wallet | None:
         if asset not in self._networks:
@@ -82,4 +88,4 @@ class Wallets:
 
     async def _refresh(self, asset: str) -> None:
         with contextlib.suppress(ProviderDownError):
-            self._known[asset] = await self.ask(asset)
+            await self.ask(asset)

@@ -252,6 +252,7 @@ async def test_a_failed_read_keeps_the_last_known_balance_and_what_was_reserved_
         assert (await quoted(stage, client))["maximum"] == "0.01855"
         network.before["balance"] = provider_down
         await stage.create()
+        assert told(await create(client)) == refusal(503, "PROVIDER_DOWN", asset="SOL")
         network.calls.clear()
 
         for minute in range(1, 4):
@@ -320,6 +321,59 @@ async def test_a_balance_that_was_never_read_holds_no_quote_for_long_and_the_rea
         assert (network.calls, ended) == (["balance"], [])
 
     assert ended == ["balance"]
+
+
+async def test_the_hint_agrees_with_a_refusal_and_the_balance_is_read_again_a_minute_after_it(stage: Stage) -> None:
+    fund(stage, "0.4")
+
+    async with server_and_network(stage) as (client, network):
+        stage.clock.advance(30)
+        fund(stage, "0.2")
+        refused = told(await create(client))
+        network.calls.clear()
+        assert refused == refusal(503, "NO_LIQUIDITY", asset="SOL", maximum="0.009278")
+        assert (await quoted(stage, client, amount="0.01"))["shortage"] == {"asset": "SOL", "maximum": "0.009278"}
+
+        fund(stage, "0.3")
+        stage.clock.advance(59)
+        assert (await quoted(stage, client))["maximum"] == "0.009278"
+        assert network.calls == []
+
+        stage.clock.advance(1)
+        assert (await quoted(stage, client))["maximum"] == "0.01391"
+        assert network.calls == ["balance"]
+
+
+@pytest.mark.parametrize(("late", "newer"), [("creation", "0.009278"), ("form", "0.004278")])
+async def test_a_late_answer_does_not_replace_a_balance_asked_for_after_it(stage: Stage, late: str, newer: str) -> None:
+    fund(stage, "0.4")
+    answers = asyncio.Event()
+
+    async with server_and_network(stage, IMPATIENT) as (client, network):
+
+        async def ask(who: str) -> object:
+            return await (create(client, amount="0.005") if who == "creation" else quoted(stage, client))
+
+        async def come_late() -> None:
+            network.after.clear()
+            await answers.wait()
+
+        await eventually(lambda: is_maximum(stage, client, "0.01855"))
+        network.after["balance"] = come_late
+        network.calls.clear()
+        stage.clock.advance(60)
+        older = asyncio.create_task(ask(late))
+        await eventually(lambda: asyncio.sleep(0, network.calls == ["balance"]))
+
+        fund(stage, "0.2")
+        stage.clock.advance(1)
+        await ask("form" if late == "creation" else "creation")
+        await eventually(lambda: is_maximum(stage, client, newer))
+        answers.set()
+        await older
+        await asyncio.sleep(0.1)
+
+        assert (await quoted(stage, client))["maximum"] == "0.004278"
 
 
 async def free_eth(stage: Stage) -> object:
