@@ -21,7 +21,7 @@ export interface FaucetPage extends FormPage {
   submit(): Promise<void>;
   claims(): TestRequest[];
   claim(): TestRequest;
-  grant(txHash: string | null): Promise<void>;
+  grant(txHash: string | null, asset?: string): Promise<void>;
   refuseWith(status: number, code: string, fields?: string[]): Promise<void>;
   links(): string[];
   addressError(): { text: string; isInvalid: boolean; isFocused: boolean };
@@ -76,9 +76,9 @@ export async function openedFaucet(browserLanguage: string): Promise<FaucetPage>
       button().click();
       await form.wait(0);
     },
-    async grant(txHash: string | null) {
+    async grant(txHash: string | null, asset = "ETH") {
       const grant = Object.fromEntries([
-        ["asset", "ETH"],
+        ["asset", asset],
         ["amount", "0.00625"],
         ["tx_hash", txHash],
       ]);

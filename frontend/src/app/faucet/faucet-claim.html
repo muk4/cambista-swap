@@ -47,7 +47,7 @@
     <app-turnstile />
     <app-server-notice />
 
-    <button type="submit" class="primary" [disabled]="isSending()" [attr.aria-busy]="isSending()">
+    <button type="submit" class="primary" [attr.aria-disabled]="isSending() || null" [attr.aria-busy]="isSending()">
       {{ amount() ? faucet.get(amount(), asset()) : faucet.open }}
     </button>
   </form>

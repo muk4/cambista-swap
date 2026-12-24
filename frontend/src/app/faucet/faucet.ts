@@ -12,21 +12,26 @@ import { FaucetClaim } from "./faucet-claim";
 export class Faucet {
   private readonly injector = inject(Injector);
   private readonly dialog = viewChild<ElementRef<HTMLDialogElement>>("dialog");
+  private readonly claim = viewChild(FaucetClaim);
 
   readonly asset = input.required<AssetCode>();
 
   protected readonly texts = inject(Texts);
-  protected readonly isOpen = signal(false);
+  protected readonly isKept = signal(false);
 
   protected open(): void {
-    this.isOpen.set(true);
+    this.isKept.set(true);
     afterNextRender(() => this.show(), { injector: this.injector });
+  }
+
+  protected closed(): void {
+    this.isKept.set(this.claim()?.isSending() ?? false);
   }
 
   private show(): void {
     const dialog = this.dialog()?.nativeElement;
 
     dialog?.showModal();
-    dialog?.querySelector("select")?.focus();
+    dialog?.querySelector<HTMLElement>("h3, select")?.focus();
   }
 }
