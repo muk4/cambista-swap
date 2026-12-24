@@ -152,7 +152,7 @@ class Stage:
         async with self.copy(ETH=networks[0]) as old, self.copy(ETH=networks[1]) as new:
             for blocks in (0, 6, 0, 6):
                 self.networks["ETH"].mine(blocks)
-                await asyncio.gather(old.work(), new.work())
+                await asyncio.gather(*(loop() for copy in (old, new) for loop in copy.loops.values()))
 
             await asyncio.gather(old.work(), new.work())
 
