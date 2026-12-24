@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import logging
 import os
 import socket
@@ -7,6 +8,7 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from itertools import count
 from pathlib import Path
 from shutil import copytree
 from typing import TYPE_CHECKING, override
@@ -32,6 +34,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.anyio
 
 AT_ONCE_SECONDS = 0.5
+PORTS_NO_OUTGOING_CONNECTION_GETS = count(20_000 + os.getpid() % 10_000)
 PASSWORD = "Sup3rS3cret"  # noqa: S105 - made up for this test, opens nothing
 SLOW_MIGRATION = "SELECT pg_sleep(2); CREATE TABLE made (id integer)"
 SERVER = """
@@ -220,10 +223,13 @@ async def test_a_broken_migration_stops_the_start(database_url: str, tmp_path: P
 
 
 def free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
+    while True:
+        port = next(PORTS_NO_OUTGOING_CONNECTION_GETS)
 
-        return int(probe.getsockname()[1])
+        with contextlib.suppress(OSError), socket.socket() as probe:
+            probe.bind(("127.0.0.1", port))
+
+            return port
 
 
 @asynccontextmanager

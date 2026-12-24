@@ -12,9 +12,10 @@ from serving import PATIENCE_SECONDS
 from test_startup import free_port
 
 import cambista
+from cambista.config import Config, load_config
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
+    from collections.abc import AsyncGenerator, Mapping
 
 pytestmark = pytest.mark.anyio
 
@@ -33,6 +34,8 @@ from cambista.prices.memory import MemoryPrices
 def create() -> FastAPI:
     return create_app(load_config(os.environ), Outside(MemoryPrices({}), MemoryBotCheck("")))
 """
+LOCAL_ENVIRONMENT = (Path(__file__).parent.parent / "local.env").read_text(encoding="utf-8")
+SECONDS_BEFORE_RENDER_KILLS = 30
 PROXY_HEADER = "CF-Connecting-IP"
 VISITOR = "203.0.113.5"
 
@@ -76,6 +79,26 @@ async def wait_until_it_listens(client: AsyncClient) -> None:
                 await asyncio.sleep(0.1)
             else:
                 return
+
+
+def start_delay(environment: Mapping[str, str]) -> float:
+    return load_config({**environment, "DATABASE_URL": "postgresql://unused"}).workers_start_delay_seconds
+
+
+def test_the_network_loops_start_after_3_minutes_on_render_and_right_away_locally() -> None:
+    on_render = dict(re.findall(r'- key: (\S+)\s+value: "?([^"\s]+)"?', BLUEPRINT))
+    locally = dict(line.split("=", 1) for line in LOCAL_ENVIRONMENT.splitlines())
+
+    assert (start_delay(on_render), start_delay(locally)) == (180, 0)
+
+
+def test_a_stop_fits_in_the_time_render_gives_it() -> None:
+    flags = start_flags()
+    requests = int(flags[flags.index("--timeout-graceful-shutdown") + 1])
+    config = Config(database_url="")
+    loops_and_migrations_and_pool = config.loop_stop_grace_seconds + 3 * config.database_connect_timeout_seconds
+
+    assert requests + loops_and_migrations_and_pool < SECONDS_BEFORE_RENDER_KILLS
 
 
 async def test_a_forwarded_address_does_not_escape_the_limit_with_the_settings_of_render(database_url: str, tmp_path: Path) -> None:

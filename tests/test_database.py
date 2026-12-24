@@ -34,8 +34,14 @@ async def test_one_copy_never_holds_more_than_6_connections(database_url: str) -
     assert len(set(backends)) == 6
 
 
-async def test_every_connection_keeps_the_lock_and_statement_timeouts(database_url: str) -> None:
-    config = Config(database_url=database_url, database_max_connections=1, database_lock_timeout_seconds=2, database_statement_timeout_seconds=1)
+async def test_every_connection_keeps_its_timeouts(database_url: str) -> None:
+    config = Config(
+        database_url=database_url,
+        database_max_connections=1,
+        database_lock_timeout_seconds=2,
+        database_statement_timeout_seconds=1,
+        database_idle_in_transaction_timeout_seconds=3,
+    )
     database = Database(config)
     await database.open()
 
@@ -44,10 +50,22 @@ async def test_every_connection_keeps_the_lock_and_statement_timeouts(database_u
             async with database.connection() as connection:
                 assert await connection.fetchval("SHOW lock_timeout") == "2s"
                 assert await connection.fetchval("SHOW statement_timeout") == "1s"
+                assert await connection.fetchval("SHOW idle_in_transaction_session_timeout") == "3s"
 
         with pytest.raises(asyncpg.QueryCanceledError):
             async with database.connection() as connection:
                 await connection.execute("SELECT pg_sleep(3)")
+    finally:
+        await database.close()
+
+
+async def test_a_forgotten_transaction_ends_after_15_seconds_by_default(database_url: str) -> None:
+    database = Database(Config(database_url=database_url))
+    await database.open()
+
+    try:
+        async with database.connection() as connection:
+            assert await connection.fetchval("SHOW idle_in_transaction_session_timeout") == "15s"
     finally:
         await database.close()
 
