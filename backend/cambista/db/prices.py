@@ -1,7 +1,7 @@
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
     from decimal import Decimal
 
     from asyncpg.pool import PoolConnectionProxy
@@ -9,6 +9,12 @@ if TYPE_CHECKING:
 
 async def read_prices(connection: PoolConnectionProxy) -> dict[str, Decimal]:
     return {str(record["asset"]): record["price_usd"] for record in await connection.fetch("SELECT asset, price_usd FROM prices")}
+
+
+async def are_prices_older(connection: PoolConnectionProxy, assets: Sequence[str], seconds: float) -> bool:
+    query = "SELECT EXISTS (SELECT FROM prices WHERE asset = ANY($1) AND updated_at < now() - make_interval(secs => $2))"
+
+    return await connection.fetchval(query, assets, seconds)
 
 
 async def save_prices(connection: PoolConnectionProxy, prices_usd: Mapping[str, Decimal]) -> None:

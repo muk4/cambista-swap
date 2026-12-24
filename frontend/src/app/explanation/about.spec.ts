@@ -22,15 +22,15 @@ describe("About", () => {
     const page = await openExplanation(language, "/about");
 
     expect(page.text("main h1")).toBe(title);
-    expect(page.texts("main p")).toEqual([description]);
-    expect(page.texts("main a")).toEqual([code]);
-    expect(page.links("main a")).toEqual(["https://github.com/muk4/cambista-swap"]);
+    expect(page.texts("main > app-about > p")).toEqual([description]);
+    expect(page.texts("main > app-about > a")).toEqual([code]);
+    expect(page.links("main > app-about > a")).toEqual(["https://github.com/muk4/cambista-swap"]);
   });
 
-  it("opens without asking the server, so also while it is asleep or unreachable", async () => {
+  it("opens before the server answers, so also while it is asleep or unreachable", async () => {
     const page = await openExplanation("en-US", "/about");
 
     expect(page.text("main h1")).toBe("About");
-    expect(page.requests()).toEqual([]);
+    expect(page.requests().map((request) => request.request.method)).toEqual(["GET"]);
   });
 });

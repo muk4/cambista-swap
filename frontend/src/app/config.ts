@@ -8,6 +8,7 @@ export const config = {
   rateLimitedRetryDelayMs: 15_000,
   serverRequestTimeoutMs: 30_000,
   quoteRefreshMs: 60_000,
+  balancesTimeoutMs: 90_000,
   payoutShownDigits: 6,
   swapRefreshMs: 5000,
   expiryWarningSeconds: 600,
