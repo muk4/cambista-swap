@@ -26,6 +26,7 @@ pytestmark = pytest.mark.anyio
 
 AMOUNT = Decimal("0.01")
 PLENTY_SECONDS = 30
+ONCE = {"eth_getBlockReceipts": 1}
 SLOT_SECONDS = 12
 NEWEST_BLOCK_SECONDS = Config.ethereum.newest_block_seconds
 UNLISTED = Failure(-32000, "the gas pump is empty")
@@ -76,6 +77,25 @@ def network_on(provider: ScriptedProvider, seconds: float = PLENTY_SECONDS, esti
 
 def block(age_seconds: float = 0) -> dict[str, object]:
     return {"hash": "0x1", "parentHash": "0x1", "timestamp": hex(int(time.time() - age_seconds)), "transactions": []}
+
+
+def receipt_of(tx_hash: str, status: str = "0x1") -> dict[str, str]:
+    return {"transactionHash": tx_hash, "blockNumber": "0x64", "blockHash": "0x1", "status": status}
+
+
+def pay_in_newest_block(provider: ScriptedProvider, transfers: int) -> list[str]:
+    paid = [hex(0xA0 + index) for index in range(transfers)]
+
+    def receipts(block_hash: str) -> object:
+        return [receipt_of("0x99"), *map(receipt_of, paid)] if block_hash == "0x1" else None
+
+    provider.answers |= {
+        "eth_getBlockByNumber": {**block(), "transactions": [{**PAID, "to": None, "hash": "0x99"}, *({**PAID, "hash": one} for one in paid)]},
+        "eth_getTransactionReceipt": receipt_of,
+        "eth_getBlockReceipts": receipts,
+    }
+
+    return paid
 
 
 def estimate_for(receiver: str, *answers: object, others: object = "0x5208") -> Callable[[dict[str, str]], object]:
@@ -246,7 +266,7 @@ async def test_a_nonce_used_in_a_block_that_later_blocks_are_not_built_on_proves
 
 
 async def test_a_deposit_whose_receipt_is_from_another_block_is_not_taken_yet(provider: ScriptedProvider, network: EthereumNetwork) -> None:
-    receipt = {"blockNumber": "0x64", "blockHash": "0x2", "status": "0x1"}
+    receipt = {**receipt_of("0x7"), "blockHash": "0x2"}
     provider.answers |= {
         "eth_getBlockByNumber": {"hash": "0x1", "parentHash": "0x1", "timestamp": "0x1", "transactions": [PAID]},
         "eth_getTransactionReceipt": receipt,
@@ -258,6 +278,60 @@ async def test_a_deposit_whose_receipt_is_from_another_block_is_not_taken_yet(pr
     provider.answers["eth_getTransactionReceipt"] = {**receipt, "blockHash": "0x1"}
     found = (await network.find_deposits([SOMEBODY], "99:")).deposits
     assert found == [Deposit(SOMEBODY, "0x7", Decimal("5e-18"))]
+
+
+@pytest.mark.parametrize(
+    ("transfers", "asked"), [(0, {}), (1, {"eth_getTransactionReceipt": 1}), (3, {"eth_getTransactionReceipt": 3}), (4, ONCE), (900, ONCE)]
+)
+async def test_many_transfers_in_a_block_take_one_request(
+    provider: ScriptedProvider, network: EthereumNetwork, transfers: int, asked: dict[str, int]
+) -> None:
+    paid = pay_in_newest_block(provider, transfers)
+    reading = await network.find_deposits([SOMEBODY], "99:")
+
+    assert [deposit.tx_hash for deposit in reading.deposits] == paid
+    assert provider.asked == Counter({"eth_blockNumber": 1, "eth_getBlockByNumber": 1, **asked})
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        None,
+        [],
+        "0x1",
+        Failure(-32601, "the method eth_getBlockReceipts does not exist"),
+        Failure(3, "execution reverted"),
+        [receipt_of("0xa0"), receipt_of("0xa1"), receipt_of("0xa2")],
+        [receipt_of("0xa0"), receipt_of("0xa1"), receipt_of("0xa2"), {**receipt_of("0xa3"), "blockHash": "0x2"}],
+        [receipt_of("0xa0"), receipt_of("0xa1"), receipt_of("0xa2"), {"transactionHash": "0xa3", "blockHash": "0x1"}],
+        [receipt_of("0xa0"), receipt_of("0xa1"), receipt_of("0xa2"), receipt_of("0xa3"), None],
+    ],
+    ids=["null", "empty", "text", "no such method", "refusal", "one missing", "one of another block", "one without a status", "unreadable"],
+)
+async def test_a_block_without_good_receipts_waits_and_the_blocks_before_it_are_kept(
+    provider: ScriptedProvider, network: EthereumNetwork, answer: object
+) -> None:
+    pay_in_newest_block(provider, 4)
+    crowded = provider.answers["eth_getBlockByNumber"]
+    provider.answers["eth_getBlockReceipts"] = answer
+
+    with pytest.raises(ProviderUnavailableError, match="No block was read"):
+        await network.find_deposits([SOMEBODY], "99:")
+
+    def crowded_only_at_the_end(number: str, _with_transactions: object) -> object:
+        return crowded if number == "0x64" else block()
+
+    provider.answers["eth_getBlockByNumber"] = crowded_only_at_the_end
+    reading = await network.find_deposits([SOMEBODY], "97:")
+    assert (reading.deposits, reading.cursor.split(":")[0], reading.is_complete) == ([], "99", False)
+
+
+async def test_a_failed_transfer_among_many_is_no_deposit(provider: ScriptedProvider, network: EthereumNetwork) -> None:
+    paid = pay_in_newest_block(provider, 5)
+    provider.answers["eth_getBlockReceipts"] = [receipt_of(tx_hash, "0x0" if tx_hash == paid[2] else "0x1") for tx_hash in paid]
+    reading = await network.find_deposits([SOMEBODY], "99:")
+
+    assert [deposit.tx_hash for deposit in reading.deposits] == [*paid[:2], *paid[3:]]
 
 
 async def test_what_the_in_memory_network_saved_is_named_as_such(network: EthereumNetwork) -> None:
@@ -272,10 +346,10 @@ async def test_what_the_in_memory_network_saved_is_named_as_such(network: Ethere
 
 
 async def test_a_block_that_later_blocks_are_not_built_on_confirms_nothing(provider: ScriptedProvider, network: EthereumNetwork) -> None:
-    provider.answers["eth_getTransactionReceipt"] = {"blockNumber": "0x1", "blockHash": "0x1", "status": "0x1"}
+    provider.answers["eth_getTransactionReceipt"] = {**receipt_of(TX.tx_hash), "blockNumber": "0x1", "blockHash": "0x1"}
     assert (await network.tx_state(TX)).kind is TxKind.CONFIRMED
 
-    provider.answers["eth_getTransactionReceipt"] = {"blockNumber": "0x1", "blockHash": "0x2", "status": "0x1"}
+    provider.answers["eth_getTransactionReceipt"] = {**receipt_of(TX.tx_hash), "blockNumber": "0x1", "blockHash": "0x2"}
     assert await network.tx_state(TX) == TxState(TxKind.PENDING, 5)
 
 

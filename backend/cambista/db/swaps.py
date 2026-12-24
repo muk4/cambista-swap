@@ -46,6 +46,7 @@ def _swap(record: Record) -> Swap:
         expires_at=record["expires_at"],
         reason=None if record["reason"] is None else SwapReason(record["reason"]),
         watch_until=record["watch_until"],
+        is_deposit_limit_reached=record["is_deposit_limit_reached"],
     )
 
 
@@ -63,13 +64,16 @@ async def lock_swap(connection: PoolConnectionProxy, swap_id: UUID) -> Swap:
 
 async def save_progress(connection: PoolConnectionProxy, swap: Swap) -> None:
     await connection.execute(
-        "UPDATE swaps SET status = $2, payout_amount = $3, rate = $4, reason = $5, watch_until = $6 WHERE id = $1",
+        """
+        UPDATE swaps SET status = $2, payout_amount = $3, rate = $4, reason = $5, watch_until = $6, is_deposit_limit_reached = $7 WHERE id = $1
+        """,
         swap.id,
         swap.status,
         swap.payout_amount,
         swap.rate,
         swap.reason,
         swap.watch_until,
+        swap.is_deposit_limit_reached,
     )
 
 
@@ -77,7 +81,8 @@ async def read_watched_addresses(connection: PoolConnectionProxy, asset: str) ->
     records = await connection.fetch(
         """
         SELECT deposit_address, id FROM swaps JOIN chain_state ON chain_state.asset = swaps.deposit_asset
-        WHERE deposit_asset = $1 AND (status = ANY($2) OR (status = ANY($3) AND coalesce(watch_until >= read_through, true)))
+        WHERE deposit_asset = $1 AND NOT is_deposit_limit_reached
+            AND (status = ANY($2) OR (status = ANY($3) AND coalesce(watch_until >= read_through, true)))
         """,
         asset,
         UNFINISHED_STATUSES,

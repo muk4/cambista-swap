@@ -70,6 +70,7 @@ async def test_a_new_swap_waits_for_a_deposit_to_its_own_address(database_url: s
         "refund_until": None,
         "refund": None,
         "confirmations": None,
+        "leaves_further_deposits": False,
         "contact_email": None,
         "payment_tx_hash": None,
     }
@@ -457,15 +458,24 @@ async def test_the_body_limit_comes_from_the_configuration(database_url: str) ->
 
 
 @pytest.mark.parametrize(
-    ("status", "address", "shown"),
-    [("failed", "us@demo.example", "us@demo.example"), ("failed", "", None), ("paying_out", "us@demo.example", None)],
+    ("status", "is_at_the_limit", "address", "shown"),
+    [
+        ("failed", False, "us@demo.example", (True, "us@demo.example")),
+        ("failed", False, "", (True, None)),
+        ("paying_out", False, "us@demo.example", (False, None)),
+        ("paying_out", True, "us@demo.example", (True, "us@demo.example")),
+        ("completed", True, "", (True, None)),
+    ],
 )
-async def test_only_a_failed_swap_tells_whom_to_write_to(database_url: str, status: str, address: str, shown: str | None) -> None:
+async def test_only_a_swap_that_returns_no_further_deposits_tells_whom_to_write_to(
+    database_url: str, status: str, *, is_at_the_limit: bool, address: str, shown: tuple[bool, str | None]
+) -> None:
     async with swapping(database_url, config=Config(database_url="", contact_email=address)) as client:
         swap = (await create(client)).json()
         assert swap["contact_email"] is None
 
         async with session(database_url) as owner:
-            await owner.execute("UPDATE swaps SET status = $1", status)
+            await owner.execute("UPDATE swaps SET status = $1, is_deposit_limit_reached = $2", status, is_at_the_limit)
 
-        assert (await client.get(f"/swaps/{swap['id']}")).json()["contact_email"] == shown
+        body = (await client.get(f"/swaps/{swap['id']}")).json()
+        assert (body["leaves_further_deposits"], body["contact_email"]) == shown

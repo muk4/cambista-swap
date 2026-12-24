@@ -66,6 +66,11 @@ class Swap:
     expires_at: datetime
     reason: SwapReason | None = None
     watch_until: datetime | None = None
+    is_deposit_limit_reached: bool = False
+
+    @property
+    def leaves_further_deposits(self) -> bool:
+        return self.is_deposit_limit_reached or self.status is SwapStatus.FAILED
 
     def seconds_left(self, now: datetime) -> int:
         return max(0, int((self.expires_at - now).total_seconds()))

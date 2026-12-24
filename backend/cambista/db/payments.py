@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 import asyncpg
 
 from cambista.chains.base import SignedTx, TxKind
+from cambista.db.deposits import is_returned
 from cambista.domain.confirm_window import ConfirmWindow
 from cambista.domain.payment import Payment, PaymentKind, PaymentStatus
 from cambista.domain.swap import SwapStatus
@@ -118,7 +119,7 @@ async def read_last_txs(connection: PoolConnectionProxy, asset: str) -> dict[int
     return {record["from_index"]: LastTx(record["last_id"], json.loads(record["chain_data"])) for record in records}
 
 
-async def read_ledger(connection: PoolConnectionProxy, asset: str, now: datetime) -> Ledger:
+async def read_ledger(connection: PoolConnectionProxy, asset: str, now: datetime, further_deposits: int) -> Ledger:
     sent = await connection.fetch(f"{TXS} ORDER BY payments.id", asset, PaymentStatus.SENT)
     given_up = await connection.fetch(
         f"{TXS} AND payment_txs.state = ANY($3) ORDER BY payments.id",
@@ -130,12 +131,14 @@ async def read_ledger(connection: PoolConnectionProxy, asset: str, now: datetime
         f"""
         SELECT {COLUMNS}, swaps.status AS swap_status FROM {PAYMENTS}
         WHERE payments.asset = $1 AND (payments.status = $2 OR (payments.status = $3 AND payments.next_attempt_at <= $4))
+            AND {is_returned("$5")}
         ORDER BY payments.id
         """,  # noqa: S608 - fixed parts of the query
         asset,
         PaymentStatus.QUEUED,
         PaymentStatus.RETRY_WAIT,
         now,
+        further_deposits,
     )
 
     return Ledger(

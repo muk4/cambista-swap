@@ -106,6 +106,10 @@ def detect_further_deposit(swap: Swap, received: Decimal) -> Step:
     return Step(swap, (detected,))
 
 
+def stop_returning_deposits(swap: Swap) -> Step:
+    return Step(replace(swap, is_deposit_limit_reached=True), (NewEvent(EventType.ERROR, {"reason": "deposit_limit"}),))
+
+
 def confirm_further_refund(offer: Offer, swap: Swap) -> Step:
     return Step(swap, (_all_confirmed(offer, EventType.REFUND_CONFIRMED, swap.deposit_asset),))
 

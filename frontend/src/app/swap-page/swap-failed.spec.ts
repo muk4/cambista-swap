@@ -8,6 +8,7 @@ const failed = {
   confirmations: { count: 0, required: 1 },
   ...Object.fromEntries([
     ["received_amount", "0.00201"],
+    ["leaves_further_deposits", true],
     ["contact_email", "us@demo.example"],
   ]),
 } satisfies Partial<Swap>;
