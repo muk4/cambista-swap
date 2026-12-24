@@ -5,15 +5,28 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import pytest
-from failing_payments import OTHER_ETH, PAYOUT, TO_OTHER_ETH, get_stuck
+from collecting import (
+    COLLECTIONS,
+    DAY,
+    RARELY_ASKED,
+    WHILE_LOST,
+    bring_back,
+    collected,
+)
+from deposit_steps import finished
+from eth_account import Account
+from eth_utils.address import to_checksum_address
+from failing_payments import HOUR, MINUTE, OTHER_ETH, PAYOUT, TO_OTHER_ETH, get_stuck, let_time_pass
 from local_ethereum import DEPOSIT_SEED, PAYOUT_SEED, SETTINGS, SOMEBODY, LocalEthereum
 from scripted_provider import API_KEY, scripted_provider
 from serving import health
 from swapping import REFUND_ETH
+from vanishing_deposits import PAYMENTS
 
 from cambista.chains.base import RejectedError, Transfer, TxKind, WrongNetworkError
 from cambista.chains.eth.keys import EthereumKeys
 from cambista.chains.eth.replacement import EthereumReplacement, Replacement
+from cambista.chains.eth.wei import from_wei
 from cambista.main import ethereum_replacement
 from cambista.tools import unstick
 
@@ -21,12 +34,19 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping
 
     from controlled_network import ControlledNetwork
-    from stage import Stage
+    from stage import Copy, Stage
 
 pytestmark = pytest.mark.anyio
 
 AMOUNT = Decimal("0.01")
 KEYS = {"ALCHEMY_API_KEY": API_KEY, "PAYOUT_SEED": PAYOUT_SEED, "DEPOSIT_SEED": DEPOSIT_SEED}
+PAYOUT_WALLET = EthereumKeys("PAYOUT_SEED", PAYOUT_SEED).address(0)
+TEST_WALLET = EthereumKeys("DEPOSIT_SEED", DEPOSIT_SEED).address(0)
+GAS = 21_000
+OLD_GAS_PRICE = 10**9
+OLD_FEE = GAS * OLD_GAS_PRICE
+FEE_INCREASE = GAS * (OLD_GAS_PRICE // 4 + 1)
+SENT_VALUE = 10**16
 
 
 def local(networks: Mapping[str, ControlledNetwork]) -> LocalEthereum:
@@ -44,7 +64,7 @@ def network(networks: dict[str, ControlledNetwork]) -> LocalEthereum:
 def replacing(network: LocalEthereum, deposit_index: int | None = None) -> EthereumReplacement:
     keys = EthereumKeys("PAYOUT_SEED", PAYOUT_SEED) if deposit_index is None else EthereumKeys("DEPOSIT_SEED", DEPOSIT_SEED)
 
-    return EthereumReplacement(network.provider, keys, deposit_index or 0, SETTINGS)
+    return EthereumReplacement(network.provider, keys, deposit_index or 0, network.payout_address(), SETTINGS)
 
 
 async def unstuck(network: LocalEthereum, transaction: str, deposit_index: int | None = None) -> Replacement:
@@ -271,3 +291,115 @@ async def test_a_missing_key_is_named_and_nothing_is_sent(monkeypatch: pytest.Mo
 
     with pytest.raises(SystemExit, match="This run sent nothing: ALCHEMY_API_KEY is not set"):
         await unstick.main()
+
+
+def signed_earlier(deposit_index: int | None, to_address: str, value: int) -> str:
+    seed = PAYOUT_SEED if deposit_index is None else DEPOSIT_SEED
+    signed = Account.sign_transaction(
+        {
+            "type": 2,
+            "chainId": SETTINGS.chain_id,
+            "nonce": 0,
+            "to": to_checksum_address(to_address),
+            "value": value,
+            "gas": GAS,
+            "maxFeePerGas": OLD_GAS_PRICE,
+            "maxPriorityFeePerGas": OLD_GAS_PRICE,
+        },
+        EthereumKeys("SEED", seed).account(deposit_index or 0).key,
+    )
+
+    return signed.raw_transaction.hex()
+
+
+async def prepared_offline(deposit_index: int | None, to_address: str, value: int) -> Replacement:
+    async with scripted_provider() as provider:
+        provider.answers |= {"eth_getTransactionCount": "0x0", "eth_gasPrice": "0x1", "eth_getBalance": hex(value + OLD_FEE + FEE_INCREASE)}
+
+        if deposit_index is not None and to_address == PAYOUT_WALLET:
+            provider.answers["eth_getBalance"] = hex(value + OLD_FEE)
+
+        async with ethereum_replacement(KEYS, deposit_index, replace(SETTINGS, provider_url=provider.url)) as ethereum:
+            return await ethereum.prepare(signed_earlier(deposit_index, to_address, value))
+
+
+@pytest.mark.parametrize("value", [SENT_VALUE, FEE_INCREASE + 1])
+async def test_a_collection_pays_the_higher_fee_out_of_what_it_sends(value: int) -> None:
+    ready = await prepared_offline(3, PAYOUT_WALLET, value)
+
+    assert ready.tx.amount == from_wei(value - FEE_INCREASE)
+    assert ready.tx.amount + ready.new_fee == from_wei(value) + ready.old_fee
+
+
+@pytest.mark.parametrize("value", [FEE_INCREASE, 1])
+async def test_a_collection_the_higher_fee_would_take_whole_is_not_replaced(value: int) -> None:
+    with pytest.raises(RejectedError, match=r"the fee goes up by 0\.000005250000021 ETH, which takes all of"):
+        await prepared_offline(3, PAYOUT_WALLET, value)
+
+
+@pytest.mark.parametrize(
+    ("deposit_index", "to_address"),
+    [(None, SOMEBODY), (None, PAYOUT_WALLET), (3, SOMEBODY), (0, TEST_WALLET)],
+    ids=["payout", "payout to the payout wallet", "refund", "example deposit"],
+)
+async def test_any_other_payment_keeps_its_exact_value(deposit_index: int | None, to_address: str) -> None:
+    ready = await prepared_offline(deposit_index, to_address, SENT_VALUE)
+
+    assert ready.tx.amount == from_wei(SENT_VALUE)
+
+
+async def stuck_collection_beside_a_lost_deposit(stage: Stage, copy: Copy) -> tuple[dict[str, str], str]:
+    network = local(stage.networks)
+    swap = await finished(stage, copy)
+    lost = stage.deposit(swap, "0.3")
+    network.mine()
+    await copy.find_deposits()
+    network.forget(lost)
+
+    for _ in range(WHILE_LOST // HOUR):
+        network.mine()
+        stage.clock.advance(HOUR)
+        await copy.find_deposits()
+
+        if await stage.column(COLLECTIONS):
+            break
+
+    await copy.pay_out("ETH")
+
+    return swap, lost
+
+
+@pytest.mark.local_only
+@pytest.mark.parametrize("is_given_up", [False, True], ids=["still followed", "given up"])
+async def test_a_deposit_that_came_back_is_refunded_after_its_stuck_collection_is_replaced(stage: Stage, *, is_given_up: bool) -> None:
+    network = local(stage.networks)
+
+    async with stage.copy(RARELY_ASKED) as copy:
+        swap, lost = await stuck_collection_beside_a_lost_deposit(stage, copy)
+        [index] = await stage.column("SELECT deposit_index FROM swaps")
+        [*_, stuck] = await stage.tx_hashes()
+        [value] = await stage.column("SELECT amount FROM payment_txs ORDER BY id DESC LIMIT 1")
+        [raw_tx] = await stage.column("SELECT raw_tx FROM payment_txs ORDER BY id DESC LIMIT 1")
+        assert isinstance(index, int)
+        assert isinstance(value, Decimal)
+        assert isinstance(raw_tx, bytes)
+
+        if is_given_up:
+            await let_time_pass(stage, copy, HOUR + 2 * MINUTE)
+            assert await stage.column(COLLECTIONS) == ["failed"]
+
+        network.anvil.ask("anvil_dropTransaction", stuck)
+        bring_back(stage, lost)
+        await copy.find_deposits()
+        network.fee = network.fee * 4
+        sent = await unstuck(network, raw_tx.hex(), index)
+        network.mine(6)
+        stage.clock.advance(11 * MINUTE)
+        await stage.finish(copy, passes=6)
+        stage.clock.advance(DAY)
+        await stage.finish(copy)
+
+    assert await stage.column(PAYMENTS) == ["payout confirmed", "sweep failed", "refund confirmed"]
+    assert collected(stage) == [sent.tx.amount]
+    assert sent.tx.amount + sent.new_fee == value + sent.old_fee
+    assert (len(stage.refunded(swap)), network.held(swap["deposit_address"])) == (1, 0)

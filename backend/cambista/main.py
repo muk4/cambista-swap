@@ -109,12 +109,12 @@ def solana_network(config: Config) -> SolanaNetwork:
 async def ethereum_replacement(
     environment: Mapping[str, str], deposit_index: int | None, config: EthereumConfig = ETHEREUM
 ) -> AsyncGenerator[EthereumReplacement]:
-    seed_name = "PAYOUT_SEED" if deposit_index is None else "DEPOSIT_SEED"
-    keys = EthereumKeys(seed_name, required(environment, seed_name))
+    payout_keys = EthereumKeys("PAYOUT_SEED", required(environment, "PAYOUT_SEED"))
+    keys = payout_keys if deposit_index is None else EthereumKeys("DEPOSIT_SEED", required(environment, "DEPOSIT_SEED"))
     provider = ethereum_provider(config, required(environment, "ALCHEMY_API_KEY"))
 
     try:
-        yield EthereumReplacement(provider, keys, deposit_index or 0, config)
+        yield EthereumReplacement(provider, keys, deposit_index or 0, payout_keys.address(0), config)
     finally:
         await provider.close()
 

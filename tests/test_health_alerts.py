@@ -7,6 +7,7 @@ from uuid import UUID
 
 import pytest
 from alerting import HOUR, OK, SERVER, Watched, degraded, low, watched
+from collecting import AFTER_THE_WATCH
 from database_session import session
 from interfering_network import crash, provider_down
 from serving import eventually, health
@@ -274,6 +275,34 @@ async def test_an_exception_in_a_background_loop_is_told_with_its_network(databa
     async with watched(database_url, LOOPING) as service:
         service.lines["ETH"].before["find_deposits"] = breaking_with(RuntimeError("secret"))
 
+        await is_told(service, "UNHANDLED_ERROR ETH")
+
+
+async def test_a_collection_step_that_breaks_is_told_with_its_network(database_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async with watched(database_url, LOOPING) as service:
+        swap = (await create(service.client)).json()
+        service.networks["ETH"].pay(swap["deposit_address"], Decimal("0.01"))
+
+        async def is_completed() -> bool:
+            for network in service.networks.values():
+                network.mine(6)
+
+            return (await service.client.get(f"/swaps/{swap['id']}")).json()["status"] == "completed"
+
+        await eventually(is_completed)
+        balance = service.lines["ETH"].balance
+
+        async def broken_at_the_swap(address: str) -> Decimal:
+            if address == swap["deposit_address"]:
+                message = "secret"
+                raise RuntimeError(message)
+
+            return await balance(address)
+
+        monkeypatch.setattr(service.lines["ETH"], "balance", broken_at_the_swap)
+        assert await service.health() == OK
+
+        service.clock.advance(AFTER_THE_WATCH)
         await is_told(service, "UNHANDLED_ERROR ETH")
 
 

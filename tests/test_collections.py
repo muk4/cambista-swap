@@ -129,6 +129,23 @@ async def test_the_log_tells_the_owner_what_was_taken_beside_the_main_deposit(
     assert [(swap["deposit_address"] in line, "0.3" in line) for line in told] == ([(True, True)] if more else [])
 
 
+@pytest.mark.parametrize("beside", ["0.3", None])
+async def test_the_log_tells_the_owner_what_stays_when_a_lost_deposit_keeps_the_collection_to_the_main_one(
+    stage: Stage, copy: Copy, caplog: pytest.LogCaptureFixture, beside: str | None
+) -> None:
+    swap, _ = await lose_a_further_deposit(stage, copy)
+    network = InterferingNetwork(stage.networks["ETH"])
+
+    if beside is not None:
+        network.outdated_balance = Decimal("0.01") + Decimal(beside)
+
+    await wait_until_given_up(stage, network)
+
+    assert await stage.column("SELECT amount FROM payments WHERE kind = 'sweep'") == [Decimal("0.01")]
+    told = [record.getMessage() for record in caplog.records if "beside the main deposit" in record.getMessage()]
+    assert [(swap["deposit_address"] in line, "0.3" in line) for line in told] == ([(True, True)] if beside else [])
+
+
 @pytest.mark.parametrize("status", ["refunded", "expired", "failed", "refunding"])
 async def test_only_a_completed_swap_is_collected(stage: Stage, copy: Copy, status: str) -> None:
     await finished(stage, copy)

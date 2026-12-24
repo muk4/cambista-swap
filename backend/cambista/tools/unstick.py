@@ -6,7 +6,10 @@ import sys
 from cambista.chains.base import ProviderUnavailableError, RejectedError, WrongNetworkError
 from cambista.main import ethereum_replacement
 
-DESCRIPTION = "Replaces a stuck Ethereum transaction with the same payment and a higher fee. It saves nothing to the database."
+DESCRIPTION = (
+    "Replaces a stuck Ethereum transaction with the same payment and a higher fee. "
+    "A collection of funds pays the higher fee out of what it sends. It saves nothing to the database."
+)
 
 
 async def main() -> None:

@@ -202,7 +202,7 @@ As a visitor I want to send and receive real test ETH, so that I can check the t
 - [ ] ETH deposits, payouts and refunds work on the Sepolia network, with 6 confirmations.
 - [ ] The network fee is calculated before every transaction, and for a payout the service pays it. A payout to a new, empty address works.
 - [ ] A failed transfer, tokens and deposits from contracts do not count as a deposit.
-- [ ] The fee is 2-3 times higher than the market fee. After a failed signing the queue moves on, and the owner replaces a stuck transaction with the `unstick` script: the same nonce, the same address and amount, a higher fee. The script runs locally, from the seed copy, and saves nothing to the database.
+- [ ] The fee is 2-3 times higher than the market fee. After a failed signing the queue moves on, and the owner replaces a stuck transaction with the `unstick` script: the same nonce, the same address and amount, a higher fee (a collection of funds instead sends less by as much as the fee goes up). The script runs locally, from the seed copy, and saves nothing to the database.
 - [ ] The application does not start when the provider does not point to the Sepolia network.
 - [ ] Deposit addresses come from a separate seed, and its copy is kept outside the server.
 - [ ] Full tests pass on a local Anvil network, and deployment starts only after them.
