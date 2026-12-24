@@ -24,7 +24,7 @@ async def add_event(connection: Connection | PoolConnectionProxy, swap_id: UUID,
     )
 
 
-async def read_events(connection: Connection | PoolConnectionProxy, swap_id: UUID, after: int) -> list[Event]:
+async def read_events(connection: PoolConnectionProxy, swap_id: UUID, after: int) -> list[Event]:
     records = await connection.fetch("SELECT id, type, data, created_at FROM events WHERE swap_id = $1 AND id > $2 ORDER BY id", swap_id, after)
 
     return [Event(record["id"], EventType(record["type"]), json.loads(record["data"]), record["created_at"]) for record in records]

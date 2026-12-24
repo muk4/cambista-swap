@@ -1,7 +1,6 @@
 from typing import TYPE_CHECKING
 
-from cambista.chains.base import TxKind
-from cambista.db.payments import OPEN_KINDS
+from cambista.chains.base import OPEN_KINDS, TxKind
 from cambista.domain.events import EventType
 from cambista.domain.funds import Commitments
 from cambista.domain.payment import PaymentKind, PaymentStatus

@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 import asyncpg
 
-from cambista.chains.base import SignedTx, TxKind
+from cambista.chains.base import OPEN_KINDS, SignedTx, TxKind
 from cambista.db.deposits import returned_deposits
 from cambista.domain.confirm_window import ConfirmWindow
 from cambista.domain.payment import Payment, PaymentKind, PaymentStatus
@@ -31,7 +31,6 @@ TXS = f"""
     FROM {PAYMENTS} JOIN payment_txs ON payment_txs.payment_id = payments.id
     WHERE payments.asset = $1 AND payments.status = $2
 """  # noqa: S608 - fixed parts of the query
-OPEN_KINDS = [TxKind.UNKNOWN, TxKind.PENDING]
 REFUSED_VALUES = (asyncpg.DataError, asyncpg.IntegrityConstraintViolationError, asyncpg.ProgramLimitExceededError, TypeError)
 
 

@@ -34,6 +34,10 @@ class TxKind(StrEnum):
     DEAD = "dead"
 
 
+OPEN_KINDS = (TxKind.UNKNOWN, TxKind.PENDING)
+FOUND_KINDS = (TxKind.PENDING, TxKind.CONFIRMED)
+
+
 @dataclass(frozen=True)
 class TxState:
     kind: TxKind

@@ -38,6 +38,7 @@ class SwapReason(StrEnum):
     PAYMENT_FAILED = "payment_failed"
 
 
+UNSETTLED_STATUSES = (SwapStatus.WAITING_DEPOSIT, SwapStatus.CONFIRMING, SwapStatus.REFUNDING)
 FURTHER_REFUND_STATUSES = (SwapStatus.CONFIRMING, SwapStatus.PAYING_OUT, SwapStatus.COMPLETED, SwapStatus.REFUNDED)
 
 

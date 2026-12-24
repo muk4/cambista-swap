@@ -2,7 +2,7 @@ from dataclasses import astuple, fields
 from typing import TYPE_CHECKING
 
 from cambista.domain.fees import RateType
-from cambista.domain.swap import Swap, SwapReason, SwapStatus
+from cambista.domain.swap import ACTIVE_STATUSES, Swap, SwapReason, SwapStatus
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -10,20 +10,19 @@ if TYPE_CHECKING:
     from decimal import Decimal
     from uuid import UUID
 
-    from asyncpg import Connection, Record
+    from asyncpg import Record
     from asyncpg.pool import PoolConnectionProxy
 
-UNFINISHED_STATUSES = [SwapStatus.WAITING_DEPOSIT, SwapStatus.CONFIRMING, SwapStatus.PAYING_OUT, SwapStatus.REFUNDING]
 STATUSES_WATCHED_FOR_A_WHILE = [SwapStatus.COMPLETED, SwapStatus.EXPIRED, SwapStatus.REFUNDED]
 COLUMNS = ", ".join(column.name for column in fields(Swap))
 PLACEHOLDERS = ", ".join(f"${number}" for number in range(3, len(fields(Swap)) + 3))
 
 
-async def next_deposit_index(connection: Connection | PoolConnectionProxy) -> int:
+async def next_deposit_index(connection: PoolConnectionProxy) -> int:
     return await connection.fetchval("SELECT nextval('deposit_indexes')")
 
 
-async def insert_swap(connection: Connection | PoolConnectionProxy, swap: Swap, reserved_amount: Decimal, created_at: datetime) -> None:
+async def insert_swap(connection: PoolConnectionProxy, swap: Swap, reserved_amount: Decimal, created_at: datetime) -> None:
     query = f"INSERT INTO swaps (reserved_amount, created_at, {COLUMNS}) VALUES ($1, $2, {PLACEHOLDERS})"  # noqa: S608 - column names from the class
     await connection.execute(query, reserved_amount, created_at, *astuple(swap))
 
@@ -50,7 +49,7 @@ def _swap(record: Record) -> Swap:
     )
 
 
-async def read_swap(connection: Connection | PoolConnectionProxy, swap_id: UUID) -> Swap | None:
+async def read_swap(connection: PoolConnectionProxy, swap_id: UUID) -> Swap | None:
     record = await connection.fetchrow(f"SELECT {COLUMNS} FROM swaps WHERE id = $1", swap_id)  # noqa: S608 - column names from the class
 
     return None if record is None else _swap(record)
@@ -85,7 +84,7 @@ async def read_watched_addresses(connection: PoolConnectionProxy, asset: str) ->
             AND (status = ANY($2) OR (status = ANY($3) AND coalesce(watch_until >= read_through, true)))
         """,
         asset,
-        UNFINISHED_STATUSES,
+        ACTIVE_STATUSES,
         STATUSES_WATCHED_FOR_A_WHILE,
     )
 
