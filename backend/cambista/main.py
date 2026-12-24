@@ -128,7 +128,7 @@ def outside_networks(config: Config) -> dict[str, ChainAdapter]:
 
 def network_work(database: Database, config: Config, outside: Outside) -> dict[str, Callable[[], Awaitable[None]]]:
     work: dict[str, Callable[[], Awaitable[None]]] = {}
-    outages = Outages(database, outside.clock, config.outage_seconds)
+    outages = Outages(database, outside.clock, config.outage_seconds, config.payment_limits.retry_waits_seconds)
     watch_window = timedelta(seconds=config.watch_window_seconds)
 
     for asset, network in outside.networks.items():
@@ -193,7 +193,7 @@ def create_app(
 ) -> FastAPI:
     database = Database(config, migrations_directory)
     migrations = Migrations(database, config.migration_retry_seconds, stop_process)
-    note_silence = Outages(database, outside.clock, config.outage_seconds).note_silence
+    note_silence = Outages(database, outside.clock, config.outage_seconds, config.payment_limits.retry_waits_seconds).note_silence
     checks = NetworkChecks(outside.networks, config.network_timeout_seconds, config.network_loop_seconds, note_silence, stop_process)
     loops = Loops(background_loops(database, config, outside, checks), migrations.wait_until_done, config.loop_restart_delay_seconds)
     wallets = Wallets(config, outside.networks, outside.clock)

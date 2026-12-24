@@ -222,13 +222,17 @@ async def save_retry(connection: PoolConnectionProxy, payment_id: int, attempts:
     )
 
 
-async def move_retries(connection: PoolConnectionProxy, asset: str, since: datetime, by: timedelta) -> None:
+async def move_retries(connection: PoolConnectionProxy, asset: str, since: datetime, by: timedelta, latest: datetime) -> None:
     await connection.execute(
-        "UPDATE payments SET next_attempt_at = next_attempt_at + $4 WHERE asset = $1 AND status = $2 AND next_attempt_at > $3",
+        """
+        UPDATE payments SET next_attempt_at = least(next_attempt_at + $4, $5)
+        WHERE asset = $1 AND status = $2 AND next_attempt_at > $3 AND next_attempt_at < $5
+        """,
         asset,
         PaymentStatus.RETRY_WAIT,
         since,
         by,
+        latest,
     )
 
 
