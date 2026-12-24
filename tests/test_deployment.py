@@ -1,25 +1,27 @@
 import asyncio
 import contextlib
 import uuid
-from collections import Counter
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from decimal import Decimal
+from itertools import count
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 import pytest
 from database_session import first_column, session
 from serving import eventually, outside_world, serving, wait_until_healthy
+from stage import staged
 from stopping_at_a_step import StoppedAtStep
 from swapping import ETH_TO_SOL, PAYOUT_SOL, REFUND_ETH, SOL_TO_ETH, create, price_of_eth
+from together import together
 
 from cambista.config import Config
 from cambista.db.database import Database
 from cambista.main import memory_networks
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Mapping
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mapping
 
     from httpx import AsyncClient
     from stage import Copy, Stage
@@ -30,6 +32,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.anyio
 
 DAY_SECONDS = 86_400
+STAGES = 4
 CONNECTIONS_OF_TWO_COPIES = 12
 QUOTE = "/quote?deposit_asset=ETH&payout_asset=SOL&rate_type=floating"
 BUSY = Config(
@@ -63,28 +66,39 @@ async def stop_at(step: int, copy: Copy, stage: Stage) -> bool:
     return work.is_stopped
 
 
-async def test_a_new_copy_finishes_a_swap_whose_copy_was_stopped_at_any_step(stage: Stage) -> None:
-    left_in: Counter[object] = Counter()
-    step = 0
-    is_stopped = True
-
-    async with stage.copy() as old, stage.copy() as new:
+async def stop_at_steps(database_url: str, steps: Iterable[int], left_in: set[object]) -> None:
+    async with staged(database_url) as stage, stage.copy() as old, stage.copy() as new:
         await old.work()
 
-        while is_stopped:
-            step += 1
+        for number, step in enumerate(steps, start=1):
             stage.clock.advance(DAY_SECONDS)
             swap = await stage.create(amount="0.002")
             stage.deposit(swap)
             is_stopped = await stop_at(step, old, stage)
-            left_in[await stage.status(swap)] += 1
+            left_in.add(await stage.status(swap))
             await stage.finish(new, passes=3)
 
             assert await stage.status(swap) == "completed", f"stopped at step {step}"
-            assert len(stage.paid_out(swap)) == step, f"stopped at step {step}"
+            assert len(stage.paid_out(swap)) == number, f"stopped at step {step}"
 
-    assert set(left_in) == {"waiting_deposit", "confirming", "paying_out", "completed"}
-    assert await stage.column("SELECT tx_hash FROM payment_txs ORDER BY id") == list(stage.networks["SOL"].received(PAYOUT_SOL))
+            if not is_stopped:
+                break
+
+        assert await stage.tx_hashes() == list(stage.networks["SOL"].received(PAYOUT_SOL))
+
+
+async def test_a_new_copy_finishes_a_swap_whose_copy_was_stopped_at_any_step(new_database: Callable[[], Awaitable[str]]) -> None:
+    left_in: set[object] = set()
+    databases = [await new_database() for _ in range(STAGES)]
+
+    await together(
+        {
+            f"every step from {first} by {STAGES}": stop_at_steps(database, count(first, STAGES), left_in)
+            for first, database in enumerate(databases, start=1)
+        }
+    )
+
+    assert left_in == {"waiting_deposit", "confirming", "paying_out", "completed"}
 
 
 async def test_a_new_copy_finishes_a_swap_locked_by_a_copy_that_vanished(stage: Stage, database_switch: TcpSwitch) -> None:

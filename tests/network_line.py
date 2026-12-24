@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import pickle
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, override
@@ -18,7 +19,16 @@ HOST = "127.0.0.1"
 @asynccontextmanager
 async def network_line(networks: Mapping[str, ChainAdapter]) -> AsyncGenerator[int]:
     async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        asset, call, question = pickle.loads(await reader.read())  # noqa: S301 - written by DistantNetwork
+        asked = b""
+
+        with contextlib.suppress(ConnectionError):
+            asked = await reader.read()
+
+        if not asked:
+            writer.close()
+            return
+
+        asset, call, question = pickle.loads(asked)  # noqa: S301 - written by DistantNetwork
 
         try:
             said = await getattr(networks[asset], call)(*question)
