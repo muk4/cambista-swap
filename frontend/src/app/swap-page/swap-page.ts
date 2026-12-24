@@ -9,6 +9,7 @@ import { RateLimit } from "../rate-limit";
 import { ServerNotice } from "../server-notice/server-notice";
 import { type Swap, Swaps } from "../swaps";
 import { Texts } from "../texts/texts";
+import { Deposit } from "./deposit";
 import { EventLog } from "./event-log";
 import { Instruction } from "./instruction";
 import { Steps } from "./steps";
@@ -35,7 +36,7 @@ function clockTime(seconds: number): string {
 
 @Component({
   selector: "app-swap-page",
-  imports: [EventLog, Instruction, RouterLink, ServerNotice, Steps, SwapActions],
+  imports: [Deposit, EventLog, Instruction, RouterLink, ServerNotice, Steps, SwapActions],
   templateUrl: "./swap-page.html",
   styleUrl: "./swap-page.css",
 })

@@ -486,13 +486,16 @@ export const offer = {
     "ETH": {
       "chain": "Ethereum",
       "name": "Ethereum Sepolia",
-      "explorer": "https://sepolia.etherscan.io/{path}"
+      "explorer": "https://sepolia.etherscan.io/{path}",
+      "decimals": 18
     },
     "SOL": {
       "chain": "Solana",
       "name": "Solana devnet",
-      "explorer": "https://explorer.solana.com/{path}?cluster=devnet"
+      "explorer": "https://explorer.solana.com/{path}?cluster=devnet",
+      "decimals": 9
     }
   },
+  "ethereumChainId": 11155111,
   "tolerancePercent": "2"
 } as const;
