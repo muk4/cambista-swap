@@ -88,6 +88,7 @@ export const en = {
     refundSent: "Refund sent",
     refundConfirmed: (progress: string): string => `Refund confirmed (${progress})`,
     belowFee: "The deposit is smaller than the refund fee, we cannot send it back",
+    noConfirmations: (hours: string): string => `No confirmations for ${hours} hours`,
     retrying: {
       payout: (progress: string): string => `Payout failed, retrying (${progress})`,
       refund: (progress: string): string => `Refund failed, retrying (${progress})`,

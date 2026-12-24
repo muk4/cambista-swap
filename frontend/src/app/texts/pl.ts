@@ -86,6 +86,7 @@ export const pl: Dictionary = {
     refundSent: "Zwrot wysłany",
     refundConfirmed: (progress) => `Zwrot potwierdzony (${progress})`,
     belowFee: "Wpłata jest mniejsza niż opłata za zwrot, nie możemy jej odesłać",
+    noConfirmations: (hours) => `Brak potwierdzeń przez ${hours} godz.`,
     retrying: {
       payout: (progress) => `Wypłata nieudana, ponawiamy (${progress})`,
       refund: (progress) => `Zwrot nieudany, ponawiamy (${progress})`,

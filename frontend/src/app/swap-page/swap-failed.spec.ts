@@ -96,3 +96,39 @@ describe("swap page console of a failed payment", () => {
     expect(swap.lines()).toEqual(lines.map(atTime));
   });
 });
+
+describe("swap page of a deposit that was not confirmed in time", () => {
+  useFakeClock();
+
+  const unconfirmed = {
+    ...failed,
+    reason: "no_confirmations",
+    confirmations: { count: 0, required: 6 },
+    ...Object.fromEntries([["received_amount", null]]),
+  } satisfies Partial<Swap>;
+
+  it.each([
+    [
+      "en-US",
+      ["Deposit", "Confirmations", "Payout", "Done"],
+      ["The swap failed, contact us", "Your deposit is recorded, do not send another one.", "Contact us"],
+      "No confirmations for 24 hours",
+    ],
+    [
+      "pl-PL",
+      ["Wpłata", "Potwierdzenia", "Wypłata", "Gotowe"],
+      ["Swap się nie udał, napisz do nas", "Twoja wpłata jest zapisana, nie wysyłaj kolejnej.", "Napisz do nas"],
+      "Brak potwierdzeń przez 24 godz.",
+    ],
+  ])("marks the confirmations as the step that failed and says why in the console (%s)", async (language, steps, instruction, line) => {
+    const swap = await openSwap(language);
+
+    await swap.answer(swapBody(unconfirmed), [eventBody(1, "error", { reason: "no_confirmations", hours: "24" })]);
+
+    expect(swap.texts("app-steps li")).toEqual(steps);
+    expect(swap.stepsDone()).toEqual(["done", "failed", "ahead", "ahead"]);
+    expect(swap.texts("app-instruction .failed > *")).toEqual(instruction);
+    expect(swap.lines()).toEqual([atTime(line)]);
+    expect(swap.text(".pair")).toMatch(/^0\.002 ETH →\w+ ≈ 0\.048 SOL$/u);
+  });
+});
