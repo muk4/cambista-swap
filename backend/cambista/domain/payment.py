@@ -25,6 +25,7 @@ class PaymentStatus(StrEnum):
     FAILED = "failed"
 
 
+UNSENT_STATUSES = (PaymentStatus.QUEUED, PaymentStatus.RETRY_WAIT)
 PAYING_STATUS = {
     PaymentKind.PAYOUT: SwapStatus.PAYING_OUT,
     PaymentKind.REFUND: SwapStatus.REFUNDING,

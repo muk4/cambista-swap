@@ -36,7 +36,7 @@ from cambista.domain.flow import (
     leave_further_deposit,
 )
 from cambista.domain.health import HealthCode
-from cambista.domain.payment import PaymentKind, PaymentStatus
+from cambista.domain.payment import UNSENT_STATUSES, PaymentKind, PaymentStatus
 from cambista.domain.swap import SwapStatus
 from cambista.services.network_context import NO_ANSWER
 
@@ -65,7 +65,6 @@ CONFIRMED_TRANSFER = {
     PaymentKind.EXAMPLE_DEPOSIT: ConfirmedTransfer.DEPOSIT,
 }
 COMPLETION = {PaymentKind.PAYOUT: complete_swap, PaymentKind.REFUND: complete_refund}
-UNSENT_STATUSES = {PaymentStatus.QUEUED, PaymentStatus.RETRY_WAIT}
 
 
 def _may_wait_for_a_block(state: TxState) -> bool:

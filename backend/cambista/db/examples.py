@@ -2,7 +2,7 @@ from typing import TYPE_CHECKING
 
 from cambista.chains.base import OPEN_KINDS, TxKind
 from cambista.domain.example import OpenDeposits
-from cambista.domain.payment import PaymentKind, PaymentStatus
+from cambista.domain.payment import UNSENT_STATUSES, PaymentKind, PaymentStatus
 from cambista.domain.swap import SwapStatus
 
 if TYPE_CHECKING:
@@ -29,7 +29,7 @@ async def read_open_deposits(connection: PoolConnectionProxy, asset: str, settle
         asset,
         PaymentKind.EXAMPLE_DEPOSIT,
         PaymentStatus.SENT,
-        (PaymentStatus.QUEUED, PaymentStatus.RETRY_WAIT),
+        UNSENT_STATUSES,
         SwapStatus.WAITING_DEPOSIT,
         PaymentStatus.FAILED,
         OPEN_KINDS,
