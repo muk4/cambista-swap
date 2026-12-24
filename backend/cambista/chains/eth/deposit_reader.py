@@ -56,7 +56,11 @@ class DepositReader:
                 message = f"No block was read: {str(error) or 'the provider did not answer in time'}"
                 raise ProviderUnavailableError(message) from None
 
-        return Reading(progress.found, progress.cursor, is_complete=progress.number == head and self._is_recent(progress.block_time))
+        is_recent = self._is_recent(progress.block_time)
+
+        return Reading(
+            progress.found, progress.cursor, is_complete=progress.number == head and is_recent, is_current=progress.number < head or is_recent
+        )
 
     def _is_recent(self, block_time: int | None) -> bool:
         return block_time is not None and time.time() - block_time <= self._config.newest_block_seconds

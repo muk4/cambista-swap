@@ -336,6 +336,19 @@ async def test_a_node_from_before_the_last_confirmed_deposit_refuses_no_refund_o
         await network.sign(Transfer(1, NEW_ADDRESS, AMOUNT))
 
 
+async def test_an_older_deposit_confirmed_later_does_not_let_a_node_from_before_the_newest_one_sign(
+    provider: ScriptedProvider, network: EthereumNetwork
+) -> None:
+    for block_number in ("0x5f", "0x50"):
+        provider.answers["eth_getTransactionReceipt"] = {**receipt_of("0x7"), "blockNumber": block_number}
+        assert (await network.deposit_state(Deposit(SOMEBODY, "0x7", AMOUNT))).kind is TxKind.CONFIRMED
+
+    provider.answers["eth_blockNumber"] = "0x5e"
+
+    with pytest.raises(ProviderUnavailableError, match="behind"):
+        await network.sign(Transfer(1, NEW_ADDRESS, AMOUNT))
+
+
 async def test_a_receiver_that_makes_the_estimate_too_slow_is_refused_in_time(provider: ScriptedProvider) -> None:
     network = ethereum_network(config_on(provider, check_seconds=2))
     provider.answers["eth_estimateGas"] = estimate_for(NEW_ADDRESS, SILENCE, SILENCE)
@@ -365,7 +378,7 @@ async def test_an_estimate_that_also_fails_for_our_own_address_is_an_outage(
 async def test_a_node_that_stands_still_ends_no_read_also_after_a_restart(provider: ScriptedProvider, network: EthereumNetwork) -> None:
     provider.answers["eth_getBlockByNumber"] = block(NEWEST_BLOCK_SECONDS + 60)
     stopped = await network.find_deposits([SOMEBODY], None)
-    assert (stopped.cursor.split(":")[0], stopped.is_complete) == ("100", False)
+    assert (stopped.cursor.split(":")[0], stopped.is_complete, stopped.is_current) == ("100", False, False)
 
     restarted = ethereum_network(config_on(provider))
     provider.asked.clear()
@@ -373,8 +386,32 @@ async def test_a_node_that_stands_still_ends_no_read_also_after_a_restart(provid
     assert provider.asked == Counter({"eth_blockNumber": 1})
 
     provider.answers |= {"eth_blockNumber": "0x65", "eth_getBlockByNumber": block()}
-    assert (await restarted.find_deposits([SOMEBODY], stopped.cursor)).is_complete
+    moving = await restarted.find_deposits([SOMEBODY], stopped.cursor)
+    assert (moving.is_complete, moving.is_current) == (True, True)
     await restarted.close()
+
+
+async def test_old_blocks_read_after_a_break_do_not_mean_that_the_node_stands_still(provider: ScriptedProvider) -> None:
+    network = ethereum_network(config_on(provider, seconds=3))
+
+    def up_to_block_95(number: str, _with_transactions: object) -> object:
+        return SILENCE if int(number, 16) > 95 else block(NEWEST_BLOCK_SECONDS + 60)
+
+    provider.answers["eth_getBlockByNumber"] = up_to_block_95
+    reading = await network.find_deposits([SOMEBODY], None)
+    await network.close()
+
+    assert (reading.cursor.split(":")[0], reading.is_complete, reading.is_current) == ("95", False, True)
+
+
+async def test_a_node_from_before_the_last_block_that_was_read_stands_still_once_that_block_is_old(
+    provider: ScriptedProvider, network: EthereumNetwork
+) -> None:
+    provider.answers["eth_getBlockByNumber"] = block(NEWEST_BLOCK_SECONDS + 60)
+    cursor = (await network.find_deposits([SOMEBODY], None)).cursor
+    provider.answers["eth_blockNumber"] = "0x60"
+
+    assert (await network.find_deposits([SOMEBODY], cursor)).is_current is False
 
 
 async def test_skipped_slots_do_not_hold_a_read_open(provider: ScriptedProvider, network: EthereumNetwork) -> None:
