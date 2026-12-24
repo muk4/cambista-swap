@@ -42,7 +42,9 @@ DEPOSIT_LIMITS = DepositLimits(
     further_deposits=10,
 )
 
-PAYMENT_LIMITS = PaymentLimits(retry_waits_seconds=(60, 600, 3600), confirm_seconds=3600, counted_silence_seconds=60, refusals=120)
+PAYMENT_LIMITS = PaymentLimits(
+    retry_waits_seconds=(60, 600, 3600), confirm_seconds=3600, counted_silence_seconds=60, refusals=120, unanswered_seconds=600
+)
 
 
 @dataclass(frozen=True)
@@ -125,6 +127,14 @@ class Config:
     workers_start_delay_seconds: float = 0
     memory_networks: bool = False
     memory_block_seconds: float = 3
+    low_balance_usd: Decimal = Decimal(100)
+    test_wallets: tuple[str, ...] = ("ETH",)
+    health_window_seconds: float = 3600
+    health_event_resolution_seconds: float = 10
+    health_balance_max_age_seconds: float = 300
+    unreadable_balance_seconds: float = 900
+    loop_silence_seconds: float = 300
+    stale_prices_seconds: float = 3600
     contact_email: str = ""
     turnstile_url: str = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
     turnstile_secret_key: str = field(default="", repr=False)

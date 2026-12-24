@@ -10,6 +10,8 @@ from cambista.workers.supervisor import keep_running
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Sequence
 
+    from cambista.services.loop_watch import LoopWatch
+
 
 @dataclass(frozen=True)
 class Loop:
@@ -19,10 +21,14 @@ class Loop:
     start_delay_seconds: float = 0
     stop_grace_seconds: float = 0
     wait_until_allowed: Callable[[], Awaitable[None]] | None = None
+    network: str = ""
 
 
 class Loops:
-    def __init__(self, loops: Sequence[Loop], wait_until_ready: Callable[[], Awaitable[None]], restart_delay_seconds: float) -> None:
+    def __init__(
+        self, loops: Sequence[Loop], wait_until_ready: Callable[[], Awaitable[None]], restart_delay_seconds: float, watch: LoopWatch
+    ) -> None:
+        self._watch = watch
         self._loops = loops
         self._wait_until_ready = wait_until_ready
         self._restart_delay_seconds = restart_delay_seconds
@@ -33,8 +39,10 @@ class Loops:
         now = asyncio.get_running_loop().time()
 
         for loop in self._loops:
+            self._watch.expect(loop.name, loop.network, loop.start_delay_seconds, loop.interval_seconds)
             run = partial(self._run, loop, now + loop.start_delay_seconds)
-            self._tasks[loop.name] = asyncio.create_task(keep_running(loop.name, run, self._restart_delay_seconds))
+            stopped = partial(self._watch.stopped, loop.name)
+            self._tasks[loop.name] = asyncio.create_task(keep_running(loop.name, run, self._restart_delay_seconds, stopped))
 
     async def stop(self, wait_seconds: float) -> None:
         await asyncio.gather(*(self._stop(loop, wait_seconds) for loop in self._loops if loop.name in self._tasks))
@@ -59,4 +67,10 @@ class Loops:
 
     async def _pass(self, loop: Loop) -> None:
         async with self._passes[loop.name]:
-            await loop.work()
+            try:
+                await loop.work()
+            except Exception as error:
+                await self._watch.failed(loop.name, error)
+                raise
+
+            self._watch.succeeded(loop.name)

@@ -120,7 +120,28 @@ The database itself guarantees that at most one payout or refund comes out of on
 
 The `prices` table holds the last rate of every asset (`asset`, `price_usd`, `updated_at`). A migration inserts initial values, so there is always a rate, and swaps and the form take it only from there.
 
-For `GET /health`, the `health_events` table holds the time of the last event (`code`, `detail`, `last_seen`), one row per code and network: API error codes, swaps with the Failed status and unhandled exceptions. A restart does not clear it, and the response has only codes and networks, without details.
+For `GET /health`, the `health_events` table holds the time of the last event (`code`, `detail`, `last_seen`), one row per code and network (see "Health and alerts"). A restart does not clear it, two copies share it, and the response has only codes and networks, without details.
+
+### Health and alerts
+
+`GET /health` answers 503 with `DOWN` only when the database does not answer, because Render takes any other status than 2xx for a broken version. Everything else is 200: `OK`, or `LOW: ETH, ETH test`, `DEGRADED: ...`, or both joined with `; `. No other answer may contain "OK", because UptimeRobot looks for that word.
+
+- **Low.** A payout wallet or the ETH test wallet (`test_wallets`) is worth less than `low_balance_usd`. The page uses the same rule. Health asks a network for a balance at most every 5 minutes (`health_balance_max_age_seconds`), and takes a newer one when the page or the form has read it.
+- **Degraded for an hour** after the last event of its kind:
+
+| Code | When |
+|---|---|
+| every code from the API error table | it was answered to anybody, also to a stranger who asked for it on purpose |
+| `SWAP_FAILED` | a swap got the Failed status, saved in the same database transaction |
+| `UNHANDLED_ERROR` | an exception nothing expected, in a request or a background loop. A provider that does not answer and a database that asks to try again are no such exceptions |
+| `PROVIDER_DOWN` | also when a loop of a network has had no good pass, or a payment no answer, for longer than 5 or 10 minutes (`loop_silence_seconds`, `unanswered_seconds`) |
+| `LOOP_STOPPED` | a loop crashed, or has not ended a pass for 5 minutes past its interval |
+| `RATES_STALE` | a rate is older than an hour |
+| `BALANCE_UNKNOWN` | a balance could not be read for 15 minutes (`unreadable_balance_seconds`) |
+
+- `QUEUE_STUCK` is not saved: it is there exactly as long as the transaction is stuck.
+- The same event is saved at most every 10 seconds (`health_event_resolution_seconds`), so a flood of refused requests costs no writes. A copy also remembers its events, so one that could not be saved is still told.
+- The page reads balances at most once a minute, and `/health` at most every 5 minutes. A read costs about 70 Alchemy compute units for all three wallets (`eth_blockNumber` and `eth_getBalance` for each of the two on Ethereum, `getBalance` on Solana), so about 0.6 million a month from health alone and at most 3 million with visitors all the time.
 
 ### Names
 
@@ -171,7 +192,7 @@ Free funds are 90% of the balance minus the reservations, minus the payouts comp
 - **Margin of 10 minutes.** The node that gives the balance may be behind the one that confirmed the payout, and then the money already paid out still looks free. So a payout counts as missing from the balance only when it was completed, or seen as confirmed after it had failed, more than 10 minutes before we asked for the balance. Until then it may be subtracted twice: for a few minutes there is too little free money, never too much.
 - **Refund after expiry.** A late deposit is always refunded and never leads to a payout. A refund leaves from the deposit address and takes nothing from the payout wallet, so it does not need a reservation.
 
-`GET /wallets` shows free funds from the same formula, but locks nothing. We keep the balances for the page in memory for a minute, so the number of visitors does not increase the number of requests to network providers. A decision about a new swap always asks for the balance again, and the page gets that balance too. The form uses the same memory: when the provider fails or is slow, it gets the last known balance and does not wait for the provider longer than a second.
+`GET /wallets` shows free funds from the same formula, but locks nothing, and answers `PROVIDER_DOWN` when a balance has never been read. We keep the balances for the page in memory for a minute, so the number of visitors does not increase the number of requests to network providers. A decision about a new swap always asks for the balance again, and the page gets that balance too. The form uses the same memory: when the provider fails or is slow, it gets the last known balance and does not wait for the provider longer than a second.
 
 The test wallet is the first address (index 0) from the deposit seed, separate for ETH and SOL. Swaps get indexes from 1, so deposit finding and fund collection do not touch it. An example swap is a normal swap, and its deposit is an `example_deposit` payment from the ETH test wallet. It is created together with the swap, as long as the test wallet balance minus open example deposits is enough for the amount and the fee.
 

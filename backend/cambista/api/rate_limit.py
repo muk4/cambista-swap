@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 from cambista.api.errors import ErrorCode, refusal_response
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable
     from datetime import datetime
 
     from starlette.types import ASGIApp, Receive, Scope, Send
@@ -41,13 +41,15 @@ class RequestLimit:
 
 
 class RateLimitMiddleware:
-    def __init__(self, app: ASGIApp, requests: RequestLimit, client_address: ClientAddress) -> None:
+    def __init__(self, app: ASGIApp, requests: RequestLimit, client_address: ClientAddress, note: Callable[[str], Awaitable[None]]) -> None:
         self._app = app
         self._requests = requests
         self._client_address = client_address
+        self._note = note
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or self._requests.admits(self._client_address.of(scope)):
             await self._app(scope, receive, send)
         else:
+            await self._note(ErrorCode.RATE_LIMITED)
             await refusal_response(ErrorCode.RATE_LIMITED)(scope, receive, send)
