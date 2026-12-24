@@ -2,8 +2,8 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import pytest
+from partial_reads import limit_reads
 
-from cambista.chains.memory import MemoryNetwork
 from cambista.config import Config
 
 if TYPE_CHECKING:
@@ -14,12 +14,6 @@ pytestmark = pytest.mark.anyio
 DEADLINE = 7200
 WINDOW = Config(database_url="").watch_window_seconds
 BACKLOG = 6
-
-
-def limit_reads(stage: Stage, blocks: int | None) -> None:
-    network = stage.networks["ETH"]
-    assert isinstance(network, MemoryNetwork)
-    network.read_limit = blocks
 
 
 def bury(stage: Stage) -> None:

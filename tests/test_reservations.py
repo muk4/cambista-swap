@@ -13,7 +13,7 @@ from stage import wait_until_blocked
 from swapping import REFUND_ETH, SOL_TO_ETH, create, refusal, swapping, told
 
 from cambista.chains.base import RejectedError, TxKind
-from cambista.config import OFFER, Config
+from cambista.config import DEPOSIT_LIMITS, OFFER, Config
 from cambista.domain.swap import SwapStatus
 
 if TYPE_CHECKING:
@@ -579,6 +579,37 @@ async def test_a_refund_keeps_the_reservation_until_its_deposit_is_confirmed_and
         assert (await stage.status(swap), (await quoted(stage, client))["maximum"]) == (end, released)
 
     assert await payout_wallets(stage) == before
+
+
+@pytest.mark.parametrize(("daily_usd", "maxima"), [(500, ("0.008556", "0.01855")), (20, ("0.002886", "0.01288"))])
+async def test_the_reservation_lasts_through_every_replaced_deposit_and_ends_when_none_is_confirmed_in_time(
+    stage: Stage, daily_usd: int, maxima: tuple[str, str]
+) -> None:
+    reserved, released = maxima
+    fund(stage, "0.4")
+    limits = replace(DEPOSIT_LIMITS, confirm_seconds=600, counted_silence_seconds=600)
+    seen: list[tuple[object, object]] = []
+
+    async with (
+        stage.copy(Config(database_url="", deposit_limits=limits)) as copy,
+        server(stage, with_limits(daily_payout_usd=Decimal(daily_usd))) as client,
+    ):
+        swap = await stage.create()
+
+        for amount in ("0.5", "0.0102", "0.0098", "0.3"):
+            tx_hash = stage.deposit(swap, amount)
+            await copy.find_deposits()
+            stage.networks["ETH"].forget(tx_hash)
+            await copy.find_deposits()
+            seen.append((await stage.status(swap), (await quoted(stage, client))["maximum"]))
+            stage.clock.advance(60)
+
+        stage.clock.advance(limits.confirm_seconds)
+        await copy.find_deposits()
+        seen.append((await stage.status(swap), (await quoted(stage, client))["maximum"]))
+
+    assert seen[:4] == [("refunding", reserved), ("confirming", reserved), ("confirming", reserved), ("refunding", reserved)]
+    assert seen[4] == ("failed", released)
 
 
 async def test_a_further_deposit_that_is_confirmed_does_not_release_the_reservation(stage: Stage) -> None:

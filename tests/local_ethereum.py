@@ -24,6 +24,7 @@ ANVIL_PORT = 8545
 PAYOUT_SEED = "test test test test test test test test test test test junk"
 DEPOSIT_SEED = "legal winner thank year wave sausage worth useful legal winner thank yellow"
 SOMEBODY = "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc"
+SOMEBODY_ELSE = "0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f"
 PLAIN_TRANSFER_GAS = 21_000
 REFUSING_CODE = "0x60006000fd"
 SETTINGS = EthereumConfig()
@@ -157,6 +158,7 @@ class LocalEthereum(EthereumNetwork):
         self.anvil = AnvilControl(url)
         self.forced_states: dict[str, TxState] = {}
         self.refused_addresses: set[str] = set()
+        self._forgotten: dict[str, str] = {}
 
     @property
     def funds(self) -> Decimal:
@@ -198,14 +200,26 @@ class LocalEthereum(EthereumNetwork):
         return tx
 
     def pay(self, address: str, amount: Decimal) -> str:
-        return self.anvil.ask("eth_sendTransaction", {"from": SOMEBODY, "to": address, "value": hex(to_wei(amount))})
+        payer = SOMEBODY_ELSE if self._forgotten else SOMEBODY
+
+        return self.anvil.ask("eth_sendTransaction", {"from": payer, "to": address, "value": hex(to_wei(amount))})
 
     def mine(self, blocks: int = 1) -> None:
         if blocks > 0:
             self.anvil.ask("anvil_mine", hex(blocks))
 
     def forget(self, tx_hash: str) -> None:
+        self._forgotten[tx_hash] = self.anvil.ask("eth_getRawTransactionByHash", tx_hash)
+        receipt = self.anvil.ask("eth_getTransactionReceipt", tx_hash)
+
+        if receipt is not None:
+            head = int(self.anvil.ask("eth_blockNumber"), 16)
+            self.anvil.ask("anvil_rollback", head - int(receipt["blockNumber"], 16) + 1)
+
         self.anvil.ask("anvil_dropTransaction", tx_hash)
+
+    def bring_back(self, tx_hash: str) -> None:
+        self.anvil.ask("eth_sendRawTransaction", self._forgotten[tx_hash])
 
     def fall_behind(self) -> None:
         self.provider.outdated_head = int(self.anvil.ask("eth_blockNumber"), 16)

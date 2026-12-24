@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 from functools import partial
 from typing import TYPE_CHECKING
 
@@ -33,6 +34,18 @@ class StoppedAtStep:
                 proceed = partial(self._work.throw, stop)
             else:
                 proceed = partial(self._work.send, None)
+
+
+async def is_stopped_at(work: Coroutine[object, None, None], step: int) -> bool:
+    stopped = StoppedAtStep(work, step)
+
+    async def run() -> None:
+        await stopped
+
+    with contextlib.suppress(asyncio.CancelledError):
+        await asyncio.create_task(run())
+
+    return stopped.is_stopped
 
 
 def stop_this_task() -> None:

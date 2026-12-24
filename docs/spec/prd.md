@@ -38,7 +38,7 @@ Explorer links: `/tx/{hash}` and `/address/{address}`.
 | Expired | Deadline passed with no deposit | Time is up, do not send a deposit. A deposit that arrives by [time] will be refunded, minus the network fee. |
 | Refund in progress | Wrong amount or deposit after the deadline | We are refunding your deposit. [Reason]. We send the refund after the deposit is confirmed, usually within [time]. |
 | Refunded | Refund confirmed | We refunded your deposit. [Reason]. Refund: [amount], after the network fee. |
-| Failed | No confirmations for 24 hours, failed payout or refund, deposit smaller than the fee | The swap failed, contact us. Your deposit is recorded, do not send another one. |
+| Failed | No confirmations for 24 hours, failed payout or refund, deposit smaller than the fee | The swap failed, contact us. Your deposit is recorded, do not send another one. Further deposits to this address are not returned automatically. Contact us about them. |
 
 Final statuses are Completed, Expired, Refunded and Failed. Only Expired can still change, to Refund in progress.
 
@@ -98,10 +98,10 @@ The counter (x/N) and the "confirmations" events are the same for every network.
 | ID | Requirement |
 |---|---|
 | FR-25 | The system watches the address for the whole swap and for 6 more hours after the Completed, Expired or Refunded status. A deposit after expiry gives "Refund in progress". |
-| FR-26 | Every further deposit goes back to the refund address and never changes the status. When it is smaller than the fee, or its refund fails, it stays on the address. |
+| FR-26 | Every further deposit goes back to the refund address and never changes the status. When it is smaller than the fee, or its refund fails, it stays on the address. After the Failed status it stays there too, unless its refund was already sent (FR-29). |
 | FR-27 | A refund is sent after the deposit is confirmed, from the deposit address, minus the network fee. After that it works as in FR-23 and FR-24. |
 | FR-28 | A first deposit smaller than the refund fee is not returned. The swap ends with the Failed status and the text "The deposit is smaller than the refund fee, we cannot send it back". |
-| FR-29 | In the Failed status the system sends nothing more. The "Contact us" link in the error box (address from the `CONTACT_EMAIL` environment variable) opens an email with a link to the swap. The owner handles the rest manually, after checking in the explorer that the sent transaction did not go through. |
+| FR-29 | In the Failed status the system sends nothing more, also not for further deposits: the page says that they are not returned automatically and that the user should contact us about them. The "Contact us" link in the error box (address from the `CONTACT_EMAIL` environment variable) opens an email with a link to the swap. The owner handles the rest manually, after checking in the explorer that the sent transaction did not go through. |
 
 ### F. Test network and pages
 

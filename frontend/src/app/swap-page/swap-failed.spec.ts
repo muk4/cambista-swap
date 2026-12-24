@@ -23,18 +23,23 @@ function emailOf(swap: SwapPageUnderTest) {
   return { text: link?.textContent?.trim(), address, fields: Object.fromEntries(new URLSearchParams(query)) };
 }
 
+const furtherDeposits = {
+  "en-US": "Further deposits to this address are not returned automatically. Contact us about them.",
+  "pl-PL": "Kolejne wpłaty na ten adres nie wrócą automatycznie. Napisz do nas w ich sprawie.",
+};
+
 describe("swap page of a failed payment", () => {
   useFakeClock();
 
   it.each([
-    ["en-US", "The swap failed, contact us", "Your deposit is recorded, do not send another one.", "Contact us", "Failed swap"],
-    ["pl-PL", "Swap się nie udał, napisz do nas", "Twoja wpłata jest zapisana, nie wysyłaj kolejnej.", "Napisz do nas", "Nieudany swap"],
+    ["en-US" as const, "The swap failed, contact us", "Your deposit is recorded, do not send another one.", "Contact us", "Failed swap"],
+    ["pl-PL" as const, "Swap się nie udał, napisz do nas", "Twoja wpłata jest zapisana, nie wysyłaj kolejnej.", "Napisz do nas", "Nieudany swap"],
   ])("says whom to write to, with a link to the swap in the email (%s)", async (language, title, details, contact, subject) => {
     const swap = await openSwap(language);
 
     await swap.answer(swapBody(failed));
 
-    expect(swap.texts("app-instruction .failed > *")).toEqual([title, details, contact]);
+    expect(swap.texts("app-instruction .failed > *")).toEqual([title, details, furtherDeposits[language], contact]);
     expect(emailOf(swap)).toEqual({
       text: contact,
       address: "mailto:us@demo.example",
@@ -73,6 +78,11 @@ describe("swap page of a failed payment", () => {
     await swap.answer(swapBody({ ...failed, ...Object.fromEntries([["contact_email", email]]) }));
 
     expect(swap.page.querySelector("app-instruction a")).toBeNull();
+    expect(swap.texts("app-instruction .failed > *")).toEqual([
+      "The swap failed, contact us",
+      "Your deposit is recorded, do not send another one.",
+      furtherDeposits["en-US"],
+    ]);
   });
 });
 
@@ -94,5 +104,56 @@ describe("swap page console of a failed payment", () => {
     ]);
 
     expect(swap.lines()).toEqual(lines.map(atTime));
+  });
+});
+
+describe("swap page of a deposit that was not confirmed in time", () => {
+  useFakeClock();
+
+  const unconfirmed = {
+    ...failed,
+    reason: "no_confirmations",
+    confirmations: { count: 0, required: 6 },
+    ...Object.fromEntries([["received_amount", null]]),
+  } satisfies Partial<Swap>;
+
+  it.each([
+    [
+      "en-US",
+      ["Deposit", "Confirmations", "Payout", "Done"],
+      ["The swap failed, contact us", "Your deposit is recorded, do not send another one.", furtherDeposits["en-US"], "Contact us"],
+      "No confirmations for 24 hours",
+    ],
+    [
+      "pl-PL",
+      ["Wpłata", "Potwierdzenia", "Wypłata", "Gotowe"],
+      ["Swap się nie udał, napisz do nas", "Twoja wpłata jest zapisana, nie wysyłaj kolejnej.", furtherDeposits["pl-PL"], "Napisz do nas"],
+      "Brak potwierdzeń przez 24 godz.",
+    ],
+  ])("marks the confirmations as the step that failed and says why in the console (%s)", async (language, steps, instruction, line) => {
+    const swap = await openSwap(language);
+
+    await swap.answer(swapBody(unconfirmed), [eventBody(1, "error", { reason: "no_confirmations", hours: "24" })]);
+
+    expect(swap.texts("app-steps li")).toEqual(steps);
+    expect(swap.stepsDone()).toEqual(["done", "failed", "ahead", "ahead"]);
+    expect(swap.texts("app-instruction .failed > *")).toEqual(instruction);
+    expect(swap.lines()).toEqual([atTime(line)]);
+    expect(swap.text(".pair")).toMatch(/^0\.002 ETH →\w+ ≈ 0\.048 SOL$/u);
+  });
+});
+
+describe("swap page console of a deposit that arrived after the failure", () => {
+  useFakeClock();
+
+  it.each([
+    ["en-US", "Deposit of 0.3 ETH detected, not returned automatically, contact us"],
+    ["pl-PL", "Wykryto wpłatę 0.3 ETH, nie wróci automatycznie, napisz do nas"],
+  ])("says that it stays and to contact us (%s)", async (language, line) => {
+    const swap = await openSwap(language);
+
+    await swap.answer(swapBody(failed), [eventBody(1, "deposit_detected", { amount: "0.3", asset: "ETH", returned: "no" })]);
+
+    expect(swap.lines()).toEqual([atTime(line)]);
   });
 });

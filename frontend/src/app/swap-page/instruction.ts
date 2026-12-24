@@ -55,6 +55,7 @@ import { ExplorerLink } from "./explorer-link";
         <div class="failed">
           <h1>{{ page.failed }}</h1>
           <p>{{ swap().reason === "below_fee" ? page.belowFee : "" }} {{ page.depositRecorded }}</p>
+          <p>{{ page.furtherDeposits }}</p>
           @if (contactLink(); as link) {
             <a [href]="link">{{ page.contact.link }}</a>
           }
