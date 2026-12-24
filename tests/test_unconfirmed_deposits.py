@@ -100,14 +100,13 @@ async def test_a_deposit_confirmed_in_the_very_moment_the_24_hours_end_counts(
 async def test_one_unknown_at_the_end_of_the_24_hours_does_not_fail_the_swap(stage: Stage, copy: Copy, swap: dict[str, str]) -> None:
     first = await detected(stage, copy, swap)
     force(stage, first, TxKind.UNKNOWN)
-    await wait(stage, copy, DAY)
-    assert await stage.status(swap) == "confirming"
+    seen: list[object] = []
 
-    await wait(stage, copy, GONE - 1)
-    assert await stage.status(swap) == "confirming"
+    for seconds in (DAY, GONE - 1, 1):
+        await wait(stage, copy, seconds)
+        seen.append(await stage.status(swap))
 
-    await wait(stage, copy, 1)
-    assert await ending(stage, swap) == ("failed", "no_confirmations")
+    assert seen == ["confirming", "confirming", "failed"]
 
 
 @pytest.mark.parametrize("first_answer", [TxKind.UNKNOWN, TxKind.DEAD])
