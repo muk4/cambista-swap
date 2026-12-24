@@ -139,11 +139,10 @@ def network_work(database: Database, config: Config, outside: Outside) -> dict[s
 
     for asset, network in outside.networks.items():
         context = NetworkContext(asset, network, config.network_timeout_seconds, database, config.offer, outside.clock)
-        further_deposits = config.deposit_limits.further_deposits
         deposits = Deposits(context, watch_window, config.deposit_limits, outages)
-        collections = Collections(context, config.collection_limits, further_deposits)
+        collections = Collections(context, config.collection_limits, config.deposit_limits)
         work[f"{asset} deposit loop"] = partial(find_and_collect, deposits, collections)
-        work[f"{asset} payment loop"] = Payments(context, config.payment_limits, config.collection_limits, further_deposits).run_once
+        work[f"{asset} payment loop"] = Payments(context, config.payment_limits, config.collection_limits, config.deposit_limits).run_once
 
     return work
 

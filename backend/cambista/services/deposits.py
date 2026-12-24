@@ -139,7 +139,7 @@ class Deposits:
         async with self._context.database.connection() as connection, connection.transaction():
             cursor = await lock_chain_state(connection, self._context.asset)
             await set_missing_watch_deadlines(connection, self._context.asset, read_started + self._watch_window)
-            watched = await read_watched_addresses(connection, self._context.asset)
+            watched = await read_watched_addresses(connection, self._context.asset, self._limits.watch_margin)
 
         reading = await self._read(watched.keys(), cursor)
 
@@ -156,7 +156,7 @@ class Deposits:
                 await self._accept(connection, swap_id, deposits)
 
             await self._stop_returning_at_the_limit(connection, watched.values())
-            watched_now = await read_watched_addresses(connection, self._context.asset)
+            watched_now = await read_watched_addresses(connection, self._context.asset, self._limits.watch_margin)
 
             if is_cursor_unchanged and watched_now.keys() <= watched.keys():
                 read_through = read_started if reading.is_complete else None

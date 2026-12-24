@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import asyncpg
 import pytest
-from collecting import collected
+from collecting import AFTER_THE_WATCH, collected
 from database_session import session
 from deposit_steps import (
     CONFIRMING,
@@ -212,13 +212,14 @@ async def test_a_finished_swap_is_watched_for_6_more_hours(stage: Stage, finish:
 async def test_a_deposit_more_than_6_hours_after_the_end_is_left_alone(stage: Stage, finish: str) -> None:
     async with stage.copy() as copy:
         swap = await finished(stage, copy, finish)
-        sent = await stage.tx_hashes_for_users()
-        stage.clock.advance(WINDOW + 1)
+        returned = stage.refunded(swap)
+        stage.clock.advance(AFTER_THE_WATCH)
         await copy.find_deposits()
         stage.deposit(swap, "0.3")
-        await stage.finish(copy)
+        await stage.finish(copy, passes=6)
 
-    assert (await stage.tx_hashes_for_users(), await stage.column("SELECT count(*) FROM deposits")) == (sent, [1])
+    assert (held(stage, swap), stage.refunded(swap)) == (Decimal("0.3"), returned)
+    assert await stage.column("SELECT count(*) FROM deposits") == [1]
 
 
 async def test_a_deposit_within_the_6_hours_seen_after_a_long_break_goes_back(stage: Stage) -> None:

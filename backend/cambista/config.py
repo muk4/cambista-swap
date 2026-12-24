@@ -41,6 +41,7 @@ DEPOSIT_LIMITS = DepositLimits(
     gone_seconds=60,
     lost_check_seconds=3600,
     further_deposits=10,
+    watch_margin_seconds=300,
 )
 
 PAYMENT_LIMITS = PaymentLimits(retry_waits_seconds=(60, 600, 3600), confirm_seconds=3600, counted_silence_seconds=60, refusals=120)

@@ -46,6 +46,7 @@ if TYPE_CHECKING:
     from cambista.chains.base import SignedTx
     from cambista.db.payments import LastTx, Ledger, SentPayment
     from cambista.domain.collection import CollectionLimits
+    from cambista.domain.deposit_limits import DepositLimits
     from cambista.domain.payment import Payment
     from cambista.domain.payment_limits import PaymentLimits
     from cambista.domain.swap import Swap
@@ -64,16 +65,16 @@ def _may_wait_for_a_block(state: TxState) -> bool:
 
 
 class Payments:
-    def __init__(self, context: NetworkContext, limits: PaymentLimits, collection_limits: CollectionLimits, further_deposits: int) -> None:
+    def __init__(self, context: NetworkContext, limits: PaymentLimits, collection_limits: CollectionLimits, deposit_limits: DepositLimits) -> None:
         self._context = context
         self._limits = limits
         self._collection_limits = collection_limits
-        self._further_deposits = further_deposits
+        self._deposit_limits = deposit_limits
 
     async def run_once(self) -> None:
         async with self._context.database.connection() as connection, connection.transaction(isolation="repeatable_read", readonly=True):
             is_down = await self._is_down(connection)
-            ledger = await read_ledger(connection, self._context.asset, self._context.clock(), self._further_deposits)
+            ledger = await read_ledger(connection, self._context.asset, self._context.clock(), self._deposit_limits)
 
         collections = ledger.part(collections=True)
         busy = {sent.payment.from_index for sent in (*collections.sent, *collections.given_up)}
@@ -241,7 +242,7 @@ class Payments:
             await self._count_failed_signing(payment)
 
     async def _leave_broken(self, payment: Payment, error: Exception) -> None:
-        if isinstance(error, NO_ANSWER):
+        if isinstance(error, NO_ANSWER) and not payment.is_collection:
             logger.warning("The %s payment %s was not signed and will be tried again: %r", self._context.asset, payment.id, error)
         else:
             logger.error("The %s payment %s was not signed", self._context.asset, payment.id, exc_info=error)
@@ -281,7 +282,7 @@ class Payments:
         async with self._context.database.connection() as connection, connection.transaction():
             await lock_chain_state(connection, self._context.asset)
             swap = await self._lock_unsent(connection, payment)
-            last_txs = await read_last_txs(connection, self._context.asset)
+            last_txs = await read_last_txs(connection, self._context.asset, [payment.from_index])
 
             if swap is None or last_txs.get(payment.from_index) != last_tx:
                 return False
@@ -312,7 +313,7 @@ class Payments:
         is_unsent = progress.status in UNSENT_STATUSES and progress.attempts == payment.attempts
         has_tx = await read_tx_confirmations(connection, payment.id) is not None
 
-        if payment.is_collection and not await is_nothing_owed(connection, swap.id, self._context.clock(), self._further_deposits):
+        if payment.is_collection and not await is_nothing_owed(connection, swap.id, self._context.clock(), self._deposit_limits):
             return None
 
         return swap if payment.is_due(swap.status) and is_unsent and not has_tx else None
