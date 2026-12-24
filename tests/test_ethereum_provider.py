@@ -299,8 +299,12 @@ def test_a_call_gives_up_before_the_loop_does() -> None:
     assert config.ethereum.call_seconds < config.network_timeout_seconds
 
 
-async def test_a_read_without_new_blocks_asks_only_for_the_newest_one(provider: ScriptedProvider, network: EthereumNetwork) -> None:
-    cursor = (await network.find_deposits([SOMEBODY], None)).cursor
+async def test_a_read_without_new_blocks_asks_only_for_the_newest_one(provider: ScriptedProvider) -> None:
+    network = network_on(provider, seconds=30)
+    first = await network.find_deposits([SOMEBODY], None)
+    cursor = first.cursor
+    assert first.is_complete
+
     provider.asked.clear()
     await network.find_deposits([SOMEBODY], cursor)
     assert provider.asked == Counter({"eth_blockNumber": 1})
@@ -309,3 +313,4 @@ async def test_a_read_without_new_blocks_asks_only_for_the_newest_one(provider: 
     provider.asked.clear()
     await network.find_deposits([SOMEBODY], cursor)
     assert provider.asked == Counter({"eth_blockNumber": 1, "eth_getBlockByNumber": 1})
+    await network.close()
