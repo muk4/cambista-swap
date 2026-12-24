@@ -5,4 +5,5 @@ from dataclasses import dataclass
 class DepositLimits:
     confirm_seconds: float
     counted_silence_seconds: float
+    gone_seconds: float
     lost_check_seconds: float

@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 UNSETTLED_STATUSES = [SwapStatus.WAITING_DEPOSIT, SwapStatus.CONFIRMING, SwapStatus.REFUNDING]
 DEPOSITS = """
     SELECT deposits.id, deposits.swap_id, deposits.tx_hash, deposits.amount, deposits.is_main, deposits.state, deposits.confirmations,
-        deposits.detected_at, deposits.confirm_deadline, deposits.answered_at, swaps.deposit_address
+        deposits.detected_at, deposits.confirm_deadline, deposits.answered_at, deposits.gone_since, swaps.deposit_address
     FROM deposits JOIN swaps ON swaps.id = deposits.swap_id
 """
 HAS_NO_PAYMENT = "NOT EXISTS (SELECT FROM payments WHERE payments.deposit_id = deposits.id)"
@@ -31,6 +31,7 @@ class SavedDeposit:
     state: TxState
     detected_at: datetime
     window: ConfirmWindow | None
+    gone_since: datetime | None
 
 
 def _saved_deposit(record: Record) -> SavedDeposit:
@@ -38,7 +39,7 @@ def _saved_deposit(record: Record) -> SavedDeposit:
     state = TxState(TxKind(record["state"]), record["confirmations"])
     window = None if record["confirm_deadline"] is None else ConfirmWindow(record["confirm_deadline"], record["answered_at"])
 
-    return SavedDeposit(record["id"], record["swap_id"], deposit, record["is_main"], state, record["detected_at"], window)
+    return SavedDeposit(record["id"], record["swap_id"], deposit, record["is_main"], state, record["detected_at"], window, record["gone_since"])
 
 
 async def read_main_deposit(connection: PoolConnectionProxy, swap_id: UUID) -> SavedDeposit | None:
@@ -89,14 +90,17 @@ async def insert_deposit(connection: PoolConnectionProxy, swap_id: UUID, deposit
     return inserted is not None
 
 
-async def save_deposit_answer(connection: PoolConnectionProxy, deposit_id: int, state: TxState, window: ConfirmWindow) -> None:
+async def save_deposit_answer(
+    connection: PoolConnectionProxy, deposit_id: int, state: TxState, window: ConfirmWindow, gone_since: datetime | None
+) -> None:
     await connection.execute(
-        "UPDATE deposits SET state = $2, confirmations = $3, confirm_deadline = $4, answered_at = $5 WHERE id = $1",
+        "UPDATE deposits SET state = $2, confirmations = $3, confirm_deadline = $4, answered_at = $5, gone_since = $6 WHERE id = $1",
         deposit_id,
         state.kind,
         state.confirmations,
         window.deadline,
         window.answered_at,
+        gone_since,
     )
 
 

@@ -4,6 +4,7 @@ if TYPE_CHECKING:
     from stage import Copy, Stage
 
 DAY = 86400
+GONE = 60
 FIRST = ["swap_created", "waiting_for_deposit ETH", "deposit_detected 0.01 ETH", "confirmations 0 deposit 6"]
 PAYMENTS = "SELECT kind || ' ' || status FROM payments ORDER BY id"
 
@@ -15,9 +16,21 @@ async def detected(stage: Stage, copy: Copy, swap: dict[str, str], amount: str |
     return tx_hash
 
 
-async def lost(stage: Stage, copy: Copy, swap: dict[str, str], amount: str | None = None) -> str:
+async def wait_until_gone(stage: Stage, copy: Copy) -> None:
+    await copy.find_deposits()
+    stage.clock.advance(GONE)
+
+
+async def vanished(stage: Stage, copy: Copy, swap: dict[str, str], amount: str | None = None) -> str:
     tx_hash = await detected(stage, copy, swap, amount)
     stage.networks["ETH"].forget(tx_hash)
+
+    return tx_hash
+
+
+async def lost(stage: Stage, copy: Copy, swap: dict[str, str], amount: str | None = None) -> str:
+    tx_hash = await vanished(stage, copy, swap, amount)
+    await wait_until_gone(stage, copy)
 
     return tx_hash
 

@@ -7,10 +7,20 @@ from typing import TYPE_CHECKING
 
 import pytest
 from database_session import session
-from failing_payments import failing
+from failing_payments import failing, force
 from interfering_network import InterferingNetwork, provider_down, two_meeting_networks
 from partial_reads import limit_reads
-from vanishing_deposits import DAY, FIRST, PAYMENTS, assert_paid_out_and_nothing_returned, detected, lose_the_first_and_pay_again, lost
+from vanishing_deposits import (
+    DAY,
+    FIRST,
+    GONE,
+    PAYMENTS,
+    assert_paid_out_and_nothing_returned,
+    detected,
+    lose_the_first_and_pay_again,
+    lost,
+    vanished,
+)
 
 from cambista.chains.base import ProviderUnavailableError, TxKind, TxState
 from cambista.config import DEPOSIT_LIMITS, Config
@@ -63,7 +73,8 @@ async def test_a_deposit_not_confirmed_for_exactly_24_hours_fails_the_swap(stage
     async with stage.copy(RARELY_ASKED) as copy:
         swap = await stage.create()
         stage.networks["ETH"].forced_states[await detected(stage, copy, swap, amount)] = state
-        await wait(stage, copy, DAY - 1)
+        await wait(stage, copy, DAY - GONE)
+        await wait(stage, copy, GONE - 1)
         assert await stage.status(swap) == status
 
         await wait(stage, copy, 1)
@@ -84,6 +95,43 @@ async def test_a_deposit_confirmed_in_the_very_moment_the_24_hours_end_counts(
     await wait(stage, copy, 1)
 
     assert (await stage.status(swap), len(await stage.column(PAYMENTS))) == (status, 1)
+
+
+async def test_one_unknown_at_the_end_of_the_24_hours_does_not_fail_the_swap(stage: Stage, copy: Copy, swap: dict[str, str]) -> None:
+    first = await detected(stage, copy, swap)
+    force(stage, first, TxKind.UNKNOWN)
+    await wait(stage, copy, DAY)
+    assert await stage.status(swap) == "confirming"
+
+    await wait(stage, copy, GONE - 1)
+    assert await stage.status(swap) == "confirming"
+
+    await wait(stage, copy, 1)
+    assert await ending(stage, swap) == ("failed", "no_confirmations")
+
+
+@pytest.mark.parametrize("first_answer", [TxKind.UNKNOWN, TxKind.DEAD])
+async def test_a_lagging_first_answer_loses_no_new_deposit(stage: Stage, copy: Copy, swap: dict[str, str], first_answer: TxKind) -> None:
+    await lost(stage, copy, swap)
+    second = stage.deposit(swap)
+    force(stage, second, first_answer)
+    await wait(stage, copy, DAY - GONE)
+    assert await stage.status(swap) == "confirming"
+
+    stage.networks["ETH"].forced_states.clear()
+    await stage.finish(copy)
+
+    await assert_paid_out_and_nothing_returned(stage, swap)
+
+
+async def test_a_further_deposit_confirmed_in_the_pass_that_fails_the_swap_queues_no_refund(stage: Stage, copy: Copy, swap: dict[str, str]) -> None:
+    force(stage, await detected(stage, copy, swap), TxKind.PENDING)
+    stage.clock.advance(DAY)
+    stage.deposit(swap)
+    stage.networks["ETH"].mine(6)
+    await copy.find_deposits()
+
+    assert (await stage.status(swap), await stage.column(PAYMENTS)) == ("failed", [])
 
 
 async def test_the_page_shows_a_failed_swap_without_a_payment(stage: Stage, copy: Copy, swap: dict[str, str]) -> None:
@@ -136,9 +184,9 @@ async def test_the_24_hours_are_counted_again_for_a_deposit_that_takes_the_place
     stage: Stage, copy: Copy, swap: dict[str, str]
 ) -> None:
     await lost(stage, copy, swap)
-    await wait(stage, copy, DAY - 1)
+    await wait(stage, copy, DAY - GONE - 1)
     await lost(stage, copy, swap)
-    await wait(stage, copy, DAY - 1)
+    await wait(stage, copy, DAY - GONE - 1)
     assert await stage.status(swap) == "confirming"
 
     await wait(stage, copy, 1)
@@ -149,7 +197,7 @@ async def test_the_24_hours_are_counted_again_for_a_deposit_that_takes_the_place
 
 async def test_a_new_deposit_found_in_the_very_moment_the_24_hours_end_saves_the_swap(stage: Stage, copy: Copy, swap: dict[str, str]) -> None:
     await lost(stage, copy, swap)
-    stage.clock.advance(DAY)
+    stage.clock.advance(DAY - GONE)
     stage.deposit(swap)
     await stage.finish(copy)
 
@@ -168,16 +216,16 @@ async def fail_after_five_answers(stage: Stage, copy: Copy, swap: dict[str, str]
 
 async def test_the_time_runs_while_the_network_answers(stage: Stage, swap: dict[str, str]) -> None:
     async with stage.copy(FIVE_MINUTES) as copy:
-        await lost(stage, copy, swap)
+        await vanished(stage, copy, swap)
         await fail_after_five_answers(stage, copy, swap)
 
 
 async def test_a_deposit_noted_long_ago_by_an_older_copy_still_gets_its_time(stage: Stage, swap: dict[str, str]) -> None:
     async with stage.copy(FIVE_MINUTES) as copy:
-        await lost(stage, copy, swap)
+        await vanished(stage, copy, swap)
 
         async with session(stage.database_url) as older_copy:
-            await older_copy.execute("UPDATE deposits SET confirm_deadline = NULL, answered_at = NULL")
+            await older_copy.execute("UPDATE deposits SET confirm_deadline = NULL, answered_at = NULL, gone_since = NULL")
 
         stage.clock.advance(3 * DAY)
         await fail_after_five_answers(stage, copy, swap)
@@ -228,7 +276,7 @@ async def test_a_swap_fails_only_after_a_read_that_reached_the_last_block(stage:
 
 async def test_the_24_hours_are_compared_with_the_start_of_the_read(stage: Stage, copy: Copy, swap: dict[str, str], eth: InterferingNetwork) -> None:
     await lost(stage, copy, swap)
-    stage.clock.advance(DAY - 1)
+    stage.clock.advance(DAY - GONE - 1)
 
     async def pay_while_the_answer_is_on_its_way() -> None:
         eth.after.clear()
@@ -347,7 +395,7 @@ async def test_a_lost_deposit_that_comes_back_long_after_the_end_is_still_return
 async def test_a_saved_deadline_moves_with_the_silence_and_the_answer_is_noted(stage: Stage) -> None:
     async with stage.copy() as copy:
         swap = await stage.create()
-        await lost(stage, copy, swap)
+        await vanished(stage, copy, swap)
         found_at = stage.clock.now
         await wait(stage, copy, HOUR)
 

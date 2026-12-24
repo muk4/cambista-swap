@@ -305,6 +305,8 @@ async def lose_the_deposit(stage: Stage, copy: Copy, way: Way) -> tuple[dict[str
 
         if await stage.status(swap) == "confirming":
             way.deposits(stage).forget(deposit)
+            await copy.find_deposits(way.deposit)
+            stage.clock.advance(DEPOSIT_LIMITS.gone_seconds)
             return swap, deposit
 
         way.deposits(stage).mine()
@@ -341,7 +343,7 @@ async def test_a_vanished_deposit_that_nothing_replaces_fails_the_swap_after_24_
     async with stage.copy(Config(database_url="", deposit_limits=limits)) as copy:
         swap, lost = await lose_the_deposit(stage, copy, way)
         way.deposits(stage).mine(3)
-        stage.clock.advance(limits.confirm_seconds - 1)
+        stage.clock.advance(limits.confirm_seconds - limits.gone_seconds - 1)
         await copy.work()
         assert await stage.status(swap) == "confirming"
 

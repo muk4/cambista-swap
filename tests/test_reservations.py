@@ -600,6 +600,7 @@ async def test_the_reservation_lasts_through_every_replaced_deposit_and_ends_whe
             tx_hash = stage.deposit(swap, amount)
             await copy.find_deposits()
             stage.networks["ETH"].forget(tx_hash)
+            await copy.find_deposits()
             seen.append((await stage.status(swap), (await quoted(stage, client))["maximum"]))
             stage.clock.advance(60)
 

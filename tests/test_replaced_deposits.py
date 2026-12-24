@@ -12,7 +12,17 @@ from partial_reads import limit_reads
 from stage import staged
 from stopping_at_a_step import is_stopped_at
 from together import together
-from vanishing_deposits import DAY, FIRST, PAYMENTS, assert_paid_out_and_nothing_returned, detected, lose_the_first_and_pay_again, lost
+from vanishing_deposits import (
+    DAY,
+    FIRST,
+    GONE,
+    PAYMENTS,
+    assert_paid_out_and_nothing_returned,
+    detected,
+    lose_the_first_and_pay_again,
+    lost,
+    wait_until_gone,
+)
 
 from cambista.chains.base import TxKind, TxState
 from cambista.config import Config
@@ -46,6 +56,14 @@ async def replaced(stage: Stage, copy: Copy, amounts: tuple[str, str] = ("0.01",
     swap = await stage.create()
 
     return swap, await lost(stage, copy, swap, amounts[0]), await detected(stage, copy, swap, amounts[1])
+
+
+async def doubted_beside_another(stage: Stage, copy: Copy, swap: dict[str, str]) -> str:
+    first = await detected(stage, copy, swap)
+    force(stage, first, TxKind.UNKNOWN)
+    stage.deposit(swap)
+
+    return first
 
 
 async def followed_by_another(stage: Stage, copy: Copy, swap: dict[str, str], blocks: int) -> str:
@@ -126,12 +144,126 @@ async def test_the_console_tells_about_both_deposits(stage: Stage, copy: Copy, s
     assert await stage.log(swap) == [*FIRST, *story]
 
 
+@pytest.mark.parametrize("other", ["0.00005", "0.3", "0.01"])
+async def test_one_unknown_from_a_lagging_node_gives_the_place_to_no_other_deposit(
+    stage: Stage, copy: Copy, swap: dict[str, str], other: str
+) -> None:
+    first = stage.deposit(swap)
+    stage.deposit(swap, other)
+    stage.networks["ETH"].mine(6)
+    force(stage, first, TxKind.UNKNOWN)
+    await copy.find_deposits()
+    assert (await stage.status(swap), await stage.column(MAIN), await stage.column(PAYMENTS)) == ("confirming", [True, False], [])
+
+    stage.networks["ETH"].forced_states.clear()
+    await stage.finish(copy, passes=6)
+
+    returned = [] if other == "0.00005" else [str(Decimal(other) - Decimal("0.0001"))]
+    assert (await stage.status(swap), stage.paid_out(swap), stage.refunded(swap)) == ("completed", ["0.194"], returned)
+
+
+async def test_the_place_is_handed_over_exactly_when_the_deposit_was_unknown_for_the_whole_time(stage: Stage) -> None:
+    for wait, places in ((GONE - 1, [True, False]), (GONE, [False, True])):
+        swap = await stage.create()
+
+        async with stage.copy() as copy:
+            await doubted_beside_another(stage, copy, swap)
+            await copy.find_deposits()
+
+        stage.clock.advance(wait)
+
+        async with stage.copy() as restarted:
+            await restarted.find_deposits()
+
+        assert (await stage.column("SELECT is_main FROM deposits ORDER BY id"))[-2:] == places
+
+
+async def test_many_passes_in_the_same_moment_are_not_enough(stage: Stage, copy: Copy, swap: dict[str, str]) -> None:
+    await doubted_beside_another(stage, copy, swap)
+
+    for _ in range(5):
+        await copy.find_deposits()
+
+    assert await stage.column(MAIN) == [True, False]
+
+
+@pytest.mark.parametrize("by_an_older_copy", [False, True])
+async def test_any_other_answer_about_the_deposit_starts_the_time_again(
+    stage: Stage, copy: Copy, swap: dict[str, str], *, by_an_older_copy: bool
+) -> None:
+    first = await doubted_beside_another(stage, copy, swap)
+    await copy.find_deposits()
+    stage.clock.advance(GONE - 1)
+
+    if by_an_older_copy:
+        async with session(stage.database_url) as older_copy:
+            await older_copy.execute("UPDATE deposits SET state = 'pending' WHERE is_main")
+    else:
+        force(stage, first, TxKind.PENDING)
+        await copy.find_deposits()
+        force(stage, first, TxKind.UNKNOWN)
+
+    stage.clock.advance(1)
+    await copy.find_deposits()
+    stage.clock.advance(GONE - 1)
+    await copy.find_deposits()
+    assert await stage.column(MAIN) == [True, False]
+
+    stage.clock.advance(1)
+    await copy.find_deposits()
+    assert await stage.column(MAIN) == [False, True]
+
+
+async def test_the_time_starts_after_the_answer_and_ends_before_the_next_one(
+    stage: Stage, copy: Copy, swap: dict[str, str], eth: InterferingNetwork
+) -> None:
+    async def answer_slowly() -> None:
+        stage.clock.advance(GONE)
+
+    await doubted_beside_another(stage, copy, swap)
+    eth.after["deposit_state"] = answer_slowly
+    await copy.find_deposits()
+    eth.after.clear()
+    await copy.find_deposits()
+    assert await stage.column(MAIN) == [True, False]
+
+
+async def test_an_answer_of_the_other_copy_starts_the_time_again(stage: Stage, copy: Copy, swap: dict[str, str], eth: InterferingNetwork) -> None:
+    first = await doubted_beside_another(stage, copy, swap)
+    await copy.find_deposits()
+    stage.clock.advance(GONE)
+
+    async with stage.copy() as other:
+
+        async def let_the_other_copy_see_it() -> None:
+            eth.after.clear()
+            force(stage, first, TxKind.PENDING)
+            await other.find_deposits()
+
+        eth.after["deposit_state"] = let_the_other_copy_see_it
+        await copy.find_deposits()
+
+    assert await stage.column(MAIN) == [True, False]
+
+
+async def test_the_first_of_the_later_deposits_takes_the_place(stage: Stage, copy: Copy, swap: dict[str, str]) -> None:
+    await lost(stage, copy, swap)
+
+    for amount in ("0.0102", "0.01", "0.3"):
+        stage.deposit(swap, amount)
+
+    await stage.finish(copy, passes=8)
+
+    assert await stage.column(MAIN) == [False, True, False, False]
+    assert (stage.paid_out(swap), stage.refunded(swap)) == (["0.19788"], ["0.0099", "0.2999"])
+
+
 async def test_the_confirmations_are_counted_from_zero_for_the_new_deposit(stage: Stage, copy: Copy, swap: dict[str, str]) -> None:
     first = stage.deposit(swap)
     stage.networks["ETH"].mine(4)
     await copy.find_deposits()
     stage.networks["ETH"].forget(first)
-    await copy.find_deposits()
+    await wait_until_gone(stage, copy)
     assert (await stage.read(swap))["confirmations"] == {"count": 4, "required": 6}
 
     await detected(stage, copy, swap)
@@ -146,6 +278,7 @@ async def test_the_confirmations_are_counted_from_zero_for_the_new_deposit(stage
 async def test_a_deposit_that_was_counted_as_a_further_one_tells_its_confirmations_again(stage: Stage, copy: Copy, swap: dict[str, str]) -> None:
     first = await followed_by_another(stage, copy, swap, 2)
     force(stage, first, TxKind.UNKNOWN)
+    await wait_until_gone(stage, copy)
     await copy.find_deposits()
 
     assert (await stage.log(swap))[-2:] == ["confirmations 0 deposit 6", "confirmations 2 deposit 6"]
@@ -241,6 +374,7 @@ async def test_a_deposit_that_was_already_there_when_the_first_one_disappeared_t
     assert await stage.column(MAIN) == [True, False]
 
     stage.networks["ETH"].forget(old)
+    await wait_until_gone(stage, copy)
     await stage.finish(copy)
 
     await assert_paid_out_and_nothing_returned(stage, swap)
@@ -251,6 +385,7 @@ async def test_a_deposit_whose_refund_is_queued_never_becomes_a_payout_as_well(s
     assert await stage.column(PAYMENTS) == ["refund queued"]
 
     force(stage, first, TxKind.UNKNOWN)
+    await wait_until_gone(stage, copy)
     await stage.finish(copy)
     assert (await stage.status(swap), stage.paid_out(swap), stage.refunded(swap)) == ("confirming", [], ["0.0099"])
 
@@ -268,6 +403,7 @@ async def test_a_queued_refund_of_a_further_deposit_waits_when_the_swap_turns_in
     stage.networks["ETH"].mine(6)
     await copy.find_deposits()
     force(stage, first, TxKind.UNKNOWN)
+    await wait_until_gone(stage, copy)
     await detected(stage, copy, swap, "0.5")
     await copy.pay_out("ETH")
     assert (await stage.status(swap), await stage.tx_hashes()) == ("refunding", [])
@@ -305,7 +441,7 @@ async def test_when_the_replacement_is_gone_the_old_deposit_finishes_the_swap_on
     stage.networks["ETH"].forget(new)
     stage.networks["ETH"].bring_back(old)
     before = await stage.log(swap)
-    await copy.find_deposits()
+    await wait_until_gone(stage, copy)
     stage.networks["ETH"].mine(5)
     await copy.find_deposits()
     assert (await stage.status(swap), await stage.log(swap), await stage.column(MAIN)) == (status, before, [False, True])
@@ -323,6 +459,7 @@ async def test_when_the_replacement_is_gone_the_old_deposit_finishes_the_swap_on
 async def test_the_next_deposit_goes_before_an_old_one_that_came_back(stage: Stage, copy: Copy) -> None:
     swap, old, second = await replaced(stage, copy, ("0.0099", "0.01"))
     stage.networks["ETH"].forget(second)
+    await wait_until_gone(stage, copy)
     stage.networks["ETH"].bring_back(old)
     stage.deposit(swap)
     stage.networks["ETH"].mine(6)
@@ -335,6 +472,7 @@ async def test_the_next_deposit_goes_before_an_old_one_that_came_back(stage: Sta
 async def test_a_deposit_wrongly_reported_as_gone_is_returned_and_the_new_one_paid_out(stage: Stage, copy: Copy, swap: dict[str, str]) -> None:
     first = await detected(stage, copy, swap)
     force(stage, first, TxKind.UNKNOWN)
+    await wait_until_gone(stage, copy)
     await detected(stage, copy, swap)
     del stage.networks["ETH"].forced_states[first]
     await stage.finish(copy)
@@ -497,9 +635,10 @@ async def test_two_copies_that_disagree_about_the_first_deposit_pay_for_each_dep
     async with stage.copy() as copy:
         swap = await stage.create()
         first = await detected(stage, copy, swap)
-
-    stage.deposit(swap)
-    stage.networks["ETH"].mine(6)
+        force(stage, first, TxKind.UNKNOWN)
+        stage.deposit(swap)
+        stage.networks["ETH"].mine(6)
+        await wait_until_gone(stage, copy)
 
     async def answer_differently_each_time() -> None:
         force(stage, first, TxKind.PENDING if next(turns) % 2 else TxKind.UNKNOWN)
@@ -528,6 +667,7 @@ async def test_a_deposit_replaced_by_another_copy_after_it_was_asked_about_is_no
         async def let_the_other_copy_replace_it() -> None:
             eth.after.clear()
             force(stage, first, TxKind.UNKNOWN)
+            await wait_until_gone(stage, other)
             await detected(stage, other, swap)
 
         stage.networks["ETH"].mine(6)
