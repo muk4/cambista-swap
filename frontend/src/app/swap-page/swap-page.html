@@ -12,7 +12,7 @@
       <p class="time-left">{{ page.expiresIn(timeLeft()) }}</p>
     }
   </div>
-  <app-steps [status]="swap.status" />
+  <app-steps [swap]="swap" />
   @if (isWaiting) {
     <p class="warning">{{ page.realCoins(swap.deposit_asset) }}</p>
     <h1>{{ page.send.before }} <strong>{{ swap.deposit_amount }}</strong> {{ swap.deposit_asset }} {{ page.send.after }}</h1>

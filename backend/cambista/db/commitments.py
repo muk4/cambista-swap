@@ -1,8 +1,9 @@
 from typing import TYPE_CHECKING
 
+from cambista.chains.base import TxKind
 from cambista.domain.events import EventType
 from cambista.domain.funds import Commitments
-from cambista.domain.swap import ACTIVE_STATUSES, SwapStatus
+from cambista.domain.swap import ACTIVE_STATUSES, SwapReason, SwapStatus
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -20,6 +21,10 @@ async def read_commitments(connection: PoolConnectionProxy, payout_asset: str, d
     records = await connection.fetch(
         """
         WITH settling AS (SELECT swap_id FROM events WHERE type = $5 AND created_at >= $6),
+        certain_refunds AS (
+            SELECT swaps.id FROM swaps LEFT JOIN deposits ON deposits.swap_id = swaps.id AND deposits.is_main
+            WHERE swaps.status = $7 AND (swaps.reason = $8 OR deposits.state = $9)
+        ),
         payouts AS (
             SELECT swaps.status = ANY($2) AS is_active, swaps.id IN (SELECT swap_id FROM settling) AS is_settling, swaps.created_at,
                 coalesce(swaps.payout_amount, swaps.reserved_amount, swaps.deposit_amount * sent.price_usd / received.price_usd) AS payout
@@ -27,7 +32,7 @@ async def read_commitments(connection: PoolConnectionProxy, payout_asset: str, d
                 LEFT JOIN prices AS sent ON sent.asset = swaps.deposit_asset
                 LEFT JOIN prices AS received ON received.asset = swaps.payout_asset
             WHERE swaps.payout_asset = $1 AND (
-                swaps.status = ANY($2)
+                (swaps.status = ANY($2) AND swaps.id NOT IN (SELECT id FROM certain_refunds))
                 OR (swaps.status = $3 AND (swaps.created_at >= $4 OR swaps.id IN (SELECT swap_id FROM settling)))
             )
         )
@@ -42,6 +47,9 @@ async def read_commitments(connection: PoolConnectionProxy, payout_asset: str, d
         day_start,
         EventType.SWAP_COMPLETED,
         day_start if wallet is None else wallet.settled_before,
+        SwapStatus.REFUNDING,
+        SwapReason.LATE_DEPOSIT,
+        TxKind.CONFIRMED,
     )
 
     return Commitments(records[0]["reserved"], records[0]["settling"], records[0]["today"])

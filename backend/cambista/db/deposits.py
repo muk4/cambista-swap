@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from cambista.chains.base import Deposit, TxKind
+from cambista.chains.base import Deposit, TxKind, TxState
 from cambista.domain.swap import SwapStatus
 
 if TYPE_CHECKING:
@@ -11,10 +11,9 @@ if TYPE_CHECKING:
     from asyncpg import Record
     from asyncpg.pool import PoolConnectionProxy
 
-    from cambista.chains.base import TxState
-
+UNSETTLED_STATUSES = [SwapStatus.WAITING_DEPOSIT, SwapStatus.CONFIRMING, SwapStatus.REFUNDING]
 MAIN_DEPOSITS = """
-    SELECT deposits.id, deposits.swap_id, deposits.tx_hash, deposits.amount, deposits.confirmations, swaps.deposit_address
+    SELECT deposits.id, deposits.swap_id, deposits.tx_hash, deposits.amount, deposits.state, deposits.confirmations, swaps.deposit_address
     FROM deposits JOIN swaps ON swaps.id = deposits.swap_id
     WHERE deposits.is_main
 """
@@ -25,13 +24,13 @@ class MainDeposit:
     id: int
     swap_id: UUID
     deposit: Deposit
-    confirmations: int
+    state: TxState
 
 
 def _main_deposit(record: Record) -> MainDeposit:
     deposit = Deposit(record["deposit_address"], record["tx_hash"], record["amount"])
 
-    return MainDeposit(record["id"], record["swap_id"], deposit, record["confirmations"])
+    return MainDeposit(record["id"], record["swap_id"], deposit, TxState(TxKind(record["state"]), record["confirmations"]))
 
 
 async def read_main_deposit(connection: PoolConnectionProxy, swap_id: UUID) -> MainDeposit | None:
@@ -41,9 +40,9 @@ async def read_main_deposit(connection: PoolConnectionProxy, swap_id: UUID) -> M
 
 
 async def read_deposits_to_confirm(connection: PoolConnectionProxy, asset: str) -> list[MainDeposit]:
-    query = f"{MAIN_DEPOSITS} AND swaps.deposit_asset = $1 AND swaps.status = $2 ORDER BY deposits.id"
+    query = f"{MAIN_DEPOSITS} AND swaps.deposit_asset = $1 AND swaps.status = ANY($2) AND deposits.state <> $3 ORDER BY deposits.id"
 
-    return [_main_deposit(record) for record in await connection.fetch(query, asset, SwapStatus.CONFIRMING)]
+    return [_main_deposit(record) for record in await connection.fetch(query, asset, UNSETTLED_STATUSES, TxKind.CONFIRMED)]
 
 
 async def insert_deposit(connection: PoolConnectionProxy, swap_id: UUID, deposit: Deposit, *, is_main: bool, at: datetime) -> bool:

@@ -1,14 +1,16 @@
 import json
 import uuid
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
-from cambista.chains.base import Deposit, RejectedError, SignedTx, TxKind, TxState
+from cambista.chains.base import AmountBelowFeeError, Deposit, RejectedError, SignedTx, TxKind, TxState
+from cambista.domain.amounts import EXACT
+from cambista.domain.fees import after_network_fee
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection
+    from collections.abc import Callable, Collection, Iterable
 
     from cambista.chains.base import Cursor, Transfer
 
@@ -19,6 +21,7 @@ class _Transaction:
     to_address: str
     amount: Decimal
     from_address: str | None = None
+    fee: Decimal = Decimal(0)
     block: int | None = None
 
 
@@ -29,7 +32,14 @@ class _View:
 
 
 class MemoryNetwork:
-    def __init__(self, asset: str, address_check: Callable[[str], bool], required_confirmations: int, funds: Decimal = Decimal(0)) -> None:
+    def __init__(
+        self,
+        asset: str,
+        address_check: Callable[[str], bool],
+        required_confirmations: int,
+        fee: Decimal,
+        funds: Decimal = Decimal(0),
+    ) -> None:
         self._asset = asset
         self._address_check = address_check
         self._required_confirmations = required_confirmations
@@ -38,6 +48,7 @@ class MemoryNetwork:
         self._last_number = 0
         self._height = 0
         self._outdated_view: _View | None = None
+        self.fee = fee
         self.funds = funds
         self.forced_states: dict[str, TxState] = {}
         self.refused_addresses: set[str] = set()
@@ -52,13 +63,9 @@ class MemoryNetwork:
         return f"memory-{self._asset.lower()}-payouts"
 
     async def balance(self, address: str) -> Decimal:
-        balance = self.funds if address == self.payout_address() else Decimal(0)
+        confirmed = [transaction for tx_hash, transaction in self._transactions.items() if self._state(tx_hash).kind is TxKind.CONFIRMED]
 
-        for tx_hash, transaction in self._transactions.items():
-            if self._state(tx_hash).kind is TxKind.CONFIRMED:
-                balance += transaction.amount * ((transaction.to_address == address) - (transaction.from_address == address))
-
-        return balance
+        return self._left_after(confirmed, address)
 
     async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> tuple[list[Deposit], Cursor]:
         network_id, _, number = (cursor or "").partition(":")
@@ -80,9 +87,17 @@ class MemoryNetwork:
             message = f"{transfer.to_address} does not accept transfers"
             raise RejectedError(message)
 
-        raw_tx = json.dumps({"to": transfer.to_address, "amount": str(transfer.amount), "salt": uuid.uuid4().hex}).encode()
+        sender = self.payout_address()
+        amount = transfer.amount
 
-        return SignedTx(sha256(raw_tx).hexdigest(), raw_tx, {}, transfer.amount)
+        if transfer.from_index is not None:
+            sender = self.deposit_address(transfer.from_index)
+            amount = self._amount_left_after_fee(sender, transfer.amount)
+
+        content = {"from": sender, "to": transfer.to_address, "amount": str(amount), "fee": str(self.fee), "salt": uuid.uuid4().hex}
+        raw_tx = json.dumps(content).encode()
+
+        return SignedTx(sha256(raw_tx).hexdigest(), raw_tx, {}, amount)
 
     async def broadcast(self, tx: SignedTx) -> None:
         if tx.tx_hash in self._transactions:
@@ -90,7 +105,7 @@ class MemoryNetwork:
             raise RejectedError(message)
 
         content = json.loads(tx.raw_tx)
-        self._add(tx.tx_hash, content["to"], Decimal(content["amount"]), self.payout_address())
+        self._add(tx.tx_hash, content["to"], Decimal(content["amount"]), content["from"], Decimal(content["fee"]))
 
     async def tx_state(self, tx: SignedTx) -> TxState:
         return self._state(tx.tx_hash)
@@ -120,9 +135,38 @@ class MemoryNetwork:
     def received(self, address: str) -> dict[str, Decimal]:
         return {tx_hash: transaction.amount for tx_hash, transaction in self._transactions.items() if transaction.to_address == address}
 
-    def _add(self, tx_hash: str, address: str, amount: Decimal, from_address: str | None = None) -> None:
+    def held(self, address: str) -> Decimal:
+        return self._left_after(self._transactions.values(), address)
+
+    def _left_after(self, transactions: Iterable[_Transaction], address: str) -> Decimal:
+        left = self.funds if address == self.payout_address() else Decimal(0)
+
+        with localcontext(EXACT):
+            for transaction in transactions:
+                if transaction.to_address == address:
+                    left += transaction.amount
+
+                if transaction.from_address == address:
+                    left -= transaction.amount + transaction.fee
+
+        return left
+
+    def _amount_left_after_fee(self, address: str, amount: Decimal) -> Decimal:
+        left = after_network_fee(amount, self.fee)
+
+        if left <= 0:
+            message = f"The fee of {self.fee} {self._asset} takes all of {amount}"
+            raise AmountBelowFeeError(message)
+
+        if self.held(address) < amount:
+            message = f"{address} does not hold {amount} {self._asset}"
+            raise RejectedError(message)
+
+        return left
+
+    def _add(self, tx_hash: str, address: str, amount: Decimal, from_address: str | None = None, fee: Decimal = Decimal(0)) -> None:
         self._last_number += 1
-        self._transactions[tx_hash] = _Transaction(self._last_number, address, amount, from_address)
+        self._transactions[tx_hash] = _Transaction(self._last_number, address, amount, from_address, fee)
 
     def _view(self) -> _View:
         return self._outdated_view or _View(self._last_number, self._height)

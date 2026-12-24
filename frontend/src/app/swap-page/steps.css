@@ -76,6 +76,23 @@ li[aria-current="step"]::before {
   border: 0.375rem solid var(--brand);
 }
 
+li.refunded {
+  font-weight: 700;
+}
+
+li.refunded::before {
+  border-color: var(--caution-mark);
+  background-color: var(--caution-mark);
+}
+
+li.failed[aria-current="step"]::before {
+  border: 0;
+  background:
+    var(--danger-edge)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6 6 18'/%3E%3C/svg%3E")
+    center / 0.875rem no-repeat;
+}
+
 @media (max-width: 30rem) {
   li {
     font-size: 0.8125rem;

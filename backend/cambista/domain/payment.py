@@ -9,17 +9,21 @@ if TYPE_CHECKING:
 
 class PaymentKind(StrEnum):
     PAYOUT = "payout"
+    REFUND = "refund"
 
 
 class PaymentStatus(StrEnum):
     QUEUED = "queued"
     SENT = "sent"
     CONFIRMED = "confirmed"
+    FAILED = "failed"
 
 
 @dataclass(frozen=True)
 class Payment:
     id: int
+    kind: PaymentKind
     swap_id: UUID
+    from_index: int | None
     to_address: str
     amount: Decimal

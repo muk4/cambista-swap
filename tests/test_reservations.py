@@ -6,9 +6,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 from database_session import session
-from interfering_network import InterferingNetwork, provider_down
-from meeting import IS_ANOTHER_SESSION_WAITING_FOR_THIS_ONE, meeting
+from interfering_network import InterferingNetwork, meeting, provider_down
 from serving import eventually, outside_world
+from stage import wait_until_blocked
 from swapping import SOL_TO_ETH, create, refusal, swapping, told
 
 from cambista.config import OFFER, Config
@@ -154,11 +154,7 @@ async def test_a_new_swap_waits_for_another_one_that_is_being_saved_on_either_ne
         async with other.transaction():
             await other.execute("SELECT 1 FROM chain_state WHERE asset = $1 FOR UPDATE", asset)
             creating = asyncio.create_task(create(stage.client))
-
-            async with asyncio.timeout(4):
-                while not creating.done() and not await other.fetchval(IS_ANOTHER_SESSION_WAITING_FOR_THIS_ONE):
-                    pass
-
+            await wait_until_blocked(other, creating)
             await other.execute(INSERT_LIKE_AN_OLDER_COPY, "fixed", Decimal("0.194"), Decimal(20))
 
         answer = await creating
@@ -415,10 +411,10 @@ async def test_money_on_its_way_is_counted_at_every_moment_and_also_for_a_while_
             seen.append(await free_eth(stage))
 
     assert await stage.status(swap) == "completed"
-    assert seen == ["0.3711", *["0.2711"] * 7, "0.1811"]
+    assert seen == ["0.3711", *["0.2711"] * 7, "0.1792"]
 
     stage.clock.advance(MARGIN_SECONDS)
-    assert await free_eth(stage) == "0.2811"
+    assert await free_eth(stage) == "0.2792"
 
 
 async def complete(stage: Stage, copy: Copy) -> None:
@@ -478,6 +474,64 @@ async def test_a_swap_that_ends_by_itself_releases_its_reservation(stage: Stage)
     assert await free_after_a_minute(stage) == "0.008556"
 
     stage.clock.advance(MARGIN_SECONDS)
+    assert await free_after_a_minute(stage) == "0.01855"
+
+
+async def payout_wallets(stage: Stage) -> list[Decimal]:
+    return [await network.balance(network.payout_address()) for network in stage.networks.values()]
+
+
+@pytest.mark.parametrize(("daily_usd", "maxima"), [(500, ("0.008556", "0.01855")), (20, ("0.002886", "0.01288"))])
+@pytest.mark.parametrize(("received", "end"), [("0.5", "refunded"), ("0.0001", "failed")])
+async def test_a_refund_keeps_the_reservation_until_its_deposit_is_confirmed_and_takes_nothing_from_the_payout_wallet(
+    stage: Stage, received: str, end: str, daily_usd: int, maxima: tuple[str, str]
+) -> None:
+    reserved, released = maxima
+    fund(stage, "0.4")
+    before = await payout_wallets(stage)
+
+    async with stage.copy() as copy, server(stage, with_limits(daily_payout_usd=Decimal(daily_usd))) as client:
+        swap = await stage.create()
+        stage.deposit(swap, received)
+
+        for _ in range(6):
+            await copy.work()
+            assert (await stage.status(swap), (await quoted(stage, client))["maximum"]) == ("refunding", reserved)
+            stage.networks["ETH"].mine()
+
+        await copy.find_deposits()
+        assert (await stage.status(swap), (await quoted(stage, client))["maximum"]) == ("refunding", released)
+
+        await stage.finish(copy)
+        stage.clock.advance(60)
+        assert (await stage.status(swap), (await quoted(stage, client))["maximum"]) == (end, released)
+
+    assert await payout_wallets(stage) == before
+
+
+async def test_a_further_deposit_that_is_confirmed_does_not_release_the_reservation(stage: Stage) -> None:
+    fund(stage, "0.4")
+
+    async with stage.copy() as copy:
+        swap = await stage.create()
+
+        for amount in ("0.5", "0.3"):
+            stage.deposit(swap, amount)
+            await copy.find_deposits()
+
+    async with session(stage.database_url) as owner:
+        await owner.execute("UPDATE deposits SET state = 'confirmed' WHERE NOT is_main")
+
+    assert await free_after_a_minute(stage) == "0.008556"
+
+
+async def test_a_refund_of_a_late_deposit_needs_no_reservation(stage: Stage) -> None:
+    fund(stage, "0.4")
+    await stage.create()
+
+    async with session(stage.database_url) as owner:
+        await owner.execute("UPDATE swaps SET status = 'refunding', reason = 'late_deposit'")
+
     assert await free_after_a_minute(stage) == "0.01855"
 
 
@@ -542,7 +596,7 @@ async def test_two_server_copies_never_reserve_money_already_paid_out_when_one_a
     real = await stage.networks["SOL"].balance(stage.networks["SOL"].payout_address())
     reserved = await stage.column("SELECT sum(reserved_amount) FROM swaps WHERE status = 'waiting_deposit'")
     assert sorted(answer.status_code for answer in answers) == [201, 503, 503, 503]
-    assert (real, reserved) == (Decimal("0.206"), [Decimal("0.097")])
+    assert (real, reserved) == (Decimal("0.20599"), [Decimal("0.097")])
 
 
 async def test_a_floating_swap_whose_payout_grew_takes_its_actual_payout_from_the_free_funds_and_is_still_paid(stage: Stage) -> None:

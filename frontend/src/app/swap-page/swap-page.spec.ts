@@ -1,16 +1,9 @@
 import { TestBed } from "@angular/core/testing";
 import { describe, expect, it } from "vitest";
 import { useFakeClock } from "../../testing/fake-clock";
-import { CREATED_AT, eventBody, ID, OPENING, openSwap, type Swap, type SwapEvent, type SwapPageUnderTest, swapBody } from "../../testing/swap-page";
+import { atTime, eventBody, ID, OPENING, openSwap, type Swap, type SwapEvent, type SwapPageUnderTest, swapBody } from "../../testing/swap-page";
 import { config } from "../config";
 import { Texts } from "../texts/texts";
-
-function atTime(description: string): string {
-  const created = new Date(CREATED_AT);
-  const clock = [created.getHours(), created.getMinutes()].map((part) => String(part).padStart(2, "0")).join(":");
-
-  return `${clock} ${description}`;
-}
 
 describe("swap page waiting for a deposit", () => {
   useFakeClock();
@@ -247,10 +240,10 @@ describe("swap page refreshing", () => {
     expect(swap.texts("app-event-log header > *")).toEqual(["Events", "live"]);
   });
 
-  it.each(["expired", "refunding", "refunded", "failed"] as const)("gives no instruction yet while the swap is %s", async (status) => {
+  it("gives no instruction yet while the swap is expired", async () => {
     const swap = await openSwap("en-US");
 
-    await swap.answer(swapBody({ status }));
+    await swap.answer(swapBody({ status: "expired" }));
 
     expect(swap.page.querySelector("h1")).toBeNull();
     expect(swap.page.querySelector("app-steps [aria-current=step]")).toBeNull();

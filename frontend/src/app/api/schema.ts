@@ -185,6 +185,13 @@ export interface components {
          * @enum {string}
          */
         RateType: "floating" | "fixed";
+        /** RefundBody */
+        RefundBody: {
+            /** Received Amount */
+            received_amount: string;
+            /** Sent Amount */
+            sent_amount: string | null;
+        };
         /** ShortageBody */
         ShortageBody: {
             /** Asset */
@@ -197,6 +204,7 @@ export interface components {
             /** Id */
             id: string;
             status: components["schemas"]["SwapStatus"];
+            reason: components["schemas"]["SwapReason"] | null;
             /**
              * Deposit Asset
              * @enum {string}
@@ -220,8 +228,14 @@ export interface components {
             payout_address: string;
             /** Seconds Left */
             seconds_left: number;
+            refund: components["schemas"]["RefundBody"] | null;
             confirmations: components["schemas"]["ConfirmationsBody"] | null;
         };
+        /**
+         * SwapReason
+         * @enum {string}
+         */
+        SwapReason: "wrong_amount" | "late_deposit" | "below_fee" | "no_confirmations" | "payment_failed";
         /**
          * SwapStatus
          * @enum {string}

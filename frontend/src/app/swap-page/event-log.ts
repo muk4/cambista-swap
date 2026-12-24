@@ -8,7 +8,7 @@ import { Texts } from "../texts/texts";
 const timeOfDay = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 function describe(event: SwapEvent, log: Dictionary["eventLog"]): string | null {
-  const { amount = "", asset = "", count = "", required = "", of = "" } = event.data;
+  const { amount = "", asset = "", count = "", required = "", of = "", reason = "" } = event.data;
   const progress = `${count}/${required}`;
 
   switch (event.type) {
@@ -19,7 +19,7 @@ function describe(event: SwapEvent, log: Dictionary["eventLog"]): string | null 
     case "deposit_detected":
       return log.depositDetected(`${amount} ${asset}`);
     case "confirmations":
-      return of === "payout" ? log.confirmations.payout(progress) : log.confirmations.deposit(progress);
+      return log.confirmations[of as keyof typeof log.confirmations]?.(progress) ?? null;
     case "deposit_confirmed":
       return log.depositConfirmed(progress);
     case "rate_set":
@@ -30,6 +30,14 @@ function describe(event: SwapEvent, log: Dictionary["eventLog"]): string | null 
       return log.payoutConfirmed(progress);
     case "swap_completed":
       return log.swapCompleted;
+    case "amount_outside_tolerance":
+      return log.amountOutsideTolerance;
+    case "refund_sent":
+      return log.refundSent;
+    case "refund_confirmed":
+      return log.refundConfirmed(progress);
+    case "error":
+      return reason === "below_fee" ? log.belowFee : null;
     default:
       return null;
   }

@@ -1,3 +1,5 @@
+import asyncio
+import contextlib
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -11,6 +13,21 @@ type Interference = Callable[[], Awaitable[None]]
 
 class Crash(BaseException):
     pass
+
+
+async def crash() -> None:
+    raise Crash
+
+
+def meeting(copies: int) -> Interference:
+    barrier = asyncio.Barrier(copies)
+
+    async def meet() -> None:
+        with contextlib.suppress(TimeoutError, asyncio.BrokenBarrierError):
+            async with asyncio.timeout(1):
+                await barrier.wait()
+
+    return meet
 
 
 async def provider_down() -> None:

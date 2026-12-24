@@ -32,6 +32,7 @@ class Deposit:
 
 @dataclass(frozen=True)
 class Transfer:
+    from_index: int | None
     to_address: str
     amount: Decimal
 
@@ -45,6 +46,10 @@ class SignedTx:
 
 
 class RejectedError(Exception):
+    pass
+
+
+class AmountBelowFeeError(Exception):
     pass
 
 

@@ -16,6 +16,7 @@ export function swapBody(changes: Partial<Swap> = {}): Swap {
     ...(Object.fromEntries([
       ["id", ID],
       ["status", "waiting_deposit"],
+      ["reason", null],
       ["deposit_asset", "ETH"],
       ["payout_asset", "SOL"],
       ["rate_type", "floating"],
@@ -23,6 +24,7 @@ export function swapBody(changes: Partial<Swap> = {}): Swap {
       ["payout_amount", "0.048000000123"],
       ["received_amount", null],
       ["payout_address", "7Yx3bN5qRkT1sVwZ2mPc8LhJ4gFdSaQeWuXyKkQ9d"],
+      ["refund", null],
       ["confirmations", null],
       ["deposit_address", "0x66f796bdf4514358ee21cBe26BC296fF0A361f7b"],
       ["seconds_left", 7092],
@@ -37,6 +39,13 @@ export function eventBody(id: number, type: SwapEvent["type"], data: Record<stri
 
 export const OPENING = [eventBody(1, "swap_created"), eventBody(2, "waiting_for_deposit", { asset: "ETH" })];
 
+export function atTime(description: string): string {
+  const created = new Date(CREATED_AT);
+  const clock = [created.getHours(), created.getMinutes()].map((part) => String(part).padStart(2, "0")).join(":");
+
+  return `${clock} ${description}`;
+}
+
 export interface SwapPageUnderTest extends OpenApp {
   text(selector: string): string;
   texts(selector: string): string[];
@@ -50,11 +59,9 @@ export interface SwapPageUnderTest extends OpenApp {
 
 function stepsDone(page: HTMLElement): string[] {
   return [...page.querySelectorAll("app-steps li")].map((step) => {
-    if (step.classList.contains("done")) {
-      return "done";
-    }
+    const mark = ["failed", "refunded", "done"].find((name) => step.classList.contains(name));
 
-    return step.getAttribute("aria-current") === "step" ? "current" : "ahead";
+    return mark ?? (step.getAttribute("aria-current") === "step" ? "current" : "ahead");
   });
 }
 

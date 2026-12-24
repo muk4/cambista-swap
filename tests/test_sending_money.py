@@ -6,13 +6,13 @@ from typing import TYPE_CHECKING
 import asyncpg
 import pytest
 from database_session import session
-from interfering_network import Crash, InterferingNetwork, provider_down
-from meeting import IS_ANOTHER_SESSION_WAITING_FOR_THIS_ONE, meeting
+from interfering_network import Crash, InterferingNetwork, crash, meeting, provider_down
+from stage import wait_until_blocked
 from swapping import ETH_TO_SOL, PAYOUT_SOL, REFUND_ETH, SOL_TO_ETH
 
 from cambista.chains.base import RejectedError, TxKind, TxState
 from cambista.config import Config
-from cambista.db.payments import read_last_tx_id
+from cambista.db.payments import read_last_tx_ids
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -30,14 +30,6 @@ SAVE_A_TX_OF_THE_FIRST_PAYMENT = """
 """
 
 
-async def crash() -> None:
-    raise Crash
-
-
-async def tx_hashes(stage: Stage) -> list[object]:
-    return await stage.column("SELECT tx_hash FROM payment_txs ORDER BY id")
-
-
 def on_network(stage: Stage, address: str = PAYOUT_SOL) -> list[str]:
     return list(stage.networks["SOL"].received(address))
 
@@ -46,7 +38,7 @@ async def finish_after_a_restart(stage: Stage, swap: dict[str, str]) -> list[obj
     async with stage.copy() as restarted:
         await stage.finish(restarted)
 
-    hashes = await tx_hashes(stage)
+    hashes = await stage.tx_hashes()
     assert await stage.status(swap) == "completed"
     assert stage.paid_out(swap) == ["0.194"]
     assert hashes == on_network(stage)
@@ -79,7 +71,7 @@ async def test_a_crash_between_signing_saving_and_sending_never_pays_twice(
         with pytest.raises(Crash):
             await crashing.pay_out()
 
-    saved = await tx_hashes(stage)
+    saved = await stage.tx_hashes()
     assert (len(saved), len(on_network(stage))) == (txs_after_the_crash, sent_after_the_crash)
 
     assert (await finish_after_a_restart(stage, swap))[:txs_after_the_crash] == saved
@@ -94,7 +86,7 @@ async def test_a_crash_between_sending_and_confirming_never_pays_twice(stage: St
     async with stage.copy(SOL=network) as crashing:
         swap = await stage.queue_payout(crashing)
         await crashing.pay_out()
-        saved = await tx_hashes(stage)
+        saved = await stage.tx_hashes()
         stage.networks["SOL"].forget(str(saved[0]))
         getattr(network, moment)[call] = crash
 
@@ -115,7 +107,7 @@ async def test_a_transaction_that_was_not_saved_is_not_sent(stage: Stage, table:
             with pytest.raises(asyncpg.RaiseError):
                 await copy.pay_out()
 
-        assert (await tx_hashes(stage), on_network(stage)) == ([], [])
+        assert (await stage.tx_hashes(), on_network(stage)) == ([], [])
         assert (await stage.log(swap))[-1] == "rate_set 0.194 SOL"
 
         await stage.finish(copy)
@@ -128,7 +120,7 @@ async def test_the_transaction_is_in_the_database_before_the_network_sees_it(sta
     saved_before_sending: list[list[object]] = []
 
     async def look() -> None:
-        saved_before_sending.append(await tx_hashes(stage))
+        saved_before_sending.append(await stage.tx_hashes())
 
     network.before["broadcast"] = look
 
@@ -162,7 +154,7 @@ async def test_the_network_refusing_a_repeated_send_is_not_a_failure(stage: Stag
 
     assert len(refusals) >= 2
     assert await stage.status(swap) == "completed"
-    assert on_network(stage) == sent == await tx_hashes(stage)
+    assert on_network(stage) == sent == await stage.tx_hashes()
 
 
 async def test_a_lagging_node_that_does_not_know_a_mined_transaction_does_not_cause_a_second_one(stage: Stage) -> None:
@@ -180,7 +172,7 @@ async def test_a_lagging_node_that_does_not_know_a_mined_transaction_does_not_ca
         await copy.pay_out()
 
     assert await stage.status(swap) == "completed"
-    assert on_network(stage) == await tx_hashes(stage)
+    assert on_network(stage) == await stage.tx_hashes()
     assert stage.paid_out(swap) == ["0.194"]
 
 
@@ -198,7 +190,7 @@ async def test_a_transaction_the_network_dropped_is_sent_again_unchanged(stage: 
 
     assert await stage.status(swap) == "completed"
     assert len(sent) == 3
-    assert set(sent) == set(on_network(stage)) == set(await tx_hashes(stage))
+    assert set(sent) == set(on_network(stage)) == set(await stage.tx_hashes())
     assert len(on_network(stage)) == 1
 
 
@@ -212,12 +204,12 @@ async def test_two_copies_signing_the_same_payment_save_and_send_one_transaction
 
         assert (first.calls.count("sign"), second.calls.count("sign")) == (1, 1)
         assert first.calls.count("broadcast") + second.calls.count("broadcast") == 1
-        assert len(await tx_hashes(stage)) == 1
+        assert len(await stage.tx_hashes()) == 1
 
         await asyncio.gather(stage.finish(old), stage.finish(new))
 
     assert await stage.status(swap) == "completed"
-    assert on_network(stage) == await tx_hashes(stage)
+    assert on_network(stage) == await stage.tx_hashes()
     assert [line for line in await stage.log(swap) if line.startswith(("payout", "swap_c"))] == [
         "swap_created",
         "payout_sent",
@@ -340,7 +332,7 @@ async def pay_the_first_one_from_another_copy(stage: Stage, meet: Callable[[Inte
 
         assert network.calls == ["sign", "sign"]
         assert (stage.paid_out(first), stage.paid_out(second)) == (["0.194"], [])
-        assert len(await tx_hashes(stage)) == 1
+        assert len(await stage.tx_hashes()) == 1
 
         await stage.finish(slow)
 
@@ -362,13 +354,13 @@ async def test_a_copy_that_signed_while_another_one_was_sending_throws_its_trans
 
 async def test_a_copy_reads_its_ledger_from_one_moment(stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None:
     def pay_during_the_read(_network: InterferingNetwork, other: Copy) -> None:
-        async def pay_and_read(connection: PoolConnectionProxy, asset: str) -> int | None:
+        async def pay_and_read(connection: PoolConnectionProxy, asset: str) -> dict[int | None, int]:
             monkeypatch.undo()
             await other.pay_out()
 
-            return await read_last_tx_id(connection, asset)
+            return await read_last_tx_ids(connection, asset)
 
-        monkeypatch.setattr("cambista.db.payments.read_last_tx_id", pay_and_read)
+        monkeypatch.setattr("cambista.db.payments.read_last_tx_ids", pay_and_read)
 
     await pay_the_first_one_from_another_copy(stage, pay_during_the_read)
 
@@ -385,14 +377,11 @@ async def test_a_copy_waits_for_another_one_that_is_saving_a_transaction_and_the
             await other.execute(SAVE_A_TX_OF_THE_FIRST_PAYMENT)
             await other.execute("UPDATE payments SET status = 'sent' WHERE id = (SELECT min(id) FROM payments)")
             paying = asyncio.create_task(copy.pay_out())
-
-            async with asyncio.timeout(10):
-                while not paying.done() and not await other.fetchval(IS_ANOTHER_SESSION_WAITING_FOR_THIS_ONE):
-                    pass
+            await wait_until_blocked(other, paying)
 
         await paying
 
-    assert await tx_hashes(stage) == ["the first"]
+    assert await stage.tx_hashes() == ["the first"]
     assert stage.paid_out(second) == []
 
 
@@ -445,10 +434,11 @@ async def test_a_swap_that_is_no_longer_paying_out_is_not_paid(stage: Stage) -> 
         await stage.queue_payout(copy)
         await copy.pay_out()
 
-    assert (await tx_hashes(stage), on_network(stage)) == ([], [])
+    assert (await stage.tx_hashes(), on_network(stage)) == ([], [])
 
 
-async def test_no_lock_is_held_during_a_network_call(stage: Stage) -> None:
+@pytest.mark.parametrize(("amount", "end"), [("0.01", "completed"), ("0.5", "refunded")])
+async def test_no_lock_is_held_during_a_network_call(stage: Stage, amount: str, end: str) -> None:
     async def take_every_lock() -> None:
         async with session(stage.database_url) as other, other.transaction():
             for table in ("chain_state", "swaps", "deposits", "payments", "payment_txs"):
@@ -462,10 +452,10 @@ async def test_no_lock_is_held_during_a_network_call(stage: Stage) -> None:
 
     async with stage.copy(**networks) as copy:
         swap = await stage.create()
-        stage.deposit(swap)
+        stage.deposit(swap, amount)
         await stage.finish(copy)
 
-    assert await stage.status(swap) == "completed"
+    assert await stage.status(swap) == end
     assert {call for network in networks.values() for call in network.calls} == set(calls)
 
 
