@@ -592,7 +592,7 @@ async def test_a_new_copy_finishes_a_replacement_whose_copy_was_stopped_at_any_s
                     stage.networks["ETH"].bring_back(old)
 
                 await stage.finish(new_copy, passes=6)
-                sent = len(stage.paid_out(swap)), len(stage.refunded(swap)), len(await stage.tx_hashes())
+                sent = len(stage.paid_out(swap)), len(stage.refunded(swap)), len(await stage.tx_hashes_for_users())
                 assert (await stage.status(swap), sent) == ("completed", (number, number, 2 * number)), f"stopped at step {step}"
 
                 if not is_stopped:

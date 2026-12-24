@@ -15,7 +15,7 @@ from cambista.config import Config
 from cambista.db.payments import LastTx, read_last_txs
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Collection
 
     from asyncpg.pool import PoolConnectionProxy
     from stage import Copy, Stage
@@ -353,11 +353,11 @@ async def test_a_copy_that_signed_while_another_one_was_sending_throws_its_trans
 
 async def test_a_copy_reads_its_ledger_from_one_moment(stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None:
     def pay_during_the_read(_network: InterferingNetwork, other: Copy) -> None:
-        async def pay_and_read(connection: PoolConnectionProxy, asset: str) -> dict[int | None, LastTx]:
+        async def pay_and_read(connection: PoolConnectionProxy, asset: str, from_indexes: Collection[int | None]) -> dict[int | None, LastTx]:
             monkeypatch.undo()
             await other.pay_out()
 
-            return await read_last_txs(connection, asset)
+            return await read_last_txs(connection, asset, from_indexes)
 
         monkeypatch.setattr("cambista.db.payments.read_last_txs", pay_and_read)
 

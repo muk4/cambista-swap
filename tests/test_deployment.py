@@ -72,7 +72,7 @@ async def stop_at_steps(database_url: str, steps: Iterable[int], left_in: set[ob
             if not is_stopped:
                 break
 
-        assert await stage.tx_hashes() == list(stage.networks["SOL"].received(PAYOUT_SOL))
+        assert await stage.tx_hashes_for_users() == list(stage.networks["SOL"].received(PAYOUT_SOL))
 
 
 async def test_a_new_copy_finishes_a_swap_whose_copy_was_stopped_at_any_step(new_database: Callable[[], Awaitable[str]]) -> None:

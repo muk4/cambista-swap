@@ -393,7 +393,7 @@ async def test_a_lost_deposit_that_comes_back_long_after_the_end_is_still_return
 
     await wait(stage, copy, HOUR)
     assert await stage.column("SELECT confirmations FROM deposits ORDER BY id") == [2, 6]
-    assert await stage.column(PAYMENTS) == ["payout confirmed"]
+    assert await stage.column(PAYMENTS) == ["payout confirmed", "sweep queued"]
 
     stage.networks["ETH"].mine(4)
     await stage.finish(copy)

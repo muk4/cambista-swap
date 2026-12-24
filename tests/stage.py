@@ -20,6 +20,7 @@ from cambista.prices.memory import MemoryPrices
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 
+    from asyncpg.pool import PoolConnectionProxy
     from controlled_network import ControlledNetwork
     from httpx import AsyncClient
 
@@ -66,6 +67,11 @@ class Stage:
             yield Copy(network_work(database, settings, outside))
         finally:
             await database.close()
+
+    @asynccontextmanager
+    async def pooled_session(self) -> AsyncGenerator[PoolConnectionProxy]:
+        async with asyncpg.create_pool(self.database_url, min_size=1, max_size=1) as pool, pool.acquire() as connection:
+            yield connection
 
     async def create(self, **changes: str) -> dict[str, str]:
         return (await create(self.client, **changes)).json()
@@ -182,6 +188,11 @@ class Stage:
 
     async def tx_hashes(self) -> list[object]:
         return await self.column("SELECT tx_hash FROM payment_txs ORDER BY id")
+
+    async def tx_hashes_for_users(self) -> list[object]:
+        query = "SELECT tx_hash FROM payment_txs JOIN payments ON payments.id = payment_id WHERE kind <> 'sweep' ORDER BY payment_txs.id"
+
+        return await self.column(query)
 
     async def column(self, query: str) -> list[object]:
         return await first_column(self.database_url, query)

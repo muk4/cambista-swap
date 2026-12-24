@@ -12,7 +12,7 @@ DESCRIPTION = "Replaces a stuck Ethereum transaction with the same payment and a
 async def main() -> None:
     parser = argparse.ArgumentParser(prog="npm run unstick --", description=DESCRIPTION)
     parser.add_argument("transaction", help="its hash, or its raw content from payment_txs.raw_tx when the network forgot the hash")
-    parser.add_argument("--deposit-index", type=int, help="only for a stuck refund: the deposit_index of its swap")
+    parser.add_argument("--deposit-index", type=int, help="only for a stuck refund or collection of funds: the deposit_index of its swap")
     asked = parser.parse_args()
 
     try:
