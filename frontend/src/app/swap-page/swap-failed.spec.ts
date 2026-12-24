@@ -63,10 +63,14 @@ describe("swap page of a failed payment", () => {
     expect(emailOf(swap).text).toBe("Contact us");
   });
 
-  it("shows no link when the server gives no address", async () => {
+  it.each([
+    ["no address", null],
+    ["an empty address", ""],
+    ["nothing about it, like an older server", undefined],
+  ])("shows no link when the server gives %s", async (_answer, email) => {
     const swap = await openSwap("en-US");
 
-    await swap.answer(swapBody({ ...failed, ...Object.fromEntries([["contact_email", null]]) }));
+    await swap.answer(swapBody({ ...failed, ...Object.fromEntries([["contact_email", email]]) }));
 
     expect(swap.page.querySelector("app-instruction a")).toBeNull();
   });

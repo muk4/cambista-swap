@@ -64,7 +64,7 @@ export class Instruction {
     const subject = encodeURIComponent(this.texts.current().swapPage.contact.subject);
     const link = encodeURIComponent(new URL(`/swap/${id}`, this.document.baseURI).href);
 
-    return email === null ? null : `mailto:${encodeURI(email)}?subject=${subject}&body=${link}`;
+    return email ? `mailto:${encodeURI(email)}?subject=${subject}&body=${link}` : null;
   });
   protected readonly wrongAmount = computed(() => {
     const swap = this.swap();
