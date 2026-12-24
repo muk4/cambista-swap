@@ -2,11 +2,37 @@ import argparse
 import asyncio
 import os
 import sys
+from typing import TYPE_CHECKING
 
 from cambista.chains.base import ProviderUnavailableError, RejectedError, WrongNetworkError
-from cambista.main import replace_stuck_ethereum
+from cambista.main import ethereum_replacement
+
+if TYPE_CHECKING:
+    from cambista.chains.eth.replacement import EthereumReplacement
 
 DESCRIPTION = "Replaces a stuck Ethereum transaction with the same payment and a higher fee. It saves nothing to the database."
+
+
+async def replace_with(ethereum: EthereumReplacement, transaction: str) -> None:
+    ready = await ethereum.prepare(transaction)
+    check = (
+        f"Before you pay in any other way, check {ready.tx.tx_hash} and {ready.old_hash} in the explorer. "
+        f"Only one transaction with nonce {ready.nonce} can go through."
+    )
+    sys.stdout.write(
+        f"Sending {ready.tx.tx_hash}\n"
+        f"It pays {ready.tx.amount.normalize():f} ETH from {ready.sender} to {ready.to_address} with nonce {ready.nonce}.\n"
+        f"The most it can cost in fees goes up from {ready.old_fee:f} to {ready.new_fee:f} ETH.\n"
+        f"{check}\n"
+    )
+    sys.stdout.flush()
+
+    try:
+        await ethereum.send(ready)
+    except (ProviderUnavailableError, RejectedError) as error:
+        sys.exit(f"It may have been sent, although the answer was: {error}\n{check}")
+
+    sys.stdout.write("The network has it.\n")
 
 
 async def main() -> None:
@@ -16,15 +42,10 @@ async def main() -> None:
     asked = parser.parse_args()
 
     try:
-        sent = await replace_stuck_ethereum(os.environ, asked.transaction, asked.deposit_index)
+        async with ethereum_replacement(os.environ, asked.deposit_index) as ethereum:
+            await replace_with(ethereum, asked.transaction)
     except (ProviderUnavailableError, RejectedError, WrongNetworkError, ValueError) as error:
-        sys.exit(f"Nothing was sent: {error}")
-
-    sys.stdout.write(
-        f"Sent {sent.tx.tx_hash}\n"
-        f"It pays {sent.tx.amount.normalize():f} ETH from {sent.sender} to {sent.to_address} with nonce {sent.nonce}.\n"
-        f"The most it can cost in fees went up from {sent.old_fee:f} to {sent.new_fee:f} ETH.\n"
-    )
+        sys.exit(f"This run sent nothing: {error}")
 
 
 if __name__ == "__main__":

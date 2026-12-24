@@ -1,4 +1,5 @@
 import sys
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from decimal import Decimal
 from typing import TYPE_CHECKING
@@ -10,14 +11,14 @@ from scripted_provider import API_KEY, scripted_provider
 from serving import health
 from swapping import REFUND_ETH
 
-from cambista.chains.base import RejectedError, SignedTx, Transfer, TxKind, WrongNetworkError
+from cambista.chains.base import RejectedError, Transfer, TxKind, WrongNetworkError
 from cambista.chains.eth.keys import EthereumKeys
 from cambista.chains.eth.replacement import EthereumReplacement, Replacement
-from cambista.main import replace_stuck_ethereum
+from cambista.main import ethereum_replacement
 from cambista.tools import unstick
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import AsyncGenerator, Mapping
 
     from controlled_network import ControlledNetwork
     from stage import Stage
@@ -40,10 +41,18 @@ def network(networks: dict[str, ControlledNetwork]) -> LocalEthereum:
     return local(networks)
 
 
-async def unstuck(network: LocalEthereum, transaction: str, deposit_index: int | None = None) -> Replacement:
+def replacing(network: LocalEthereum, deposit_index: int | None = None) -> EthereumReplacement:
     keys = EthereumKeys("PAYOUT_SEED", PAYOUT_SEED) if deposit_index is None else EthereumKeys("DEPOSIT_SEED", DEPOSIT_SEED)
 
-    return await EthereumReplacement(network.provider, keys, SETTINGS).send(transaction, deposit_index or 0)
+    return EthereumReplacement(network.provider, keys, deposit_index or 0, SETTINGS)
+
+
+async def unstuck(network: LocalEthereum, transaction: str, deposit_index: int | None = None) -> Replacement:
+    ethereum = replacing(network, deposit_index)
+    ready = await ethereum.prepare(transaction)
+    await ethereum.send(ready)
+
+    return ready
 
 
 @pytest.mark.local_only
@@ -129,55 +138,136 @@ async def test_nothing_is_sent_for_a_transaction_in_a_block_or_from_another_addr
 
     network.mine()
 
-    with pytest.raises(RejectedError, match="already used in a block"):
+    with pytest.raises(RejectedError, match="already in a block"):
         await unstuck(network, tx.tx_hash)
 
     assert list(network.received(SOMEBODY)) == [tx.tx_hash]
 
 
-async def test_nothing_is_asked_about_on_another_chain() -> None:
+async def run(monkeypatch: pytest.MonkeyPatch, network: LocalEthereum, *arguments: str) -> None:
+    @asynccontextmanager
+    async def on_anvil(_environment: Mapping[str, str], deposit_index: int | None) -> AsyncGenerator[EthereumReplacement]:
+        yield replacing(network, deposit_index)
+
+    monkeypatch.setattr(sys, "argv", ["unstick", *arguments])
+    monkeypatch.setattr(unstick, "ethereum_replacement", on_anvil)
+    await unstick.main()
+
+
+@pytest.mark.local_only
+async def test_the_script_shows_the_new_hash_before_it_sends(
+    network: LocalEthereum, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tx = await network.send(Transfer(None, SOMEBODY, AMOUNT))
+    shown_before_sending: list[str] = []
+    ask = network.provider.ask
+
+    async def watch(method: str, *question: object) -> object:
+        if method == "eth_sendRawTransaction":
+            shown_before_sending.append(capsys.readouterr().out)
+
+        return await ask(method, *question)
+
+    monkeypatch.setattr(network.provider, "ask", watch)
+    await run(monkeypatch, network, tx.tx_hash)
+    network.mine()
+    [sent] = network.received(SOMEBODY)
+
+    assert sent != tx.tx_hash
+    assert shown_before_sending[0].startswith(
+        f"Sending {sent}\nIt pays 0.01 ETH from {network.payout_address()} to {SOMEBODY.lower()} with nonce 0.\n"
+    )
+    assert f"check {sent} and {tx.tx_hash} in the explorer" in shown_before_sending[0]
+    assert capsys.readouterr().out == "The network has it.\n"
+
+
+@pytest.mark.local_only
+async def test_a_lost_answer_is_not_told_as_nothing_sent_and_a_second_run_says_that_the_network_has_it(
+    network: LocalEthereum, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tx = await network.sign(Transfer(None, SOMEBODY, AMOUNT))
+    network.provider.lost_answers.add("eth_sendRawTransaction")
+
+    with pytest.raises(SystemExit) as ended:
+        await run(monkeypatch, network, tx.raw_tx.hex())
+
+    new_hash = capsys.readouterr().out.splitlines()[0].removeprefix("Sending ")
+    assert str(ended.value).startswith("It may have been sent, although the answer was: ")
+    assert f"check {new_hash} and {tx.tx_hash} in the explorer" in str(ended.value)
+
+    network.provider.lost_answers.clear()
+    await run(monkeypatch, network, tx.raw_tx.hex())
+    said = capsys.readouterr().out
+    assert said.startswith(f"Sending {new_hash}\n")
+    assert said.endswith("The network has it.\n")
+
+    network.mine()
+    assert list(network.received(SOMEBODY)) == [new_hash]
+
+
+@pytest.mark.local_only
+async def test_a_refusal_after_the_attempt_also_tells_what_to_check(network: LocalEthereum, monkeypatch: pytest.MonkeyPatch) -> None:
+    tx = await network.send(Transfer(None, SOMEBODY, AMOUNT))
+    ethereum = replacing(network)
+    ready = await ethereum.prepare(tx.tx_hash)
+    network.mine()
+
+    with pytest.raises(RejectedError, match="nonce too low"):
+        await ethereum.send(ready)
+
+    with pytest.raises(SystemExit, match="This run sent nothing: a transaction with nonce 0 is already in a block"):
+        await run(monkeypatch, network, tx.tx_hash)
+
+
+@pytest.mark.local_only
+@pytest.mark.parametrize(
+    "lie", [{"to": OTHER_ETH.lower()}, {"value": "0xde0b6b3a7640000"}, {"nonce": "0x5"}, {"input": "0x01"}, {"r": None}], ids=str
+)
+async def test_a_provider_that_says_something_else_about_the_hash_gets_nothing_signed(
+    network: LocalEthereum, monkeypatch: pytest.MonkeyPatch, lie: dict[str, object]
+) -> None:
+    tx = await network.send(Transfer(None, SOMEBODY, AMOUNT))
+    ask = network.provider.ask
+
+    async def lying(method: str, *question: object) -> object:
+        answer = await ask(method, *question)
+
+        return {**answer, **lie} if method == "eth_getTransactionByHash" else answer
+
+    monkeypatch.setattr(network.provider, "ask", lying)
+
+    with pytest.raises(RejectedError, match="does not have this hash"):
+        await replacing(network).prepare(tx.tx_hash)
+
+
+async def test_nothing_but_the_chain_is_asked_about_on_another_one() -> None:
     async with scripted_provider() as provider:
         provider.answers["eth_chainId"] = "0x1"
 
         with pytest.raises(WrongNetworkError):
-            await replace_stuck_ethereum(KEYS, "0x12", None, replace(SETTINGS, provider_url=provider.url))
+            async with ethereum_replacement(KEYS, None, replace(SETTINGS, provider_url=provider.url)) as ethereum:
+                await ethereum.prepare("0x12")
 
         assert list(provider.asked) == ["eth_chainId"]
 
 
-@pytest.mark.parametrize("missing", ["ALCHEMY_API_KEY", "PAYOUT_SEED"])
-async def test_a_missing_key_is_named(missing: str) -> None:
-    with pytest.raises(ValueError, match=f"{missing} is not set"):
-        await replace_stuck_ethereum({**KEYS, missing: ""}, "0x12", None)
+@pytest.mark.parametrize("given", ["0x12", "nonsense", "12" * 60])
+async def test_something_else_than_a_transaction_is_refused(given: str) -> None:
+    async with scripted_provider() as provider, ethereum_replacement(KEYS, None, replace(SETTINGS, provider_url=provider.url)) as ethereum:
+        with pytest.raises(RejectedError, match="neither the hash nor the raw content"):
+            await ethereum.prepare(given)
 
 
-async def run(monkeypatch: pytest.MonkeyPatch, *arguments: str, error: Exception | None = None) -> list[object]:
-    asked: list[object] = []
-    tx = SignedTx("0xnew", b"", {}, Decimal("0.0100"))
+async def test_a_missing_key_is_named_and_nothing_is_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "argv", ["unstick", "0x12"])
 
-    async def replaced(_environment: Mapping[str, str], transaction: str, deposit_index: int | None) -> Replacement:
-        asked.extend([transaction, deposit_index])
+    for name in KEYS:
+        monkeypatch.delenv(name, raising=False)
 
-        if error is not None:
-            raise error
+    with pytest.raises(SystemExit, match="This run sent nothing: PAYOUT_SEED is not set"):
+        await unstick.main()
 
-        return Replacement(tx, "0xsender", "0xreceiver", 7, Decimal("0.000021"), Decimal("0.00005"))
+    monkeypatch.setenv("PAYOUT_SEED", PAYOUT_SEED)
 
-    monkeypatch.setattr(sys, "argv", ["unstick", *arguments])
-    monkeypatch.setattr(unstick, "replace_stuck_ethereum", replaced)
-    await unstick.main()
-
-    return asked
-
-
-async def test_the_script_tells_what_it_sent(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    assert await run(monkeypatch, "0xold") == ["0xold", None]
-    assert await run(monkeypatch, "0xold", "--deposit-index", "4") == ["0xold", 4]
-    assert capsys.readouterr().out.startswith(
-        "Sent 0xnew\nIt pays 0.01 ETH from 0xsender to 0xreceiver with nonce 7.\nThe most it can cost in fees went up from 0.000021 to 0.00005 ETH.\n"
-    )
-
-
-async def test_the_script_says_why_nothing_was_sent(monkeypatch: pytest.MonkeyPatch) -> None:
-    with pytest.raises(SystemExit, match="Nothing was sent: too late"):
-        await run(monkeypatch, "0xold", error=RejectedError("too late"))
+    with pytest.raises(SystemExit, match="This run sent nothing: ALCHEMY_API_KEY is not set"):
+        await unstick.main()

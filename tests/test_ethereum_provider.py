@@ -12,6 +12,7 @@ from scripted_provider import API_KEY, Failure, ScriptedProvider, scripted_provi
 
 from cambista.chains.base import Deposit, ProviderUnavailableError, RejectedError, SignedTx, Transfer, TxKind, TxState, WrongNetworkError
 from cambista.chains.eth.keys import EthereumKeys
+from cambista.chains.eth.saved_data import OtherNetworkDataError
 from cambista.config import Config
 from cambista.main import ethereum_network
 
@@ -23,7 +24,9 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.anyio
 
 AMOUNT = Decimal("0.01")
+NEW_ADDRESS = "0x52908400098527886E0F7030069857D2E4169EE7"
 TX = SignedTx("0x" + "12" * 32, b"\x02", {"from": SOMEBODY, "nonce": "0"}, AMOUNT)
+PAID = {"hash": "0x7", "from": NEW_ADDRESS, "to": SOMEBODY.lower(), "nonce": "0x0", "value": "0x5"}
 WORDS = {*PAYOUT_SEED.split(), *DEPOSIT_SEED.split()}
 CALLS: dict[str, Callable[[EthereumNetwork], Awaitable[object]]] = {
     "check_testnet": lambda network: network.check_testnet(),
@@ -41,6 +44,19 @@ OUTAGES: dict[str, Callable[[ScriptedProvider], None]] = {
     "wrong key": lambda provider: vars(provider).update(status=401, raw_answer="{}"),
     "limit in the answer": lambda provider: vars(provider).update(answers=dict.fromkeys(provider.answers, Failure(429, "slow down"))),
     "internal error": lambda provider: vars(provider).update(answers=dict.fromkeys(provider.answers, Failure(-32603, "oops"))),
+    "unable to answer": lambda provider: vars(provider).update(
+        answers=dict.fromkeys(provider.answers, Failure(-32000, "Unable to complete request at this time."))
+    ),
+    "timed out inside": lambda provider: vars(provider).update(
+        answers=dict.fromkeys(provider.answers, Failure(-32099, "Request timed out. Client should retry."))
+    ),
+    "bad request": lambda provider: vars(provider).update(status=400, raw_answer="{}"),
+    "null": lambda provider: vars(provider).update(raw_answer="null"),
+    "a list": lambda provider: vars(provider).update(raw_answer="[]"),
+    "nothing": lambda provider: vars(provider).update(raw_answer="{}"),
+    "an empty error": lambda provider: vars(provider).update(raw_answer='{"error": {}}'),
+    "an error without a code": lambda provider: vars(provider).update(raw_answer='{"error": {"message": "oops"}}'),
+    "an error of text": lambda provider: vars(provider).update(raw_answer='{"error": "execution reverted"}'),
     "no json": lambda provider: vars(provider).update(raw_answer="<html>"),
     "no answer in time": lambda provider: vars(provider).update(delay_seconds=1),
 }
@@ -97,6 +113,56 @@ async def test_an_outage_is_told_apart_from_a_refusal_and_shows_no_secret(
     assert not WORDS & set(told.split())
 
 
+@pytest.mark.parametrize("answer", ["0x", "0xzz", 5, [], {}, {"hash": 5}], ids=repr)
+@pytest.mark.parametrize("call", CALLS)
+async def test_an_unreadable_answer_is_no_answer(provider: ScriptedProvider, network: EthereumNetwork, call: str, answer: object) -> None:
+    provider.answers = dict.fromkeys(provider.answers, answer)
+
+    with pytest.raises(ProviderUnavailableError):
+        await CALLS[call](network)
+
+
+async def test_a_transaction_without_an_answer_is_not_taken_as_sent(provider: ScriptedProvider, network: EthereumNetwork) -> None:
+    provider.answers["eth_sendRawTransaction"] = None
+
+    with pytest.raises(ProviderUnavailableError):
+        await network.broadcast(TX)
+
+
+@pytest.mark.parametrize("missing", ["from", "hash", "nonce", "value"])
+async def test_a_block_with_an_unreadable_transaction_is_not_read(provider: ScriptedProvider, network: EthereumNetwork, missing: str) -> None:
+    transaction = {name: value for name, value in PAID.items() if name != missing}
+    provider.answers["eth_getBlockByNumber"] = {"hash": "0x1", "parentHash": "0x1", "transactions": [transaction]}
+
+    with pytest.raises(ProviderUnavailableError):
+        await network.find_deposits([SOMEBODY], "99:")
+
+
+@pytest.mark.parametrize(
+    ("failure", "is_refused"),
+    [
+        (Failure(3, "execution reverted"), True),
+        (Failure(-32000, "execution reverted: not today"), True),
+        (Failure(-32000, "insufficient funds for transfer"), True),
+        (Failure(-32000, "gas required exceeds allowance (200000000)"), True),
+        (Failure(-32000, "invalid opcode: INVALID"), True),
+        (Failure(-32003, "EVM error InvalidFEOpcode"), True),
+        (Failure(-32003, "Out of gas: gas required exceeds allowance: 30000000"), True),
+        (Failure(-32000, "header not found"), False),
+        (Failure(-32602, "invalid params"), False),
+        (Failure(-32001, "Unable to complete request at this time."), False),
+    ],
+    ids=str,
+)
+async def test_only_a_known_refusal_of_the_estimate_is_a_refusal(
+    provider: ScriptedProvider, network: EthereumNetwork, failure: Failure, *, is_refused: bool
+) -> None:
+    provider.answers["eth_estimateGas"] = failure
+
+    with pytest.raises(RejectedError if is_refused else ProviderUnavailableError):
+        await network.sign(Transfer(None, SOMEBODY, AMOUNT))
+
+
 async def test_a_provider_that_is_not_there_is_unavailable(provider: ScriptedProvider) -> None:
     provider.url = "http://127.0.0.1:9/v2"
     network = network_on(provider, seconds=5)
@@ -109,9 +175,9 @@ async def test_a_provider_that_is_not_there_is_unavailable(provider: ScriptedPro
 
 
 async def test_a_key_repeated_by_the_provider_is_not_passed_on(provider: ScriptedProvider, network: EthereumNetwork) -> None:
-    provider.answers["eth_sendRawTransaction"] = Failure(-32000, f"no access for {API_KEY}")
+    provider.answers["eth_sendRawTransaction"] = Failure(-32000, f"insufficient funds, said {API_KEY}")
 
-    with pytest.raises(RejectedError, match="no access") as caught:
+    with pytest.raises(RejectedError, match="insufficient funds") as caught:
         await network.broadcast(TX)
 
     assert API_KEY not in str(caught.value)
@@ -125,6 +191,7 @@ async def test_a_key_repeated_by_the_provider_is_not_passed_on(provider: Scripte
         ("nonce too low: next nonce 5, tx nonce 4", False),
         ("insufficient funds for gas * price + value", True),
         ("replacement transaction underpriced", True),
+        ("intrinsic gas too low: gas 21000, minimum needed 204600", True),
     ],
 )
 async def test_an_answer_that_can_mean_the_network_has_the_transaction_is_no_refusal(
@@ -144,6 +211,43 @@ async def test_a_missing_answer_is_never_taken_for_a_dead_transaction(provider: 
 
     provider.answers["eth_getTransactionCount"] = "0x5"
     assert await network.tx_state(TX) == TxState(TxKind.UNKNOWN)
+
+
+@pytest.mark.parametrize(("block_hash", "kind"), [("0x1", TxKind.DEAD), ("0x2", TxKind.UNKNOWN)])
+async def test_a_nonce_used_in_a_block_that_later_blocks_are_not_built_on_proves_nothing(
+    provider: ScriptedProvider, network: EthereumNetwork, block_hash: str, kind: TxKind
+) -> None:
+    other = {**PAID, "from": SOMEBODY.lower()}
+    provider.answers["eth_getTransactionCount"] = "0x1"
+    provider.answers["eth_getBlockByNumber"] = {"hash": block_hash, "parentHash": "0x1", "transactions": [other]}
+
+    assert await network.tx_state(TX) == TxState(kind)
+
+
+async def test_a_deposit_whose_receipt_is_from_another_block_is_not_taken_yet(provider: ScriptedProvider, network: EthereumNetwork) -> None:
+    receipt = {"blockNumber": "0x64", "blockHash": "0x2", "status": "0x1"}
+    provider.answers |= {
+        "eth_getBlockByNumber": {"hash": "0x1", "parentHash": "0x1", "transactions": [PAID]},
+        "eth_getTransactionReceipt": receipt,
+    }
+
+    with pytest.raises(ProviderUnavailableError):
+        await network.find_deposits([SOMEBODY], "99:")
+
+    provider.answers["eth_getTransactionReceipt"] = {**receipt, "blockHash": "0x1"}
+    found, _ = await network.find_deposits([SOMEBODY], "99:")
+    assert found == [Deposit(SOMEBODY, "0x7", Decimal("5e-18"))]
+
+
+async def test_what_the_in_memory_network_saved_is_named_as_such(network: EthereumNetwork) -> None:
+    with pytest.raises(OtherNetworkDataError, match="empty database"):
+        await network.find_deposits([SOMEBODY], "5f2c:7")
+
+    with pytest.raises(OtherNetworkDataError, match="empty database"):
+        await network.tx_state(replace(TX, chain_data={}))
+
+    with pytest.raises(OtherNetworkDataError, match="empty database"):
+        await network.sign(Transfer(None, SOMEBODY, AMOUNT, after={}))
 
 
 async def test_a_block_that_later_blocks_are_not_built_on_confirms_nothing(provider: ScriptedProvider, network: EthereumNetwork) -> None:

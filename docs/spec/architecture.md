@@ -90,7 +90,7 @@ TxState(kind, confirmations)
 
 - `balance` counts only transactions with all the required confirmations, so it changes at the same moment as `tx_state` becomes `confirmed`. The shared adapter tests check this.
 - `find_deposits` returns only transfers executed without an error, because a failed transfer is also in a block.
-- `sign` asks the network whether the transfer will go through, and calculates the fee itself. For a refund and for collecting funds it subtracts the fee from the amount, for a payout it does not. It sets the fee 2-3 times higher than the market fee. For Ethereum the whole fee is charged, so a refund leaves nothing on the address, and the gas comes from the network, because a transfer to a new address takes more of it.
+- `sign` asks the network whether the transfer will go through, and calculates the fee itself. For a refund and for collecting funds it subtracts the fee from the amount, for a payout it does not. It sets the fee 2-3 times higher than the market fee. For Ethereum the gas comes from the network, because a transfer to a new address takes more of it. The whole fee is charged, so a refund to an existing address leaves nothing on the deposit address. For a new address the network gives up to 1.5% more gas than needed, and the fee for the rest stays there.
 - `broadcast` only sends. Only `tx_state` tells whether a transaction went through. The adapter counts confirmations in its own way: ETH and BTC in blocks, Solana gives 0, and 1 once the level is `finalized`. The rest of the system and the frontend see only x of N.
 - Errors: `ProviderDown` (the provider does not respond), `Rejected` (no funds or the network refused), `AmountBelowFee`.
 

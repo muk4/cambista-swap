@@ -5,9 +5,10 @@ from typing import TYPE_CHECKING, Any, override
 import httpx
 from containers import container, wait_until
 
+from cambista.chains.base import ProviderUnavailableError
 from cambista.chains.eth.keys import EthereumKeys
 from cambista.chains.eth.network import EthereumNetwork
-from cambista.chains.eth.provider import EthereumProvider, ProviderRefusalError, is_record
+from cambista.chains.eth.provider import EthereumProvider, is_record
 from cambista.chains.eth.wei import from_wei, to_wei
 from cambista.chains.eth_address import is_eth_address
 from cambista.config import MEMORY_WALLET_FUNDS, EthereumConfig
@@ -74,6 +75,8 @@ class LaggingProvider(EthereumProvider):
         super().__init__(url, timeout_seconds)
         self.outdated_head: int | None = None
         self.forgotten: set[str] = set()
+        self.lost_answers: set[str] = set()
+        self.extra_gas = 0
 
     @override
     async def ask(self, method: str, *question: object) -> Any:
@@ -81,9 +84,18 @@ class LaggingProvider(EthereumProvider):
             return None
 
         if self.outdated_head is None:
-            return await super().ask(method, *question)
+            return await self._ask_now(method, question)
 
         return await self._ask_behind(self.outdated_head, method, question)
+
+    async def _ask_now(self, method: str, question: tuple[object, ...]) -> Any:  # noqa: ANN401 - the answer of Anvil can be anything
+        answer = await super().ask(method, *question)
+
+        if method in self.lost_answers:
+            message = "the answer was lost"
+            raise ProviderUnavailableError(message)
+
+        return hex(int(answer, 16) + self.extra_gas) if method == "eth_estimateGas" else answer
 
     async def _ask_behind(self, head: int, method: str, question: tuple[object, ...]) -> Any:  # noqa: ANN401 - the answer of Anvil can be anything
         if method == "eth_blockNumber":
@@ -105,7 +117,8 @@ class LaggingProvider(EthereumProvider):
             return hex(head)
 
         if int(asked, 16) > head:
-            raise ProviderRefusalError(method, -32000, "header not found")
+            message = f"{method}: header not found"
+            raise ProviderUnavailableError(message)
 
         return asked
 

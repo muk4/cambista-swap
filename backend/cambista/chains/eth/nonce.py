@@ -1,5 +1,8 @@
 from typing import TYPE_CHECKING
 
+from cambista.chains.eth.provider import quantity
+from cambista.chains.eth.saved_data import read_sender_and_nonce
+
 if TYPE_CHECKING:
     from cambista.chains.base import SignedTx
     from cambista.chains.eth.blocks import EthereumBlocks
@@ -12,7 +15,7 @@ class NonceHistory:
         self._blocks = blocks
 
     async def is_used_by_another(self, tx: SignedTx) -> bool:
-        sender, nonce = tx.chain_data["from"], int(tx.chain_data["nonce"])
+        sender, nonce = read_sender_and_nonce(tx.chain_data)
         settled = await self._blocks.last_settled()
 
         if not await self._is_used(sender, nonce, settled):
@@ -22,7 +25,7 @@ class NonceHistory:
         users = [
             transaction["hash"]
             for transaction in block.transactions
-            if transaction["from"].lower() == sender.lower() and int(transaction["nonce"], 16) == nonce
+            if transaction["from"].lower() == sender.lower() and quantity(transaction["nonce"]) == nonce
         ]
 
         return bool(users) and tx.tx_hash not in users and await self._blocks.are_built_on(block.number, block.hash)

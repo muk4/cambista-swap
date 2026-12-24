@@ -3,6 +3,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from cambista.chains.base import Deposit, ProviderUnavailableError
+from cambista.chains.eth.provider import quantity
+from cambista.chains.eth.saved_data import read_cursor
 from cambista.chains.eth.wei import from_wei
 
 if TYPE_CHECKING:
@@ -64,9 +66,7 @@ class DepositReader:
         if cursor is None:
             return _Progress(max(0, head - self._config.first_read_blocks), UNKNOWN_HASH)
 
-        number, _, block_hash = cursor.partition(":")
-
-        return _Progress(int(number), block_hash)
+        return _Progress(*read_cursor(cursor))
 
     async def _read_next(self, progress: _Progress, head: int, watched: Mapping[str, str]) -> None:
         numbers = range(progress.number + 1, min(head, progress.number + self._config.blocks_at_once) + 1)
@@ -85,7 +85,7 @@ class DepositReader:
         transfers = [
             Deposit(watched[receiver], transaction["hash"], from_wei(value))
             for transaction in block.transactions
-            if (receiver := (transaction["to"] or "").lower()) in watched and (value := int(transaction["value"], 16)) > 0
+            if (receiver := str(transaction.get("to")).lower()) in watched and (value := quantity(transaction["value"])) > 0
         ]
         succeeded = await asyncio.gather(*(self._has_succeeded(transfer, block) for transfer in transfers))
 

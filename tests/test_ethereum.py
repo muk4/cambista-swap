@@ -14,7 +14,7 @@ from swapping import SOL_TO_ETH
 from cambista.chains.base import AmountBelowFeeError, Deposit, ProviderUnavailableError, RejectedError, Transfer, TxKind, TxState, WrongNetworkError
 from cambista.chains.eth.blocks import EthereumBlocks
 from cambista.chains.eth.deposit_reader import DepositReader, Reading
-from cambista.chains.eth.wei import to_wei
+from cambista.chains.eth.wei import from_wei, to_wei
 
 if TYPE_CHECKING:
     from controlled_network import ControlledNetwork
@@ -366,6 +366,21 @@ async def test_a_refund_takes_the_fee_from_the_amount_and_never_goes_to_zero(net
 
     with pytest.raises(RejectedError, match="holds"):
         await network.sign(Transfer(1, SOMEBODY, AMOUNT * 2))
+
+
+async def test_a_refund_records_exactly_what_arrives_also_when_the_estimate_is_too_high(network: LocalEthereum) -> None:
+    address = network.deposit_address(1)
+    network.pay(address, AMOUNT)
+    network.mine()
+    network.provider.extra_gas = NEW_ACCOUNT_GAS * 3 // 200
+    tx = await network.send(Transfer(1, NEW_ADDRESS, AMOUNT))
+    network.mine(6)
+    gas_price = content(tx)["maxFeePerGas"]
+
+    assert network.received(NEW_ADDRESS) == {tx.tx_hash: tx.amount}
+    assert tx.amount == AMOUNT - from_wei((NEW_ACCOUNT_GAS + network.provider.extra_gas) * gas_price)
+    assert await network.balance(NEW_ADDRESS) == tx.amount
+    assert network.held(address) == from_wei(network.provider.extra_gas * gas_price)
 
 
 async def test_signing_leaves_nothing_behind(network: LocalEthereum) -> None:

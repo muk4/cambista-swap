@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 from typing import TYPE_CHECKING, Any, TypeGuard
 from urllib.parse import urlsplit
 
@@ -9,24 +10,42 @@ from web3.exceptions import Web3Exception
 from web3.types import RPCEndpoint
 
 from cambista.chains.base import ProviderUnavailableError, WrongNetworkError
+from cambista.chains.eth.refusals import is_refusal
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Mapping
 
-    from web3.types import RPCResponse
-
-BAD_REQUEST = 400
-UNAVAILABLE_CODES = {429, -32001, -32002, -32005, -32603}
+HEX_NUMBER = re.compile("0x[0-9a-fA-F]+")
+TEXT_FIELDS = {
+    "eth_getTransactionReceipt": ("blockNumber", "blockHash", "status"),
+    "eth_getBlockByNumber": ("hash", "parentHash"),
+    "eth_getTransactionByHash": ("hash",),
+}
 
 
 def is_record(answer: object) -> TypeGuard[Mapping[str, Any]]:
     return isinstance(answer, dict)
 
 
+def is_list(answer: object) -> TypeGuard[list[object]]:
+    return isinstance(answer, list)
+
+
+def has_text(record: Mapping[str, object], fields: tuple[str, ...]) -> bool:
+    return all(isinstance(record.get(field), str) for field in fields)
+
+
+def quantity(answer: object) -> int:
+    if isinstance(answer, str) and HEX_NUMBER.fullmatch(answer):
+        return int(answer, 16)
+
+    message = "The provider answered with something else than a number"
+    raise ProviderUnavailableError(message)
+
+
 class ProviderRefusalError(Exception):
-    def __init__(self, method: str, code: int, reason: str) -> None:
-        super().__init__(f"{method} was refused with code {code}: {reason}")
-        self.code = code
+    def __init__(self, method: str, reason: str) -> None:
+        super().__init__(f"{method} was refused: {reason}")
         self.reason = reason
 
 
@@ -35,7 +54,7 @@ class EthereumProvider:
         logging.getLogger("web3").setLevel(logging.WARNING)
         self._secret = urlsplit(url).path.strip("/").rpartition("/")[2]
         self._timeout_seconds = timeout_seconds
-        self._open: set[asyncio.Task[RPCResponse | ProviderUnavailableError | ProviderRefusalError]] = set()
+        self._open: set[asyncio.Task[Mapping[str, Any] | ProviderUnavailableError]] = set()
         self._http = AsyncHTTPProvider(url, {"timeout": ClientTimeout(total=timeout_seconds)}, exception_retry_configuration=None)
 
     async def in_time[Answer](self, call: Awaitable[Answer]) -> Answer:
@@ -53,28 +72,28 @@ class EthereumProvider:
             return answer["result"]
 
         error = answer.get("error")
+        reason = self._without_secret(error)
 
-        if error is None or isinstance(error, str) or error["code"] in UNAVAILABLE_CODES:
-            message = f"{method} was not answered: {self._without_secret(error)}"
-            raise ProviderUnavailableError(message)
+        if is_record(error) and is_refusal(error.get("code"), str(error.get("message"))):
+            raise ProviderRefusalError(method, reason)
 
-        raise ProviderRefusalError(method, error["code"], self._without_secret(error["message"]))
+        message = f"{method} was not answered: {reason}"
+        raise ProviderUnavailableError(message)
 
     async def number(self, method: str, *question: object) -> int:
-        answer = await self._read(method, question)
-
-        if not isinstance(answer, str) or not answer.startswith("0x"):
-            raise self._unreadable(method)
-
-        return int(answer, 16)
+        return quantity(await self._read(method, question))
 
     async def record(self, method: str, *question: object) -> Mapping[str, Any] | None:
         answer = await self._read(method, question)
 
-        if answer is None or is_record(answer):
+        if answer is None or (is_record(answer) and has_text(answer, TEXT_FIELDS[method])):
             return answer
 
-        raise self._unreadable(method)
+        message = f"{method} was answered with something else than expected"
+        raise ProviderUnavailableError(message)
+
+    async def send(self, raw_tx: bytes) -> None:
+        quantity(await self.ask("eth_sendRawTransaction", f"0x{raw_tx.hex()}"))
 
     async def check_chain(self, expected: int) -> None:
         chain_id = await self.number("eth_chainId")
@@ -95,13 +114,10 @@ class EthereumProvider:
         except ProviderRefusalError as error:
             raise ProviderUnavailableError(str(error)) from None
 
-    def _unreadable(self, method: str) -> ProviderUnavailableError:
-        return ProviderUnavailableError(f"{method} was answered with something else than expected")
-
     def _without_secret(self, said: object) -> str:
         return str(said).replace(self._secret, "...") if self._secret else str(said)
 
-    async def _post(self, method: str, question: tuple[object, ...]) -> RPCResponse:
+    async def _post(self, method: str, question: tuple[object, ...]) -> Mapping[str, Any]:
         exchange = asyncio.create_task(self._exchange(method, question))
         self._open.add(exchange)
         exchange.add_done_callback(self._open.discard)
@@ -112,13 +128,12 @@ class EthereumProvider:
 
         return answer
 
-    async def _exchange(self, method: str, question: tuple[object, ...]) -> RPCResponse | ProviderUnavailableError | ProviderRefusalError:
+    async def _exchange(self, method: str, question: tuple[object, ...]) -> Mapping[str, Any] | ProviderUnavailableError:
         try:
-            return await self._http.make_request(RPCEndpoint(method), list(question))
+            answer: object = await self._http.make_request(RPCEndpoint(method), list(question))
         except ClientResponseError as error:
-            if error.status == BAD_REQUEST:
-                return ProviderRefusalError(method, error.status, "bad request")
-
             return ProviderUnavailableError(f"{method} failed with status {error.status}")
         except (ClientError, OSError, ValueError, Web3Exception) as error:
             return ProviderUnavailableError(f"{method} failed: {type(error).__name__}")
+
+        return answer if is_record(answer) else ProviderUnavailableError(f"{method} was answered with something else than an object")
