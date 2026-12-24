@@ -253,6 +253,23 @@ async def test_a_transaction_the_network_keeps_refusing_fails_the_swap_and_is_no
     assert (len(network.sent), await health(stage.client)) == (sent, STUCK)
 
 
+@pytest.mark.parametrize("direction", [PAYOUT, REFUND], ids=str)
+async def test_a_payment_in_a_block_that_a_lagging_node_does_not_show_is_not_given_up_for_being_known(stage: Stage, direction: Direction) -> None:
+    async with stage.copy() as copy:
+        swap = await direction.queue(stage, copy)
+        stage.networks["ETH"].fall_behind()
+        await copy.pay_out("ETH")
+        stage.networks["ETH"].mine(6)
+        await refuse_for(stage, copy, 5 * PAYMENT_LIMITS.refusals)
+        assert (await stage.status(swap), await stage.column(PAYMENTS)) == (direction.open_status, ["sent unknown"])
+
+        stage.networks["ETH"].catch_up()
+        await copy.pay_out("ETH")
+
+    assert await stage.status(swap) == direction.happy_end
+    assert len(stage.networks["ETH"].received(REFUND_ETH)) == 1
+
+
 async def test_a_transaction_accepted_in_between_is_not_given_up_for_refusals(stage: Stage) -> None:
     async with breaking(stage) as (network, copy):
         swap, tx_hash = await send(stage, copy, PAYOUT)
