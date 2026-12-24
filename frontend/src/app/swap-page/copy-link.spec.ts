@@ -1,3 +1,5 @@
+import { TestBed } from "@angular/core/testing";
+import { Router } from "@angular/router";
 import { describe, expect, it } from "vitest";
 import { fakeClipboard } from "../../testing/clipboard";
 import { useFakeClock } from "../../testing/fake-clock";
@@ -150,5 +152,29 @@ describe("copying the link of a swap without a clipboard", () => {
 
     expect(field(swap)).toBeNull();
     expect(swap.text("app-copy-link [role=status]")).toBe("Link copied");
+  });
+});
+
+describe("leaving a swap while its link is being copied", () => {
+  useFakeClock();
+
+  it("says nothing when the page is left before the clipboard refuses", async () => {
+    let refuse: () => void = () => undefined;
+
+    fakeClipboard(
+      () =>
+        new Promise((_resolve, reject) => {
+          refuse = () => reject(new DOMException("Write permission denied.", "NotAllowedError"));
+        }),
+    );
+    const swap = await opened("en-US");
+
+    await copy(swap);
+    await TestBed.inject(Router).navigateByUrl("/");
+    await swap.wait(0);
+    refuse();
+    await swap.wait(0);
+
+    expect(swap.page.querySelector("app-copy-link")).toBeNull();
   });
 });

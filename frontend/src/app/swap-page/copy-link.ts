@@ -1,5 +1,5 @@
 import { DOCUMENT } from "@angular/common";
-import { afterNextRender, Component, computed, type ElementRef, effect, Injector, inject, input, signal, viewChild } from "@angular/core";
+import { afterNextRender, Component, computed, DestroyRef, type ElementRef, effect, Injector, inject, input, signal, viewChild } from "@angular/core";
 import { config } from "../config";
 import { swapLink } from "../swap-link";
 import { Texts } from "../texts/texts";
@@ -12,6 +12,7 @@ import { Texts } from "../texts/texts";
 export class CopyLink {
   readonly id = input.required<string>();
 
+  private readonly destroyRef = inject(DestroyRef);
   private readonly document = inject(DOCUMENT);
   private readonly injector = inject(Injector);
   private readonly field = viewChild<ElementRef<HTMLTextAreaElement>>("field");
@@ -38,7 +39,10 @@ export class CopyLink {
       this.outcome.set("copied");
     } catch {
       this.outcome.set("refused");
-      afterNextRender(() => this.offerByHand(), { injector: this.injector });
+
+      if (!this.destroyRef.destroyed) {
+        afterNextRender(() => this.offerByHand(), { injector: this.injector });
+      }
     }
   }
 
