@@ -106,7 +106,7 @@ TxState(kind, confirmations)
 | Table | What it holds | Key columns |
 |---|---|---|
 | `swaps` | one swap | `id` (GUID), pair, rate type, `status`, `reason`, amounts, rate, addresses, `deposit_index`, `reserved_amount`, `is_example`, `expires_at`, `watch_until` |
-| `deposits` | every detected deposit | `swap_id`, `tx_hash`, `amount`, `is_main`, `state`, `detected_at`, `confirm_deadline` |
+| `deposits` | every detected deposit | `swap_id`, `tx_hash`, `amount`, `is_main`, `state`, `detected_at`, `confirm_deadline`, `answered_at` |
 | `payments` | the intent to send money | `kind`, `swap_id`, `deposit_id`, `asset`, `to_address`, `amount`, `status`, `attempts`, `next_attempt_at`, `confirm_deadline` |
 | `payment_txs` | every signed transaction | `payment_id`, `tx_hash`, `raw_tx`, `chain_data`, `amount`, `state`, `answered_at`, `refusals` |
 | `events` | console entries | `id` (increasing), `swap_id`, `type`, `data`, `created_at` |
@@ -153,6 +153,9 @@ Final statuses: Completed, Expired, Refunded, Failed.
 - All transitions are in `domain`. Any other transition raises an exception.
 - A status change and every event start with locking the swap row (`SELECT ... FOR UPDATE`) and checking the status again. A payment is created in the same database transaction. `services` opens the database transaction; functions from `db` get a connection and do not commit on their own. While a lock is held there are no network calls: we ask the network before the lock, and after it we check the status once more. We always take locks in this order: `chain_state`, swap, payment.
 - A new deposit takes the place of the main one (`is_main`) only when the network, asked at that moment, returns `unknown` or `dead` for the main one. A swap that has already expired still goes to a refund.
+- The new main deposit is one found after the lost one, that the network knows at that moment and that has no payment yet. Its amount is checked again, its confirmations start from 0 and its 24 hours run from the moment it was detected. A lost deposit that comes back is a further deposit and is refunded. Only when its replacement is gone too, and it is confirmed itself, does it take the place again, so two nodes that disagree cannot swap the places back and forth.
+- While the network does not answer about the main deposit, nothing happens to the further ones, because one of them may have to take its place.
+- A deposit found after the 2 hours takes the place of a lost one like any other: the swap never expired, so the deposit is on time (FR-16), also at a fixed rate.
 
 ### Creating a swap
 
@@ -184,7 +187,7 @@ Rules that must not be broken:
 - **After signing** we send the same transaction on every loop pass until it is `confirmed`. `reverted`, `dead`, `Rejected` or an hour without confirmation (`confirm_deadline`) give `failed`. An "already known" kind of response is not `Rejected`: the network has the transaction, and `tx_state` tells the rest.
 - **After a `failed` payment** the system sends nothing for it (FR-29). Before a manual payout the owner checks in the explorer that the transaction did not go through.
 - **After `failed`** a swap sends nothing new, further deposits included. Where this meets FR-26, which returns every further deposit, FR-29 wins: the money stays on the deposit address. A further refund that was already signed and sent is followed to its end, like any sent transaction.
-- **Further refunds wait** while the swap is `refunding`, and go out once its own refund is confirmed. They never change the status, also when they fail: the swap records the error and the money stays on the address.
+- **Further refunds wait** while the swap is `refunding`, and go out once its own refund is confirmed. They never change the status, also when they fail: the swap records the error and the money stays on the address. One queued before the swap turned into a refund waits too.
 - **Fund collection** takes the whole balance of the address of a `completed` swap, once `watch_until` has passed and no deposit is waiting for confirmation or refund. It skips addresses where a refund failed.
 
 How the system tells a failure from a delay:
@@ -199,6 +202,9 @@ How the system tells a failure from a delay:
 
 - We check deadlines only at the end of a read that reached the last block, and compare them with the time that read started. After a break we first catch up on deposits, and only then close swaps.
 - We save `watch_cursor`, and `read_through`, the start of that read, together with the found deposits, in one database transaction. The older `cursor` is left to a copy from before the watching of finished swaps, so it cannot read past a deposit that the new copy has not seen.
+- A main deposit without the required confirmations at its `confirm_deadline`, 24 hours after it was detected, fails the swap (FR-19). An answer that it is confirmed always wins over the deadline. The deadline is checked at the end of a complete read, against the time that read started, and only when the network answered about every deposit of the swap that has no payment, so a replacement that has just arrived is not missed.
+- `confirm_deadline` of a deposit moves by itself like the one of a payment: a break between two answers (`answered_at`) counts for at most a minute.
+- A further deposit without confirmations is asked about on every pass until its `confirm_deadline`, and then once an hour (`lost_check_seconds`). It is never given up, so one that comes back later, also after the address is no longer watched, is still refunded.
 - `ProviderDown` records `down_since`. When the network comes back, `next_attempt_at` of that network is moved by the outage time. `confirm_deadline` moves on its own: the hour starts with the first answer about the transaction, and a break between two answers (`answered_at`) counts for at most a minute, also when the service itself was off. An outage does not block the application startup.
 
 ### Two copies at once
