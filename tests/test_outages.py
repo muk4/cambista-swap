@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -15,7 +16,7 @@ from cambista.chains.base import ProviderUnavailableError, RejectedError, TxKind
 from cambista.config import Config
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Callable
+    from collections.abc import AsyncGenerator, AsyncIterator, Callable
 
     from httpx import AsyncClient
     from stage import Copy, Stage
@@ -66,6 +67,13 @@ class Broken:
         await self.read()
         await self.read_for(LONG_ENOUGH)
         assert await self.stage.column(DOWN) == ["ETH"]
+
+    async def queue_a_payout_without_funds(self) -> dict[str, str]:
+        self.network.broken[REFUND_ETH] = RejectedError("no funds")
+        swap = await self.stage.queue_payout(self.copy, **SOL_TO_ETH)
+        await self.copy.pay_out("ETH")
+
+        return swap
 
     async def reopen(self) -> None:
         recover(self.network)
@@ -132,9 +140,7 @@ async def test_a_bug_in_a_read_is_no_outage(broken: Broken) -> None:
 
 async def test_a_flapping_provider_closes_nothing_and_moves_no_time(broken: Broken) -> None:
     stage = broken.stage
-    broken.network.broken[REFUND_ETH] = RejectedError("no funds")
-    await stage.queue_payout(broken.copy, **SOL_TO_ETH)
-    await broken.copy.pay_out("ETH")
+    await broken.queue_a_payout_without_funds()
     before = await stage.column(NEXT_ATTEMPTS)
 
     for _ in range(20):
@@ -152,16 +158,15 @@ async def test_the_wait_for_a_retry_goes_on_after_an_outage_where_it_stopped(
     broken: Broken, break_down: Callable[[InterferingNetwork], None]
 ) -> None:
     stage, network, copy = broken.stage, broken.network, broken.copy
-    network.broken[REFUND_ETH] = RejectedError("no funds")
-    swap = await stage.queue_payout(copy, **SOL_TO_ETH)
-    await let_time_pass(stage, copy, 2 * MINUTE)
-    assert await stage.column(NEXT_ATTEMPTS) == ["23 12:16:00"]
+    swap = await broken.queue_a_payout_without_funds()
+    await let_time_pass(stage, copy, MINUTE)
+    assert await stage.column(NEXT_ATTEMPTS) == ["23 12:15:00"]
 
     stage.clock.advance(4 * MINUTE)
     await broken.close(break_down)
     await broken.read_for(5 * HOUR, step=600)
     await broken.reopen()
-    assert await stage.column(NEXT_ATTEMPTS) == ["23 17:17:00"]
+    assert await stage.column(NEXT_ATTEMPTS) == ["23 17:16:00"]
 
     network.broken.clear()
     await let_time_pass(stage, copy, 5 * MINUTE)
@@ -174,10 +179,8 @@ async def test_the_wait_for_a_retry_goes_on_after_an_outage_where_it_stopped(
 
 async def test_an_outage_moves_neither_a_retry_that_was_due_before_it_nor_one_of_another_network(broken: Broken) -> None:
     stage = broken.stage
-    broken.network.broken[REFUND_ETH] = RejectedError("no funds")
-    await stage.queue_payout(broken.copy, **SOL_TO_ETH)
+    await broken.queue_a_payout_without_funds()
     await stage.queue_payout(broken.copy)
-    await broken.copy.pay_out("ETH")
 
     async with session(stage.database_url) as owner:
         await owner.execute("UPDATE payments SET status = 'retry_wait', attempts = 3, next_attempt_at = $1 WHERE asset = 'SOL'", stage.clock.now)
@@ -278,9 +281,7 @@ async def test_one_copy_that_cannot_reach_the_provider_closes_nothing(broken: Br
 
 async def test_two_copies_that_see_the_end_of_an_outage_move_a_retry_once(broken: Broken) -> None:
     stage, other = broken.stage, InterferingNetwork(broken.stage.networks["ETH"])
-    broken.network.broken[REFUND_ETH] = RejectedError("no funds")
-    await stage.queue_payout(broken.copy, **SOL_TO_ETH)
-    await broken.copy.pay_out("ETH")
+    await broken.queue_a_payout_without_funds()
     await broken.close()
     recover(broken.network)
     broken.network.after["find_deposits"] = other.after["find_deposits"] = meeting(2)
@@ -293,9 +294,7 @@ async def test_two_copies_that_see_the_end_of_an_outage_move_a_retry_once(broken
 
 async def test_a_crash_at_the_end_of_an_outage_saves_neither_the_end_nor_the_new_time(broken: Broken) -> None:
     stage = broken.stage
-    broken.network.broken[REFUND_ETH] = RejectedError("no funds")
-    await stage.queue_payout(broken.copy, **SOL_TO_ETH)
-    await broken.copy.pay_out("ETH")
+    await broken.queue_a_payout_without_funds()
     await broken.close()
     recover(broken.network)
 
@@ -323,13 +322,19 @@ async def test_an_outage_from_before_a_restart_lasts_until_the_first_good_read(b
         assert (await create(restarted)).status_code == 201
 
 
-async def test_an_outage_at_the_start_closes_only_that_network_and_ends_by_itself(database_url: str) -> None:
+@asynccontextmanager
+async def started_without_ethereum(database_url: str, outage_seconds: float) -> AsyncGenerator[tuple[InterferingNetwork, AsyncClient]]:
     world = outside_world()
     network = InterferingNetwork(world.networks["ETH"])
     network.before["check_testnet"] = provider_down
-    config = Config(database_url="", network_loop_seconds=0.02, outage_seconds=0.2)
+    config = Config(database_url="", network_loop_seconds=0.02, outage_seconds=outage_seconds)
 
     async with swapping(database_url, replace(world, networks={**world.networks, "ETH": network}), config) as client:
+        yield network, client
+
+
+async def test_an_outage_at_the_start_closes_only_that_network_and_ends_by_itself(database_url: str) -> None:
+    async with started_without_ethereum(database_url, outage_seconds=0.2) as (network, client):
 
         async def is_told(asset: str | None) -> bool:
             return await down_network(client, ETH_TO_SOL) == asset
@@ -344,12 +349,7 @@ async def test_an_outage_at_the_start_closes_only_that_network_and_ends_by_itsel
 
 
 async def test_a_network_is_asked_again_also_when_its_silence_cannot_be_saved(database_url: str) -> None:
-    world = outside_world()
-    network = InterferingNetwork(world.networks["ETH"])
-    network.before["check_testnet"] = provider_down
-    config = Config(database_url="", network_loop_seconds=0.02)
-
-    async with swapping(database_url, replace(world, networks={"ETH": network}), config), session(database_url) as owner:
+    async with started_without_ethereum(database_url, LONG_ENOUGH) as (network, _), session(database_url) as owner:
         await owner.execute("ALTER TABLE chain_state RENAME COLUMN silent_since TO gone")
         asked = len(network.calls)
         await eventually(lambda: asyncio.sleep(0, len(network.calls) > asked + 3))

@@ -209,6 +209,15 @@ function down(asset: string | null, shortage: unknown = null) {
   return { ...quoteBody("0.0053", "0.127943"), ...Object.fromEntries([["down_network", asset]]), shortage };
 }
 
+async function askedDuringAnOutage(shortage: unknown = null): Promise<OrderPage> {
+  const order = await orderPage("en-US");
+
+  await order.type("0.01");
+  await order.answer(await order.question(), down("ETH", shortage));
+
+  return order;
+}
+
 describe("swap order during an outage", () => {
   useFakeClock();
 
@@ -231,19 +240,14 @@ describe("swap order during an outage", () => {
   });
 
   it("names the network rather than a shortage that nobody can use", async () => {
-    const order = await orderPage("en-US");
-
-    await order.type("0.01");
-    await order.answer(await order.question(), down("ETH", { asset: "SOL", maximum: null }));
+    const order = await askedDuringAnOutage({ asset: "SOL", maximum: null });
 
     expect(order.message()).toBe("The Ethereum network is temporarily down. Choose another pair.");
   });
 
   it("forgets what it knew about another pair", async () => {
-    const order = await orderPage("en-US");
+    const order = await askedDuringAnOutage();
 
-    await order.type("0.01");
-    await order.answer(await order.question(), down("ETH"));
     await order.choose(order.deposit, "SOL");
 
     expect(order.message()).toBe("");

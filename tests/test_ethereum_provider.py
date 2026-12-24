@@ -40,6 +40,10 @@ def block(age_seconds: float = 0) -> dict[str, object]:
     return {"hash": "0x1", "parentHash": "0x1", "timestamp": hex(int(time.time() - age_seconds)), "transactions": []}
 
 
+def up_to_block_95(age_seconds: float = 0) -> Callable[[str, object], object]:
+    return lambda number, _with_transactions: SILENCE if int(number, 16) > 95 else block(age_seconds)
+
+
 ANSWERS: dict[str, object] = {
     "eth_blockNumber": "0x64",
     "eth_getBalance": "0xde0b6b3a7640000",
@@ -322,13 +326,17 @@ async def test_the_estimate_comes_from_the_block_of_the_balance(provider: Script
     assert [question[1:] for method, question in provider.questions if method == "eth_estimateGas"] == [[balance_block]]
 
 
-async def test_a_node_from_before_the_last_confirmed_deposit_refuses_no_refund_of_it(provider: ScriptedProvider, network: EthereumNetwork) -> None:
-    provider.answers |= {"eth_getTransactionReceipt": {**receipt_of("0x7"), "blockNumber": "0x5f"}, "eth_getBalance": "0x0"}
-    assert (await network.deposit_state(Deposit(SOMEBODY, "0x7", AMOUNT))).kind is TxKind.CONFIRMED
-    provider.answers["eth_blockNumber"] = "0x5e"
+async def assert_too_old_to_sign(provider: ScriptedProvider, network: EthereumNetwork, newest_block: str) -> None:
+    provider.answers["eth_blockNumber"] = newest_block
 
     with pytest.raises(ProviderUnavailableError, match="behind"):
         await network.sign(Transfer(1, NEW_ADDRESS, AMOUNT))
+
+
+async def test_a_node_from_before_the_last_confirmed_deposit_refuses_no_refund_of_it(provider: ScriptedProvider, network: EthereumNetwork) -> None:
+    provider.answers |= {"eth_getTransactionReceipt": {**receipt_of("0x7"), "blockNumber": "0x5f"}, "eth_getBalance": "0x0"}
+    assert (await network.deposit_state(Deposit(SOMEBODY, "0x7", AMOUNT))).kind is TxKind.CONFIRMED
+    await assert_too_old_to_sign(provider, network, "0x5e")
 
     provider.answers["eth_blockNumber"] = "0x5f"
 
@@ -343,10 +351,7 @@ async def test_an_older_deposit_confirmed_later_does_not_let_a_node_from_before_
         provider.answers["eth_getTransactionReceipt"] = {**receipt_of("0x7"), "blockNumber": block_number}
         assert (await network.deposit_state(Deposit(SOMEBODY, "0x7", AMOUNT))).kind is TxKind.CONFIRMED
 
-    provider.answers["eth_blockNumber"] = "0x5e"
-
-    with pytest.raises(ProviderUnavailableError, match="behind"):
-        await network.sign(Transfer(1, NEW_ADDRESS, AMOUNT))
+    await assert_too_old_to_sign(provider, network, "0x5e")
 
 
 async def test_a_receiver_that_makes_the_estimate_too_slow_is_refused_in_time(provider: ScriptedProvider) -> None:
@@ -393,11 +398,7 @@ async def test_a_node_that_stands_still_ends_no_read_also_after_a_restart(provid
 
 async def test_old_blocks_read_after_a_break_do_not_mean_that_the_node_stands_still(provider: ScriptedProvider) -> None:
     network = ethereum_network(config_on(provider, seconds=3))
-
-    def up_to_block_95(number: str, _with_transactions: object) -> object:
-        return SILENCE if int(number, 16) > 95 else block(NEWEST_BLOCK_SECONDS + 60)
-
-    provider.answers["eth_getBlockByNumber"] = up_to_block_95
+    provider.answers["eth_getBlockByNumber"] = up_to_block_95(NEWEST_BLOCK_SECONDS + 60)
     reading = await network.find_deposits([SOMEBODY], None)
     await network.close()
 
@@ -430,11 +431,7 @@ async def test_a_newest_block_of_unknown_age_ends_no_read_until_the_next_one(pro
 
 async def test_a_read_that_runs_out_of_time_keeps_the_blocks_it_has(provider: ScriptedProvider) -> None:
     network = ethereum_network(config_on(provider, seconds=3))
-
-    def up_to_block_95(number: str, _with_transactions: object) -> object:
-        return SILENCE if int(number, 16) > 95 else block()
-
-    provider.answers["eth_getBlockByNumber"] = up_to_block_95
+    provider.answers["eth_getBlockByNumber"] = up_to_block_95()
     reading = await network.find_deposits([SOMEBODY], "90:")
 
     assert (reading.cursor.split(":")[0], reading.is_complete) == ("95", False)
