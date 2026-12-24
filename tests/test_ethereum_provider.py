@@ -1,4 +1,6 @@
+import asyncio
 import logging
+import traceback
 from collections import Counter
 from dataclasses import replace
 from decimal import Decimal
@@ -90,10 +92,7 @@ async def test_an_outage_is_told_apart_from_a_refusal_and_shows_no_secret(
     with caplog.at_level(logging.DEBUG):
         await network.close()
 
-    error = caught.value
-    told = f"{error!r} {error.__cause__!r} {caplog.text}"
-    assert error.__cause__ is None
-    assert error.__suppress_context__
+    told = "".join([*traceback.format_exception(caught.value), caplog.text])
     assert API_KEY not in told
     assert not WORDS & set(told.split())
 
@@ -105,7 +104,7 @@ async def test_a_provider_that_is_not_there_is_unavailable(provider: ScriptedPro
     with pytest.raises(ProviderUnavailableError) as caught:
         await network.check_testnet()
 
-    assert API_KEY not in repr(caught.value)
+    assert API_KEY not in "".join(traceback.format_exception(caught.value))
     await network.close()
 
 
@@ -165,12 +164,31 @@ async def test_another_chain_is_a_wrong_network(provider: ScriptedProvider, netw
         await network.check_testnet()
 
 
-def test_a_seed_that_is_no_seed_is_named_and_not_shown() -> None:
-    with pytest.raises(ValueError, match="PAYOUT_SEED") as caught:
-        EthereumKeys("PAYOUT_SEED", "legal winner thank")
+async def test_calls_that_were_given_up_do_not_stop_the_later_ones(provider: ScriptedProvider) -> None:
+    network = network_on(provider, seconds=2)
 
-    assert not WORDS & set(repr(caught.value).replace("'", " ").split())
-    assert caught.value.__suppress_context__
+    for steps in range(40):
+        calls = [asyncio.create_task(network.check_testnet()) for _ in range(5)]
+
+        for _ in range(steps % 8):
+            await asyncio.sleep(0)
+
+        for call in calls:
+            call.cancel()
+
+        await asyncio.gather(*calls, return_exceptions=True)
+
+    await network.check_testnet()
+    await network.close()
+
+
+def test_a_seed_that_is_no_seed_is_named_and_not_shown() -> None:
+    words = " ".join(PAYOUT_SEED.split()[-3:])
+
+    with pytest.raises(ValueError, match="PAYOUT_SEED") as caught:
+        EthereumKeys("PAYOUT_SEED", words)
+
+    assert not WORDS & set("".join(traceback.format_exception(caught.value)).replace("'", " ").split())
 
 
 def test_a_call_gives_up_before_the_loop_does() -> None:

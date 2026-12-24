@@ -57,7 +57,9 @@ class EthereumNetwork:
         return from_wei(await self._provider.in_time(self._settled_balance(address)))
 
     async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> tuple[list[Deposit], Cursor]:
-        return await self._deposits.read(addresses, cursor)
+        reading = await self._deposits.read(addresses, cursor)
+
+        return reading.deposits, reading.cursor
 
     async def deposit_state(self, deposit: Deposit) -> TxState:
         return await self._provider.in_time(self._known_state(deposit.tx_hash))

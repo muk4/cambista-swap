@@ -11,7 +11,8 @@ from serving import health
 from swapping import REFUND_ETH
 
 from cambista.chains.base import RejectedError, SignedTx, Transfer, TxKind, WrongNetworkError
-from cambista.chains.eth.replacement import Replacement
+from cambista.chains.eth.keys import EthereumKeys
+from cambista.chains.eth.replacement import EthereumReplacement, Replacement
 from cambista.main import replace_stuck_ethereum
 from cambista.tools import unstick
 
@@ -40,7 +41,9 @@ def network(networks: dict[str, ControlledNetwork]) -> LocalEthereum:
 
 
 async def unstuck(network: LocalEthereum, transaction: str, deposit_index: int | None = None) -> Replacement:
-    return await replace_stuck_ethereum(KEYS, transaction, deposit_index, replace(SETTINGS, provider_url=network.anvil.url))
+    keys = EthereumKeys("PAYOUT_SEED", PAYOUT_SEED) if deposit_index is None else EthereumKeys("DEPOSIT_SEED", DEPOSIT_SEED)
+
+    return await EthereumReplacement(network.provider, keys, SETTINGS).send(transaction, deposit_index or 0)
 
 
 async def send(network: LocalEthereum, transfer: Transfer) -> SignedTx:

@@ -10,11 +10,11 @@ from hexbytes import HexBytes
 from local_ethereum import DEPOSIT_SEED, PLAIN_TRANSFER_GAS, SETTINGS, SOMEBODY, LocalEthereum
 
 from cambista.chains.base import AmountBelowFeeError, Deposit, ProviderUnavailableError, RejectedError, Transfer, TxKind, TxState, WrongNetworkError
+from cambista.chains.eth.blocks import EthereumBlocks
+from cambista.chains.eth.deposit_reader import DepositReader, Reading
 from cambista.chains.eth.wei import to_wei
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
-
     from controlled_network import ControlledNetwork
 
     from cambista.chains.base import Cursor, SignedTx
@@ -38,15 +38,6 @@ def network(networks: dict[str, ControlledNetwork]) -> LocalEthereum:
     return ethereum
 
 
-@pytest.fixture
-async def impatient(network: LocalEthereum) -> AsyncIterator[LocalEthereum]:
-    impatient = LocalEthereum(network.anvil.url, replace(SETTINGS, call_seconds=1))
-
-    yield impatient
-
-    await impatient.close()
-
-
 def content(tx: SignedTx) -> dict[str, int]:
     return TypedTransaction.from_bytes(HexBytes(tx.raw_tx)).as_dict()
 
@@ -58,17 +49,22 @@ async def send(network: LocalEthereum, transfer: Transfer) -> SignedTx:
     return tx
 
 
-async def read_all(network: LocalEthereum, addresses: list[str], cursor: Cursor | None) -> tuple[list[Deposit], Cursor, int]:
+def reader(network: LocalEthereum, call_seconds: float = SETTINGS.call_seconds) -> DepositReader:
+    blocks = EthereumBlocks(network.provider, SETTINGS.confirmations)
+
+    return DepositReader(network.provider, blocks, replace(SETTINGS, call_seconds=call_seconds))
+
+
+async def read_all(reader: DepositReader, addresses: list[str], cursor: Cursor | None) -> tuple[list[Deposit], Cursor, int]:
     found: list[Deposit] = []
 
     for reads in range(1, 1000):
-        deposits, reached = await network.find_deposits(addresses, cursor)
-        found += deposits
+        reading = await reader.read(addresses, cursor)
+        found += reading.deposits
+        cursor = reading.cursor
 
-        if reached == cursor:
-            return found, reached, reads
-
-        cursor = reached
+        if reading.is_complete:
+            return found, cursor, reads
 
     pytest.fail("The reads never reached the newest block")
 
@@ -150,7 +146,7 @@ async def test_a_first_read_goes_a_hundred_blocks_back(network: LocalEthereum) -
     assert [deposit.tx_hash for deposit in found] == [recent]
 
 
-async def test_a_long_read_continues_where_it_ran_out_of_time_and_loses_nothing(network: LocalEthereum, impatient: LocalEthereum) -> None:
+async def test_a_long_read_continues_where_it_ran_out_of_time_and_loses_nothing(network: LocalEthereum) -> None:
     address = network.deposit_address(1)
     _, cursor = await network.find_deposits([address], None)
     paid: list[str] = []
@@ -159,10 +155,11 @@ async def test_a_long_read_continues_where_it_ran_out_of_time_and_loses_nothing(
         paid.append(network.pay(address, AMOUNT))
         network.mine(500)
 
-    found, _, reads = await read_all(impatient, [address], cursor)
+    found, cursor, reads = await read_all(reader(network, call_seconds=0.5), [address], cursor)
 
     assert [deposit.tx_hash for deposit in found] == paid
     assert reads > 2, "One read was enough, so nothing was continued"
+    assert cursor.startswith("5000:")
 
 
 async def test_a_deposit_moved_by_a_reorganisation_is_found_again(network: LocalEthereum) -> None:
@@ -181,7 +178,7 @@ async def test_a_deposit_moved_by_a_reorganisation_is_found_again(network: Local
 
     network.anvil.ask("eth_sendRawTransaction", raw_tx)
     network.mine()
-    found, _, _ = await read_all(network, [address], cursor)
+    found, _, _ = await read_all(reader(network), [address], cursor)
 
     assert [deposit.tx_hash for deposit in found] == [lost]
     assert await network.deposit_state(found[0]) == TxState(TxKind.PENDING, 1)
@@ -202,7 +199,7 @@ async def test_a_node_that_is_behind_takes_no_deposit_away(network: LocalEthereu
     assert [deposit.tx_hash for deposit in found] == [tx_hash]
 
     network.provider.outdated_head = 5
-    assert await network.find_deposits([address], cursor) == ([], cursor)
+    assert await reader(network).read([address], cursor) == Reading([], cursor, is_complete=False)
 
 
 async def test_a_transaction_is_dead_only_when_another_one_with_its_nonce_has_6_confirmations(network: LocalEthereum) -> None:

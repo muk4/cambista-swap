@@ -14,8 +14,6 @@ if TYPE_CHECKING:
     from cambista.chains.eth.provider import EthereumProvider
     from cambista.config import EthereumConfig
 
-REVERTED = 3
-
 
 @dataclass(frozen=True)
 class Fee:
@@ -49,10 +47,7 @@ class EthereumSigner:
         try:
             gas = int(str(await self._provider.ask("eth_estimateGas", call)), 16)
         except ProviderRefusalError as error:
-            if error.code != REVERTED:
-                raise
-
-            message = f"{to_address} does not accept transfers"
+            message = f"{to_address} cannot take the transfer: {error}"
             raise RejectedError(message) from None
 
         if gas > self._config.most_gas:

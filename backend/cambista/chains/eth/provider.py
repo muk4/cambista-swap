@@ -35,6 +35,7 @@ class EthereumProvider:
         logging.getLogger("web3").setLevel(logging.WARNING)
         self._secret = urlsplit(url).path.strip("/").rpartition("/")[2]
         self._timeout_seconds = timeout_seconds
+        self._open: set[asyncio.Task[RPCResponse | ProviderUnavailableError | ProviderRefusalError]] = set()
         self._http = AsyncHTTPProvider(url, {"timeout": ClientTimeout(total=timeout_seconds)}, exception_retry_configuration=None)
 
     async def in_time[Answer](self, call: Awaitable[Answer]) -> Answer:
@@ -83,6 +84,9 @@ class EthereumProvider:
             raise WrongNetworkError(message)
 
     async def close(self) -> None:
+        for exchange in self._open:
+            exchange.cancel()
+
         await self._http.disconnect()
 
     async def _read(self, method: str, question: tuple[object, ...]) -> Any:  # noqa: ANN401 - the answer of a provider can be anything
@@ -98,14 +102,23 @@ class EthereumProvider:
         return str(said).replace(self._secret, "...") if self._secret else str(said)
 
     async def _post(self, method: str, question: tuple[object, ...]) -> RPCResponse:
+        exchange = asyncio.create_task(self._exchange(method, question))
+        self._open.add(exchange)
+        exchange.add_done_callback(self._open.discard)
+        answer = await asyncio.shield(exchange)
+
+        if isinstance(answer, Exception):
+            raise answer
+
+        return answer
+
+    async def _exchange(self, method: str, question: tuple[object, ...]) -> RPCResponse | ProviderUnavailableError | ProviderRefusalError:
         try:
             return await self._http.make_request(RPCEndpoint(method), list(question))
         except ClientResponseError as error:
             if error.status == BAD_REQUEST:
-                raise ProviderRefusalError(method, error.status, "bad request") from None
+                return ProviderRefusalError(method, error.status, "bad request")
 
-            message = f"{method} failed with status {error.status}"
-            raise ProviderUnavailableError(message) from None
+            return ProviderUnavailableError(f"{method} failed with status {error.status}")
         except (ClientError, OSError, ValueError, Web3Exception) as error:
-            message = f"{method} failed: {type(error).__name__}"
-            raise ProviderUnavailableError(message) from None
+            return ProviderUnavailableError(f"{method} failed: {type(error).__name__}")

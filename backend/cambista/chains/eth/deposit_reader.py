@@ -17,6 +17,13 @@ SUCCESS = "0x1"
 UNKNOWN_HASH = ""
 
 
+@dataclass(frozen=True)
+class Reading:
+    deposits: list[Deposit]
+    cursor: Cursor
+    is_complete: bool
+
+
 @dataclass
 class _Progress:
     number: int
@@ -34,8 +41,9 @@ class DepositReader:
         self._blocks = blocks
         self._config = config
 
-    async def read(self, addresses: Collection[str], cursor: Cursor | None) -> tuple[list[Deposit], Cursor]:
+    async def read(self, addresses: Collection[str], cursor: Cursor | None) -> Reading:
         progress: _Progress | None = None
+        head = 0
         watched = {address.lower(): address for address in addresses}
 
         try:
@@ -50,7 +58,7 @@ class DepositReader:
                 message = f"No block was read: {str(error) or 'the provider did not answer in time'}"
                 raise ProviderUnavailableError(message) from None
 
-        return progress.found, progress.cursor
+        return Reading(progress.found, progress.cursor, is_complete=progress.number == head)
 
     def _start(self, cursor: Cursor | None, head: int) -> _Progress:
         if cursor is None:
