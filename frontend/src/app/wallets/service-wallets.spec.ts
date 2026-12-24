@@ -1,3 +1,4 @@
+import type { TestRequest } from "@angular/common/http/testing";
 import { describe, expect, it } from "vitest";
 import { fakeClipboard } from "../../testing/clipboard";
 import { openExplanation } from "../../testing/explanation-page";
@@ -8,17 +9,33 @@ const ethAddress = "0x9F2c4bA8e61d0D4f2C7a5B3e1F8c9D0a1B2c41Bd";
 const solAddress = "5Hq8sJ3kLm9NpQr2sTuVwXyZ4aBcDeFgHjKmNpQtR2n";
 const testAddress = "0x50214bA8e61d0D4f2C7a5B3e1F8c9D0a1B2c61fc";
 
+function wallet(asset: string, isTest: boolean, address: string, amounts: (string | null)[], isLow: boolean) {
+  const [balance, valueUsd, free] = amounts;
+
+  return {
+    asset,
+    address,
+    balance,
+    free,
+    ...Object.fromEntries([
+      ["is_test", isTest],
+      ["value_usd", valueUsd],
+      ["is_low", isLow],
+    ]),
+  };
+}
+
 const wallets = [
-  { asset: "ETH", is_test: false, address: ethAddress, balance: "0.25", value_usd: "930", free: "0.2", is_low: false },
-  { asset: "SOL", is_test: false, address: solAddress, balance: "0.52", value_usd: "80", free: "0.468", is_low: true },
-  { asset: "ETH", is_test: true, address: testAddress, balance: "0.030000000000000000", value_usd: "110", free: null, is_low: false },
+  wallet("ETH", false, ethAddress, ["0.25", "930", "0.2"], false),
+  wallet("SOL", false, solAddress, ["0.52", "80", "0.468"], true),
+  wallet("ETH", true, testAddress, ["0.030000000000000000", "110", null], false),
 ];
 
 async function openAbout(language: string) {
   const page = await openExplanation(language, "/about");
-  const [request] = page.requests();
+  const [request] = page.requests() as [TestRequest];
 
-  return { page, request: request! };
+  return { page, request };
 }
 
 async function answered(language: string) {
@@ -67,6 +84,10 @@ describe("Service wallets on About", () => {
     expect(page.text("app-service-wallets [role=alert]")).toBe(message);
     expect(page.texts("app-service-wallets li")).toEqual([]);
   });
+});
+
+describe("Each service wallet on About", () => {
+  useFakeClock();
 
   it.each([
     [

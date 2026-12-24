@@ -226,6 +226,7 @@ async def local_ethereum(url: str, settings: EthereumConfig = SETTINGS) -> Async
     network = LocalEthereum(url, settings)
     network.anvil.ask("anvil_reset")
     network.funds = MEMORY_WALLET_FUNDS
+    network.anvil.ask("anvil_setBalance", network.deposit_address(0), hex(to_wei(MEMORY_WALLET_FUNDS)))
     network.mine()
 
     try:

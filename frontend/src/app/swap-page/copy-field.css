@@ -34,15 +34,6 @@ svg {
   margin: 0;
 }
 
-:host(.reserved) .outcome {
-  min-height: 1.25rem;
-  margin-top: 0.5rem;
-}
-
-:host(.reserved) .outcome:last-child {
-  margin-bottom: -1.75rem;
-}
-
 :host(.inline) .row {
   flex-wrap: wrap;
   justify-content: flex-start;
@@ -58,6 +49,15 @@ svg {
 
 :host(.inline) .outcome {
   text-align: left;
+}
+
+:host(.reserved) .outcome {
+  min-height: 1.25rem;
+  margin-top: 0.5rem;
+}
+
+:host(.reserved) .outcome:last-child {
+  margin-bottom: -1.75rem;
 }
 
 textarea {

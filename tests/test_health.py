@@ -10,9 +10,8 @@ from serving import health, serving, wait_until_healthy
 from cambista.config import Config
 from cambista.db.database import MIGRATIONS_DIRECTORY, Database
 from cambista.main import utc_now
+from cambista.services import health_journal, loop_watch
 from cambista.services.health import Health, Monitored
-from cambista.services.health_journal import HealthJournal
-from cambista.services.loop_watch import LoopWatch
 from cambista.services.migrations import Migrations
 from cambista.services.wallets import Wallets
 
@@ -141,9 +140,9 @@ async def test_health_gives_up_the_question_it_no_longer_waits_for() -> None:
 
     config = Config(database_url=UNREACHABLE_URL, health_timeout_seconds=0.1)
     wallets = Wallets(config, {}, utc_now)
-    journal = HealthJournal(database, config, utc_now)
+    journal = health_journal.HealthJournal(database, config, utc_now)
     health_of_a_hanging_database = Health(
-        database, migrations, config, Monitored(wallets, journal, LoopWatch(journal, 1), utc_now, lambda _asset: True)
+        database, migrations, config, Monitored(wallets, journal, loop_watch.LoopWatch(journal, 1), utc_now, lambda _asset: True)
     )
 
     assert not (await health_of_a_hanging_database.report()).is_database_up
