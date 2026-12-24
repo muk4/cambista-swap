@@ -4,6 +4,7 @@ export const en = {
   languageSwitch: "Language",
   testNetwork: { lead: "", word: "Test", rest: " network: coins have no value" },
   serverStarting: "The server is starting, this can take up to a minute.",
+  navigation: { menu: "Menu", swap: "Swap", howItWorks: "How it works", about: "About" },
   tooManyAttempts: "Too many attempts. Try again in a minute.",
   swapForm: {
     title: "New swap",
@@ -22,6 +23,7 @@ export const en = {
     refundAddress: (network: string): string => `Refund address, ${network}`,
     refundHint: "We will send your funds back here if something goes wrong.",
     confirmNetwork: (network: string): string => `My wallet is on the ${network} test network`,
+    howToSet: "How to set it up?",
     missingAddress: { payout: "Enter the payout address.", refund: "Enter the refund address." },
     invalidAddress: (chain: string): string => `Incomplete or invalid ${chain} address.`,
     confirmationMissing: "Confirm your wallet network.",
@@ -76,6 +78,57 @@ export const en = {
     refundSent: "Refund sent",
     refundConfirmed: (progress: string): string => `Refund confirmed (${progress})`,
     belowFee: "The deposit is smaller than the refund fee, we cannot send it back",
+  },
+  howItWorks: {
+    title: "How it works",
+    steps: [
+      "You pick the coins and enter two addresses: one for the payout and one for a possible refund.",
+      "You send test coins to the address of the swap.",
+      "The network confirms the deposit. It takes from under a minute to a few minutes.",
+      "The exchanged coins arrive at your payout address.",
+    ],
+    refunds: {
+      title: "When something goes wrong",
+      text: "A wrong amount or a deposit after the deadline goes back to the refund address, minus the network fee.",
+    },
+    setup: {
+      title: "Set your wallet to a test network",
+      wallets: [
+        {
+          coins: "ETH and SOL",
+          name: "Phantom wallet",
+          steps: [
+            "Select your profile avatar in the upper left, open Settings, then Developer Settings.",
+            "Turn on Testnet Mode.",
+            "For Solana choose Solana Devnet, for Ethereum choose Sepolia.",
+            "Copy your address.",
+          ],
+        },
+        {
+          coins: "ETH",
+          name: "MetaMask wallet",
+          steps: [
+            "In the browser extension, open the menu in the top right corner and select Networks.",
+            "At the bottom of the list, turn on Show test networks.",
+            "Select Sepolia.",
+            "Copy your address.",
+          ],
+        },
+      ],
+      coins: {
+        lead: "Free test coins: ",
+        sepolia: "Sepolia ETH faucets on ethereum.org",
+        between: ", devnet SOL from the ",
+        solana: "Solana Faucet",
+      },
+      warning: "We will never ask for your wallet key or recovery words.",
+    },
+  },
+  about: {
+    title: "About",
+    description:
+      "Cambista Swap is a demo of crypto swaps. The transactions are real and you can see them in explorers, but the networks are test networks and the coins are worth nothing.",
+    code: "Code on GitHub",
   },
 };
 

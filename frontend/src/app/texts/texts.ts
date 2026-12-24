@@ -6,6 +6,25 @@ import { pl } from "./pl";
 export type Language = "pl" | "en";
 
 const dictionaries: Record<Language, Dictionary> = { pl, en };
+const storageKey = "language";
+
+function rememberedLanguage(): Language | null {
+  try {
+    const stored = localStorage.getItem(storageKey);
+
+    return stored === "pl" || stored === "en" ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+function remember(language: Language): void {
+  try {
+    localStorage.setItem(storageKey, language);
+  } catch {
+    return;
+  }
+}
 
 @Injectable({ providedIn: "root" })
 export class Texts {
@@ -16,10 +35,15 @@ export class Texts {
   readonly current = computed(() => dictionaries[this.chosen()]);
 
   constructor() {
-    this.use(navigator.language.toLowerCase().startsWith("pl") ? "pl" : "en");
+    this.show(rememberedLanguage() ?? (navigator.language.toLowerCase().startsWith("pl") ? "pl" : "en"));
   }
 
   use(language: Language): void {
+    this.show(language);
+    remember(language);
+  }
+
+  private show(language: Language): void {
     this.chosen.set(language);
     this.document.documentElement.lang = language;
   }

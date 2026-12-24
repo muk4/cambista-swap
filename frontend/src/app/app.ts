@@ -7,9 +7,9 @@ import { TestNetworkBar } from "./test-network-bar/test-network-bar";
   selector: "app-root",
   imports: [Header, RouterOutlet, TestNetworkBar],
   template: `
-    <app-header />
+    <app-header (pageChosen)="content.focus({ preventScroll: true })" />
     <app-test-network-bar />
-    <main>
+    <main #content tabindex="-1">
       <router-outlet />
     </main>
   `,
@@ -19,6 +19,10 @@ import { TestNetworkBar } from "./test-network-bar/test-network-bar";
       margin: 0 auto;
       padding: 2.5rem 1.25rem;
       box-sizing: content-box;
+    }
+
+    main:focus {
+      outline: none;
     }
   `,
 })

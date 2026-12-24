@@ -1,0 +1,10 @@
+a {
+  margin-top: 2rem;
+}
+
+@media (max-width: 30rem) {
+  a {
+    display: block;
+    text-align: center;
+  }
+}

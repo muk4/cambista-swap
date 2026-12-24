@@ -14,4 +14,7 @@ export const config = {
   turnstileTimeoutMs: 30_000,
   turnstileSiteKey: TURNSTILE_SITE_KEY,
   turnstileScriptUrl: "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit",
+  repositoryUrl: "https://github.com/muk4/cambista-swap",
+  sepoliaFaucetsUrl: "https://ethereum.org/developers/docs/networks/#sepolia",
+  solanaFaucetUrl: "https://faucet.solana.com/",
 };

@@ -1,0 +1,78 @@
+h2 {
+  margin: 2.5rem 0 1rem;
+  font-size: 1.25rem;
+}
+
+ol {
+  margin: 0;
+  padding-left: 1.75rem;
+  line-height: 1.5;
+}
+
+li + li {
+  margin-top: 0.625rem;
+}
+
+details {
+  border-top: 1px solid var(--line);
+}
+
+details:last-of-type {
+  border-bottom: 1px solid var(--line);
+}
+
+summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.9375rem 0;
+  color: var(--muted-ink);
+  line-height: 1.5;
+  list-style: none;
+  cursor: pointer;
+}
+
+summary::-webkit-details-marker {
+  display: none;
+}
+
+summary::after {
+  flex: none;
+  width: 0.4375rem;
+  height: 0.4375rem;
+  margin-right: 0.25rem;
+  border-right: 2px solid var(--faint-ink);
+  border-bottom: 2px solid var(--faint-ink);
+  content: "";
+  transform: rotate(45deg);
+}
+
+details[open] summary::after {
+  transform: rotate(-135deg);
+}
+
+summary:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+summary strong {
+  color: var(--ink);
+}
+
+details ol {
+  padding-bottom: 1.25rem;
+}
+
+.coins {
+  margin-top: 1.5rem;
+  font-size: 0.9375rem;
+}
+
+.warning {
+  margin-top: 1rem;
+  color: var(--caution);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}

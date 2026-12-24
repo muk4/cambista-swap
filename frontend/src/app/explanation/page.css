@@ -1,0 +1,15 @@
+:host {
+  display: block;
+}
+
+h1 {
+  margin: 0 0 2rem;
+  font-size: 1.875rem;
+}
+
+p {
+  max-width: 35rem;
+  margin: 0;
+  color: var(--body-ink);
+  line-height: 1.5625;
+}
