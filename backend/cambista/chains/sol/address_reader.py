@@ -62,9 +62,7 @@ class AddressReader:
         return self.progress.small_transfers >= self._config.small_transfers
 
     def _is_still(self, lamports: int) -> bool:
-        known = self.progress.reached.lamports
-
-        return known != UNKNOWN and abs(lamports - known) < (self._large if self._is_flooded else 1)
+        return abs(lamports - self.progress.reached.lamports) < (self._large if self._is_flooded else 1)
 
     def _is_new(self, entry: Entry) -> bool:
         reached = self.progress.reached
@@ -120,8 +118,7 @@ class AddressReader:
         elif len(part) == 1:
             self._take(goal, await self._history.effect(goal.signature))
         else:
-            middle = 0 if self.progress.reached.lamports == UNKNOWN else len(part) // 2 - 1
-            self._put_ahead(await self._mark(part[middle]))
+            self._put_ahead(await self._mark(part[len(part) // 2 - 1]))
 
     async def _go_down(self, entries: list[Entry], *, is_last: bool) -> None:
         new = [*takewhile(self._is_new, entries)]

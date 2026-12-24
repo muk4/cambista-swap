@@ -11,6 +11,7 @@ import pytest
 from local_ethereum import DEPOSIT_SEED, PAYOUT_SEED
 from provider_calls import every_call
 from scripted_provider import API_KEY, DEVNET_GENESIS_HASH, SILENCE, Failure, ScriptedProvider, config_on, in_turn, scripted_provider
+from scripted_reader import started_reader
 from solders.message import Message
 from solders.transaction import Transaction
 from swapping import PAYOUT_SOL
@@ -27,10 +28,7 @@ from cambista.chains.base import (
     TxState,
     WrongNetworkError,
 )
-from cambista.chains.sol.deposit_reader import DepositReader
-from cambista.chains.sol.history import SolanaHistory
 from cambista.chains.sol.keys import SolanaKeys
-from cambista.chains.sol.outgoing_money import OutgoingMoney
 from cambista.chains.sol.provider import SolanaProvider
 from cambista.chains.sol.saved_progress import SavedProgress
 from cambista.config import SOLANA
@@ -39,6 +37,7 @@ from cambista.main import solana_network
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
 
+    from cambista.chains.sol.deposit_reader import DepositReader
     from cambista.chains.sol.network import SolanaNetwork
 
 pytestmark = pytest.mark.anyio
@@ -53,6 +52,7 @@ OTHER_SIGNATURE = str(SIGNER.sign_message(b"other"))
 SENDER = SolanaKeys("PAYOUT_SEED", PAYOUT_SEED).address(0)
 DEPOSIT_ADDRESS = str(SIGNER.pubkey())
 TX = SignedTx(SIGNATURE, b"\x01", {"from": SENDER, "signature": SIGNATURE, "slot": "500", "last_valid_block_height": str(LAST_HEIGHT)}, AMOUNT)
+REFUND = replace(TX, chain_data={**TX.chain_data, "from": DEPOSIT_ADDRESS})
 BLOCKHASH = {"blockhash": DEVNET_GENESIS_HASH, "lastValidBlockHeight": LAST_HEIGHT}
 MAINNET_GENESIS_HASH = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"
 CALLS = every_call(SENDER, TX)
@@ -149,13 +149,15 @@ async def provider() -> AsyncIterator[ScriptedProvider]:
 def reader(provider: ScriptedProvider, **settings: int) -> DepositReader:
     asked = SolanaProvider(f"{provider.url}/{API_KEY}", SOLANA.call_seconds)
 
-    config = replace(SOLANA, **settings)
-
-    return DepositReader(asked, SolanaHistory(asked, config.signatures_at_once), OutgoingMoney(), config)
+    return started_reader(asked, replace(SOLANA, **settings))
 
 
 def saved(slot: int, **addresses: tuple[int, int]) -> str:
     return json.dumps({"slot": slot, "addresses": {address: [[*reached, ""], 0, 0, []] for address, reached in addresses.items()}})
+
+
+def one_of_three_has_money() -> str:
+    return saved(SLOT, **{DEPOSIT_ADDRESS: (5, SLOT), SENDER: (0, SLOT), PAYOUT_SOL: (0, SLOT)})
 
 
 def reached(cursor: str) -> dict[str, tuple[int, int]]:
@@ -446,11 +448,17 @@ async def test_the_smallest_account_comes_from_the_network_and_what_cannot_stay_
         assert (await network.sign(Transfer(1, PAYOUT_SOL, AMOUNT))).amount == sent
 
 
-async def test_a_refund_never_goes_to_zero_and_never_takes_more_than_the_address_holds(network: SolanaNetwork) -> None:
+async def test_a_refund_never_goes_to_zero_and_never_takes_more_than_the_address_holds(provider: ScriptedProvider, network: SolanaNetwork) -> None:
     for amount in ("0.0000125", "0.000000001"):
         with pytest.raises(AmountBelowFeeError):
             await network.sign(Transfer(1, PAYOUT_SOL, Decimal(amount)))
 
+    provider.answers["getBalance"] = at(SLOT, 890_880 + 12_499)
+
+    with pytest.raises(AmountBelowFeeError):
+        await network.sign(Transfer(1, PAYOUT_SOL, Decimal("0.0009")))
+
+    provider.answers["getBalance"] = at(SLOT, 1_000_000_000)
     assert (await network.sign(Transfer(1, PAYOUT_SOL, Decimal("0.000012501")))).amount == Decimal("0.000000001")
 
     for from_index in (None, 1):
@@ -512,8 +520,7 @@ async def test_watching_costs_nothing_without_addresses_and_one_request_for_all_
 async def test_an_address_with_money_is_read_after_a_start_after_money_left_it_and_once_an_hour(
     provider: ScriptedProvider, network: SolanaNetwork
 ) -> None:
-    refund = replace(TX, chain_data={**TX.chain_data, "from": DEPOSIT_ADDRESS})
-    cursor = saved(SLOT, **{DEPOSIT_ADDRESS: (5, SLOT), SENDER: (0, SLOT), PAYOUT_SOL: (0, SLOT)})
+    cursor = one_of_three_has_money()
 
     async def is_read_at(slot: int) -> bool:
         nonlocal cursor
@@ -526,12 +533,12 @@ async def test_an_address_with_money_is_read_after_a_start_after_money_left_it_a
     assert await is_read_at(SLOT + 1)
     assert not await is_read_at(SLOT + 2)
 
-    await network.broadcast(refund)
+    await network.broadcast(REFUND)
     assert await is_read_at(SLOT + 3)
     assert await is_read_at(SLOT + 4)
 
     provider.answers["getSignatureStatuses"] = status(slot=SLOT + 5)
-    await network.tx_state(refund)
+    await network.tx_state(REFUND)
     assert await is_read_at(SLOT + 6)
     assert not await is_read_at(SLOT + 7)
     assert not await is_read_at(SLOT + 5 + SOLANA.full_read_slots)
@@ -765,12 +772,12 @@ async def test_a_long_search_for_an_expired_transaction_goes_on_where_it_stopped
 async def test_a_payment_that_ended_without_moving_money_is_no_reason_to_read_the_address_again(
     provider: ScriptedProvider, network: SolanaNetwork, end: dict[str, object]
 ) -> None:
-    refund = replace(TX, chain_data={**TX.chain_data, "from": DEPOSIT_ADDRESS})
-    cursor = saved(SLOT, **{DEPOSIT_ADDRESS: (5, SLOT), SENDER: (0, SLOT), PAYOUT_SOL: (0, SLOT)})
-    await network.broadcast(refund)
+    cursor = one_of_three_has_money()
+    await network.broadcast(REFUND)
     provider.answers |= {"getMultipleAccounts": watched(SLOT + 1, 5, 0, 0), **end}
-    await network.tx_state(refund)
+    await network.tx_state(REFUND)
     _, cursor = await requests_for_a_read(provider, network, cursor)
+    provider.answers["getMultipleAccounts"] = watched(SLOT + 2, 5, 0, 0)
     asked, _ = await requests_for_a_read(provider, network, cursor)
 
     assert asked == Counter({"getMultipleAccounts": 1})

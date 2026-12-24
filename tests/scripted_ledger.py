@@ -1,7 +1,7 @@
 import time
 from base64 import b64encode
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -30,7 +30,7 @@ class ScriptedLedger:
     def answers(self) -> dict[str, object]:
         return {
             "getSlot": self._newest_slot,
-            "getMultipleAccounts": self._accounts,
+            "getMultipleAccounts": self.accounts,
             "getSignaturesForAddress": self._page,
             "getTransaction": self._transaction,
         }
@@ -55,14 +55,14 @@ class ScriptedLedger:
 
         return [self.move(address, lamports, first + number * slots // transfers) for number in range(transfers)]
 
-    def _newest_slot(self, _: object) -> int:
-        return self.slot
-
-    def _accounts(self, asked: Sequence[str], _: object) -> object:
+    def accounts(self, asked: Sequence[str], _: object) -> dict[str, Any]:
         now = int(time.time()).to_bytes(8, "little", signed=True)
         accounts = [{"lamports": self.balance(address), "data": ["", "base64"]} for address in asked[1:]]
 
         return {"context": {"slot": self.slot}, "value": [{"lamports": 1, "data": [b64encode(now).decode(), "base64"]}, *accounts]}
+
+    def _newest_slot(self, _: object) -> int:
+        return self.slot
 
     def _page(self, address: str, question: Mapping[str, int | str]) -> object:
         if address in self.unreadable:

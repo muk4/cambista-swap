@@ -8,12 +8,12 @@ from typing import TYPE_CHECKING
 import pytest
 from scripted_ledger import ScriptedLedger
 from scripted_provider import API_KEY, SILENCE, ScriptedProvider, scripted_provider
+from scripted_reader import started_reader
 
-from cambista.chains.sol.deposit_reader import DepositReader
-from cambista.chains.sol.history import SolanaHistory
 from cambista.chains.sol.lamports import from_lamports, to_lamports
 from cambista.chains.sol.outgoing_money import OutgoingMoney
 from cambista.chains.sol.provider import SolanaProvider
+from cambista.chains.sol.saved_progress import SavedProgress
 from cambista.config import SOLANA
 
 if TYPE_CHECKING:
@@ -43,7 +43,7 @@ class Watching:
         self.restart()
 
     def restart(self) -> None:
-        self._reader = DepositReader(self._asked, SolanaHistory(self._asked, self._config.signatures_at_once), self.outgoing, self._config)
+        self._reader = started_reader(self._asked, self._config, self.outgoing)
 
     async def read(self, *addresses: str) -> Reading:
         reading = await self._reader.read(addresses, self.cursor)
@@ -207,6 +207,86 @@ async def test_a_payment_out_of_a_flooded_address_hides_no_deposit_of_the_same_a
     await watching.read_to_the_end("flooded")
 
     assert [tx for tx in watching.found_at("flooded") if tx in {first, second}] == [first, second]
+
+
+@pytest.mark.parametrize(("second", "mentions"), [(HONEST, 0), (HONEST // 2, 300)])
+async def test_a_payment_that_nobody_remembers_after_a_restart_hides_no_deposit(watching: Watching, second: int, mentions: int) -> None:
+    first = watching.ledger.move("address", HONEST)
+    await watching.read_to_the_end("address")
+    deposit = watching.ledger.move("address", second)
+    watching.ledger.flood("address", mentions, lamports=0)
+    watching.ledger.move("address", -HONEST)
+    watching.outgoing = OutgoingMoney()
+    watching.restart()
+    await watching.read_to_the_end("address")
+
+    assert watching.found_at("address") == [first, deposit]
+
+
+async def test_large_deposits_and_mentions_do_not_make_small_ones_overlooked(watching: Watching) -> None:
+    deposits: list[str] = []
+
+    for _ in range(SOLANA.small_transfers + 1):
+        watching.ledger.flood("address", 1, lamports=0)
+        deposits.append(watching.ledger.move("address", LARGE))
+        await watching.read_to_the_end("address")
+
+    deposits += [watching.ledger.move("address", 1)]
+    await watching.read_to_the_end("address")
+
+    assert watching.found_at("address") == deposits
+
+
+async def test_transfers_that_keep_coming_during_a_read_do_not_hide_the_older_ones() -> None:
+    async with watching_with(replace(SOLANA, signatures_at_once=2)) as watching:
+        deposit = watching.ledger.move("flooded", HONEST)
+        seen = watching.ledger.accounts(["clock", "flooded"], None)
+        watching.ledger.flood("flooded", 7)
+        watching.provider.answers["getMultipleAccounts"] = seen
+
+        assert (await watching.read("flooded")).is_complete
+        assert watching.found_at("flooded") == [deposit]
+
+
+async def test_a_started_search_goes_on_whatever_the_balance_says(watching: Watching) -> None:
+    first = watching.ledger.move("address", 1)
+    await watching.read("address")
+    as_before = watching.ledger.accounts(["clock", "address"], None)
+    second = watching.ledger.move("address", HONEST)
+    watching.ledger.flood("address", 6000, lamports=0)
+    assert not (await watching.read("address")).is_complete
+
+    watching.provider.answers["getMultipleAccounts"] = {**as_before, "context": {"slot": watching.ledger.slot}}
+
+    for _ in range(5):
+        assert not (await watching.read("address")).is_complete
+
+    assert watching.found_at("address") == [first, second]
+
+
+async def test_a_long_history_gets_further_also_when_it_does_not_explain_the_balance_yet(watching: Watching) -> None:
+    watching.ledger.move("address", HONEST)
+    watching.ledger.flood("address", 50, lamports=0)
+    told = watching.ledger.accounts(["clock", "address"], None)
+    told["value"][1]["lamports"] += 1
+    watching.provider.answers["getMultipleAccounts"] = told
+
+    for _ in range(3):
+        assert not (await watching.read("address")).is_complete
+
+    assert SavedProgress.read(watching.cursor).addresses["address"].reached.slot == watching.ledger.slot
+
+
+async def test_an_address_that_gives_no_answer_frees_its_place_during_the_same_read() -> None:
+    config = replace(SOLANA, histories_at_once=1, address_seconds=0.2, call_seconds=5)
+
+    async with watching_with(config) as watching:
+        watching.ledger.unreadable["silent"] = SILENCE
+        watching.ledger.move("silent", HONEST)
+        honest = watching.ledger.move("honest", HONEST)
+        await watching.read("silent", "honest")
+
+    assert watching.found_at("honest") == [honest]
 
 
 async def test_addresses_that_give_no_answer_take_turns_with_the_others() -> None:

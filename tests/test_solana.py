@@ -27,7 +27,6 @@ from cambista.chains.base import (
     AmountBelowFeeError,
     Deposit,
     ProviderUnavailableError,
-    Reading,
     RejectedError,
     Transfer,
     TxKind,
@@ -51,7 +50,7 @@ if TYPE_CHECKING:
     from solders.instruction import Instruction
     from stage import Stage
 
-    from cambista.chains.base import Cursor
+    from cambista.chains.base import Cursor, Reading
 
 pytestmark = [pytest.mark.anyio, pytest.mark.local_only]
 

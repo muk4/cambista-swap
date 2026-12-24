@@ -115,7 +115,7 @@ class DepositReader:
         self._reads += 1
         self._last_read = {reader.address: self._last_read.get(reader.address, 0) for reader in due}
 
-        return sorted(due, key=lambda reader: (self._last_read[reader.address], reader.progress.reached.slot))
+        return sorted(due, key=lambda reader: self._last_read[reader.address])
 
     async def _read_histories(self, due: list[AddressReader], whole: RequestAllowance) -> None:
         waiting = iter(due)
