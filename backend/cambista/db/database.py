@@ -91,10 +91,15 @@ class Database:
             await self._pool.release(connection)
 
     async def _limit_waiting(self, connection: asyncpg.Connection) -> None:
+        limits = {
+            "lock_timeout": self._config.database_lock_timeout_seconds,
+            "statement_timeout": self._config.database_statement_timeout_seconds,
+            "idle_in_transaction_session_timeout": self._config.database_idle_in_transaction_timeout_seconds,
+        }
         await connection.execute(
-            "SELECT set_config('lock_timeout', $1, false), set_config('statement_timeout', $2, false)",
-            f"{round(self._config.database_lock_timeout_seconds * 1000)}ms",
-            f"{round(self._config.database_statement_timeout_seconds * 1000)}ms",
+            "SELECT set_config(name, setting, false) FROM unnest($1::text[], $2::text[]) AS limits (name, setting)",
+            list(limits),
+            [f"{round(seconds * 1000)}ms" for seconds in limits.values()],
         )
 
     async def _keep_session_settings(self, _connection: asyncpg.Connection) -> None:

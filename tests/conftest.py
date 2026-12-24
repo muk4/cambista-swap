@@ -3,6 +3,7 @@ import shutil
 import subprocess
 import time
 import uuid
+from functools import partial
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -12,7 +13,7 @@ from stage import Stage, staged
 from tcp_switch import TcpSwitch
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Iterator
+    from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 
 POSTGRES_IMAGE = "postgres:17-alpine"
 POSTGRES_PASSWORD = uuid.uuid4().hex
@@ -85,8 +86,7 @@ def anyio_backend() -> str:
     return "asyncio"
 
 
-@pytest.fixture
-async def database_url(postgres_url: str) -> str:
+async def create_database(postgres_url: str) -> str:
     name = f"test_{uuid.uuid4().hex}"
     connection = await asyncpg.connect(postgres_url)
 
@@ -96,6 +96,16 @@ async def database_url(postgres_url: str) -> str:
         await connection.close()
 
     return urlsplit(postgres_url)._replace(path=f"/{name}").geturl()
+
+
+@pytest.fixture
+async def database_url(postgres_url: str) -> str:
+    return await create_database(postgres_url)
+
+
+@pytest.fixture
+def new_database(postgres_url: str) -> Callable[[], Awaitable[str]]:
+    return partial(create_database, postgres_url)
 
 
 @pytest.fixture
