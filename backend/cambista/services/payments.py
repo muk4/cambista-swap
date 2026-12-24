@@ -226,6 +226,7 @@ class Payments:
                     logger.warning("The %s network does not answer, so signing waits until it does: %r", self._context.asset, error)
                     await self._note_unanswered(payment)
                     await self._context.note_unhandled(error)
+
                     return False
 
                 await self._leave_broken(payment, error)
@@ -234,18 +235,23 @@ class Payments:
 
             self._unanswered_since.pop(payment.id, None)
 
-            try:
-                is_saved = await self._save_the_only_tx(payment, tx, last_tx)
-            except UnsavableTxError as error:
-                logger.exception("The transaction of the %s payment %s cannot be saved, so it is not sent", self._context.asset, payment.id)
-                await self._context.note_unhandled(error)
-                await self._count_failed_signing(payment)
-                continue
+            if await self._save_and_send(payment, tx, last_tx):
+                busy.add(payment.from_index)
 
-            busy.add(payment.from_index)
+        return True
 
-            if is_saved:
-                await self._broadcast(tx)
+    async def _save_and_send(self, payment: Payment, tx: SignedTx, last_tx: LastTx | None) -> bool:
+        try:
+            is_saved = await self._save_the_only_tx(payment, tx, last_tx)
+        except UnsavableTxError as error:
+            logger.exception("The transaction of the %s payment %s cannot be saved, so it is not sent", self._context.asset, payment.id)
+            await self._context.note_unhandled(error)
+            await self._count_failed_signing(payment)
+
+            return False
+
+        if is_saved:
+            await self._broadcast(tx)
 
         return True
 
