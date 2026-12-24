@@ -56,6 +56,7 @@ class Faucet:
         return {asset.code: self._amount(asset, prices_usd) for asset in self.config.offer.assets}
 
     async def claim(self, claim: Claim, bot_token: str) -> Grant:
+        answer_by = asyncio.get_running_loop().time() + self.config.faucet.answer_wait_seconds
         asset = self.config.offer.find(claim.asset)
 
         if asset is None:
@@ -80,7 +81,7 @@ class Faucet:
 
         payment_id, amount = await self._save(asset, claim, await self.wallets.ask(asset.code))
 
-        return Grant(asset.code, amount, await self._signed_tx(payment_id))
+        return Grant(asset.code, amount, await self._signed_tx(payment_id, answer_by))
 
     async def forget_old_claims(self) -> None:
         async with self.database.connection() as connection:
@@ -108,19 +109,16 @@ class Faucet:
 
         return payment_id, amount
 
-    async def _signed_tx(self, payment_id: int) -> str | None:
-        limits = self.config.faucet
-        give_up_at = asyncio.get_running_loop().time() + limits.answer_wait_seconds
-
+    async def _signed_tx(self, payment_id: int, answer_by: float) -> str | None:
         try:
             while True:
                 async with self.database.connection() as connection:
                     signing = await read_signing(connection, payment_id)
 
-                if signing.status is not PaymentStatus.QUEUED or asyncio.get_running_loop().time() >= give_up_at:
+                if signing.status is not PaymentStatus.QUEUED or asyncio.get_running_loop().time() >= answer_by:
                     return signing.tx_hash
 
-                await asyncio.sleep(limits.check_seconds)
+                await asyncio.sleep(self.config.faucet.check_seconds)
         except DATABASE_ERRORS as error:
             logger.warning("The claim is saved, but its transaction could not be looked up: %r", error)
 
