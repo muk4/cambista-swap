@@ -35,6 +35,7 @@ class Transfer:
     from_index: int | None
     to_address: str
     amount: Decimal
+    after: Mapping[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,10 @@ class SignedTx:
 
 
 class ProviderUnavailableError(Exception):
+    pass
+
+
+class WrongNetworkError(Exception):
     pass
 
 

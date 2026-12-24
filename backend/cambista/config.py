@@ -33,6 +33,19 @@ OFFER = Offer(
 
 PAYMENT_LIMITS = PaymentLimits(retry_waits_seconds=(60, 600, 3600), confirm_seconds=3600, counted_silence_seconds=60, refusals=120)
 
+
+@dataclass(frozen=True)
+class EthereumConfig:
+    provider_url: str = "https://eth-sepolia.g.alchemy.com/v2"
+    chain_id: int = 11155111
+    confirmations: int = OFFER.asset("ETH").confirmations
+    call_seconds: float = 8
+    fee_multiplier: Decimal = Decimal("2.5")
+    most_gas: int = 300_000
+    first_read_blocks: int = 100
+    blocks_at_once: int = 5
+
+
 MEMORY_NETWORK_FEES = {"ETH": Decimal("0.0001"), "SOL": Decimal("0.00001")}
 
 

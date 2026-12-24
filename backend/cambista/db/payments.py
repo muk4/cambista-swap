@@ -37,11 +37,17 @@ class SentPayment:
 
 
 @dataclass(frozen=True)
+class LastTx:
+    id: int
+    chain_data: dict[str, str]
+
+
+@dataclass(frozen=True)
 class Ledger:
     sent: list[SentPayment]
     given_up: list[SentPayment]
     ready: list[Payment]
-    last_tx_ids: dict[int | None, int]
+    last_txs: dict[int | None, LastTx]
 
 
 @dataclass(frozen=True)
@@ -89,17 +95,17 @@ async def insert_refund(connection: PoolConnectionProxy, swap: Swap, deposit_id:
     await _queue_payment(connection, PaymentKind.REFUND, swap.id, deposit_id, swap.deposit_asset, swap.refund_address, received)
 
 
-async def read_last_tx_ids(connection: PoolConnectionProxy, asset: str) -> dict[int | None, int]:
+async def read_last_txs(connection: PoolConnectionProxy, asset: str) -> dict[int | None, LastTx]:
     records = await connection.fetch(
         f"""
-        SELECT {FROM_INDEX}, max(payment_txs.id) AS last_id
+        SELECT DISTINCT ON (1) {FROM_INDEX}, payment_txs.id AS last_id, payment_txs.chain_data
         FROM {PAYMENTS} JOIN payment_txs ON payment_txs.payment_id = payments.id
-        WHERE payments.asset = $1 GROUP BY 1
+        WHERE payments.asset = $1 ORDER BY 1, payment_txs.id DESC
         """,  # noqa: S608 - fixed parts of the query
         asset,
     )
 
-    return {record["from_index"]: record["last_id"] for record in records}
+    return {record["from_index"]: LastTx(record["last_id"], json.loads(record["chain_data"])) for record in records}
 
 
 async def read_ledger(connection: PoolConnectionProxy, asset: str, now: datetime) -> Ledger:
@@ -126,7 +132,7 @@ async def read_ledger(connection: PoolConnectionProxy, asset: str, now: datetime
         sent=list(map(_sent_payment, sent)),
         given_up=list(map(_sent_payment, given_up)),
         ready=list(map(_payment, ready)),
-        last_tx_ids=await read_last_tx_ids(connection, asset),
+        last_txs=await read_last_txs(connection, asset),
     )
 
 

@@ -18,10 +18,10 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 
     import asyncpg
+    from controlled_network import ControlledNetwork
     from httpx import AsyncClient
 
     from cambista.chains.base import ChainAdapter
-    from cambista.chains.memory import MemoryNetwork
 
 NEVER_SECONDS = 3600
 IS_ANOTHER_SESSION_WAITING_FOR_THIS_ONE = """
@@ -48,7 +48,7 @@ class Copy:
 class Stage:
     database_url: str
     client: AsyncClient
-    networks: dict[str, MemoryNetwork]
+    networks: dict[str, ControlledNetwork]
     clock: Clock
     config: Config = field(default_factory=lambda: Config(database_url=""))
 
@@ -139,8 +139,8 @@ async def wait_until_blocked(owner: asyncpg.Connection, waiting: asyncio.Task[ob
 
 
 @asynccontextmanager
-async def staged(database_url: str) -> AsyncGenerator[Stage]:
-    networks = memory_networks()
+async def staged(database_url: str, networks: dict[str, ControlledNetwork] | None = None) -> AsyncGenerator[Stage]:
+    networks = networks or {**memory_networks()}
     clock = Clock()
     outside = Outside(MemoryPrices(PRICES), MemoryBotCheck(GOOD_TOKEN), networks, clock)
 
