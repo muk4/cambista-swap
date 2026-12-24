@@ -205,6 +205,55 @@ function short(depositAmount: string, maximum: string | null) {
   return { ...quoteBody(depositAmount, "0.127943"), maximum: maximum ?? "0", shortage: { asset: "SOL", maximum } };
 }
 
+function down(asset: string | null, shortage: unknown = null) {
+  return { ...quoteBody("0.0053", "0.127943"), ...Object.fromEntries([["down_network", asset]]), shortage };
+}
+
+async function askedDuringAnOutage(shortage: unknown = null): Promise<OrderPage> {
+  const order = await orderPage("en-US");
+
+  await order.type("0.01");
+  await order.answer(await order.question(), down("ETH", shortage));
+
+  return order;
+}
+
+describe("swap order during an outage", () => {
+  useFakeClock();
+
+  it.each([
+    ["en-US", "SOL", "The Solana network is temporarily down. Choose another pair."],
+    ["pl-PL", "ETH", "Sieć Ethereum chwilowo nie działa. Wybierz inną parę."],
+  ])("says before anything is filled in which network is down, until it works again (%s)", async (language, asset, message) => {
+    const order = await orderPage(language);
+
+    expect(order.message()).toBe("");
+    await order.wait(config.quoteRefreshMs);
+    await order.answer(await order.question(), down(asset));
+    expect([order.message(), order.payout.value]).toEqual([message, "≈ 0.127943"]);
+
+    await order.type("0.01");
+    expect(order.message()).toBe(message);
+
+    await order.answer(await order.question(), down(null));
+    expect(order.message()).toBe("");
+  });
+
+  it("names the network rather than a shortage that nobody can use", async () => {
+    const order = await askedDuringAnOutage({ asset: "SOL", maximum: null });
+
+    expect(order.message()).toBe("The Ethereum network is temporarily down. Choose another pair.");
+  });
+
+  it("forgets what it knew about another pair", async () => {
+    const order = await askedDuringAnOutage();
+
+    await order.choose(order.deposit, "SOL");
+
+    expect(order.message()).toBe("");
+  });
+});
+
 describe("swap order without enough funds", () => {
   useFakeClock();
 

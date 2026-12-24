@@ -2,6 +2,8 @@ import asyncio
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from cambista.chains.base import ProviderUnavailableError
+
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
     from datetime import datetime
@@ -9,6 +11,8 @@ if TYPE_CHECKING:
     from cambista.chains.base import ChainAdapter
     from cambista.db.database import Database
     from cambista.domain.offer import Offer
+
+NO_ANSWER = (ProviderUnavailableError, TimeoutError, ConnectionError)
 
 
 @dataclass(frozen=True)

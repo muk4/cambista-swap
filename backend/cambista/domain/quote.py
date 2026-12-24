@@ -8,7 +8,7 @@ from cambista.domain.limits import Limits, swap_limits
 from cambista.domain.refusal import InvalidInputError
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Collection, Mapping
 
     from cambista.domain.assets import Asset
     from cambista.domain.funds import Funds
@@ -23,6 +23,13 @@ class QuoteRequest:
     payout_asset: str
     rate_type: RateType
     amount: Decimal | None
+
+    @property
+    def pair(self) -> tuple[str, str]:
+        return self.deposit_asset, self.payout_asset
+
+    def first_of(self, assets: Collection[str]) -> str | None:
+        return next((asset for asset in self.pair if asset in assets), None)
 
 
 @dataclass(frozen=True)
@@ -41,6 +48,7 @@ class Quote:
     limits: Limits
     maximum_usd: Decimal
     shortage: Shortage | None
+    down_network: str | None = None
 
 
 @dataclass(frozen=True)

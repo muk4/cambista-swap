@@ -1,5 +1,7 @@
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from cambista.db.chain_state import read_down_networks
 from cambista.db.commitments import read_commitments
 from cambista.db.prices import read_prices
 from cambista.domain.days import day_start
@@ -28,5 +30,6 @@ class Quotes:
         async with self._database.connection() as connection:
             prices_usd = await read_prices(connection)
             commitments = await read_commitments(connection, request.payout_asset, day_start(self._clock()), wallet)
+            down = request.first_of(await read_down_networks(connection))
 
-        return make_quote(self._offer, prices_usd, request, Funds(commitments, wallet))
+        return replace(make_quote(self._offer, prices_usd, request, Funds(commitments, wallet)), down_network=down)

@@ -3,8 +3,8 @@ from dataclasses import replace
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from cambista.chains.base import OPEN_KINDS, AmountBelowFeeError, ProviderUnavailableError, RejectedError, Transfer, TxKind, TxState
-from cambista.db.chain_state import lock_chain_state
+from cambista.chains.base import OPEN_KINDS, AmountBelowFeeError, RejectedError, Transfer, TxKind, TxState
+from cambista.db.chain_state import lock_chain_state, read_down_networks
 from cambista.db.collections import is_nothing_owed
 from cambista.db.events import add_event
 from cambista.db.payments import (
@@ -36,6 +36,7 @@ from cambista.domain.flow import (
     leave_further_deposit,
 )
 from cambista.domain.payment import PaymentKind, PaymentStatus
+from cambista.services.network_context import NO_ANSWER
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -55,7 +56,6 @@ logger = logging.getLogger(__name__)
 SENT_EVENT = {PaymentKind.PAYOUT: EventType.PAYOUT_SENT, PaymentKind.REFUND: EventType.REFUND_SENT}
 CONFIRMED_TRANSFER = {PaymentKind.PAYOUT: ConfirmedTransfer.PAYOUT, PaymentKind.REFUND: ConfirmedTransfer.REFUND}
 COMPLETION = {PaymentKind.PAYOUT: complete_swap, PaymentKind.REFUND: complete_refund}
-NO_ANSWER = (ProviderUnavailableError, TimeoutError, ConnectionError)
 UNSENT_STATUSES = {PaymentStatus.QUEUED, PaymentStatus.RETRY_WAIT}
 
 
@@ -72,20 +72,22 @@ class Payments:
 
     async def run_once(self) -> None:
         async with self._context.database.connection() as connection, connection.transaction(isolation="repeatable_read", readonly=True):
+            is_down = await self._is_down(connection)
             ledger = await read_ledger(connection, self._context.asset, self._context.clock(), self._further_deposits)
 
         collections = ledger.part(collections=True)
         busy = {sent.payment.from_index for sent in (*collections.sent, *collections.given_up)}
 
-        if await self._handle(ledger.part(collections=False), busy):
-            await self._handle(replace(collections, given_up=[*filter(self._is_time_to_look, collections.given_up)]), busy)
+        if await self._handle(ledger.part(collections=False), busy, is_down=is_down):
+            due = replace(collections, given_up=[*filter(self._is_time_to_look, collections.given_up)])
+            await self._handle(due, busy, is_down=is_down)
 
     def _is_time_to_look(self, sent: SentPayment) -> bool:
         wait = timedelta(seconds=self._collection_limits.given_up_check_seconds)
 
         return sent.answered_at is None or sent.answered_at + wait <= self._context.clock()
 
-    async def _handle(self, ledger: Ledger, busy: set[int | None]) -> bool:
+    async def _handle(self, ledger: Ledger, busy: set[int | None], *, is_down: bool) -> bool:
         for follow, payments in ((self._follow, ledger.sent), (self._watch_given_up, ledger.given_up)):
             for sent in payments:
                 try:
@@ -97,7 +99,10 @@ class Payments:
                     if _may_wait_for_a_block(state):
                         busy.add(sent.payment.from_index)
 
-        return await self._send_ready(ledger, busy)
+        return not is_down and await self._send_ready(ledger, busy)
+
+    async def _is_down(self, connection: PoolConnectionProxy) -> bool:
+        return self._context.asset in await read_down_networks(connection)
 
     async def _follow(self, sent: SentPayment) -> TxState:
         state, is_open = await self._ask(sent, was_refused=False)
@@ -156,6 +161,9 @@ class Payments:
         return False
 
     async def _is_time_up(self, connection: PoolConnectionProxy, payment: Payment, state: TxState, asked_at: datetime, *, is_refused: bool) -> bool:
+        if await self._is_down(connection):
+            return False
+
         saved = await read_confirm_window(connection, payment.id)
         window = after_answer(self._limits, saved, asked_at, is_in_block=state.confirmations > 0)
 

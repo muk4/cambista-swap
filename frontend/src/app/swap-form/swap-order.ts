@@ -82,6 +82,7 @@ export class SwapOrder {
   readonly rateType = input.required<RateType>();
   readonly amount = input.required<string | undefined>();
   readonly shortage = input.required<Shortage | null>();
+  readonly downNetwork = input.required<AssetCode | null>();
   readonly amountRefused = output();
 
   private readonly pair = computed(() => [this.deposit(), this.payout()].join());
@@ -118,7 +119,9 @@ export class SwapOrder {
   protected readonly payoutError = computed(() => this.addressError("payout", this.payout()));
   protected readonly refundError = computed(() => this.addressError("refund", this.deposit()));
   protected readonly message = computed(() => {
-    const refusal: Refusal | null = this.rateLimit.isReached() ? { code: "RATE_LIMITED" } : (this.refusal() ?? this.knownShortage());
+    const refusal: Refusal | null = this.rateLimit.isReached()
+      ? { code: "RATE_LIMITED" }
+      : (this.refusal() ?? this.knownOutage() ?? this.knownShortage());
     const texts = this.texts.current();
 
     switch (refusal?.code) {
@@ -252,6 +255,12 @@ export class SwapOrder {
       payout: fields.includes("payout_address") ? "invalid" : null,
       refund: fields.includes("refund_address") ? "invalid" : null,
     }));
+  }
+
+  private knownOutage(): Refusal | null {
+    const asset = this.downNetwork();
+
+    return asset && { code: "PROVIDER_DOWN", asset };
   }
 
   private knownShortage(): Refusal | null {

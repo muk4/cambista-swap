@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -61,6 +62,7 @@ class InterferingNetwork:
         self.after: dict[str, Interference] = {}
         self.calls: list[str] = []
         self.outdated_balance: Decimal | None = None
+        self.stands_still = False
 
     def is_valid_address(self, address: str) -> bool:
         return self._network.is_valid_address(address)
@@ -80,7 +82,9 @@ class InterferingNetwork:
         return balance if self.outdated_balance is None else self.outdated_balance
 
     async def find_deposits(self, addresses: WatchedAddresses, cursor: Cursor | None) -> Reading:
-        return await self._around("find_deposits", lambda: self._network.find_deposits(addresses, cursor))
+        reading = await self._around("find_deposits", lambda: self._network.find_deposits(addresses, cursor))
+
+        return replace(reading, is_complete=False, is_current=False) if self.stands_still else reading
 
     async def deposit_state(self, deposit: Deposit) -> TxState:
         return await self._around("deposit_state", lambda: self._network.deposit_state(deposit))
