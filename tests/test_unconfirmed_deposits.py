@@ -109,18 +109,33 @@ async def test_one_unknown_at_the_end_of_the_24_hours_does_not_fail_the_swap(sta
     assert seen == ["confirming", "confirming", "failed"]
 
 
-@pytest.mark.parametrize("first_answer", [TxKind.UNKNOWN, TxKind.DEAD])
-async def test_a_lagging_first_answer_loses_no_new_deposit(stage: Stage, copy: Copy, swap: dict[str, str], first_answer: TxKind) -> None:
-    await lost(stage, copy, swap)
-    second = stage.deposit(swap)
-    force(stage, second, first_answer)
-    await wait(stage, copy, DAY - GONE)
+async def assert_the_swap_waits_for_a_better_answer(stage: Stage, copy: Copy, swap: dict[str, str]) -> None:
     assert await stage.status(swap) == "confirming"
 
     stage.networks["ETH"].forced_states.clear()
     await stage.finish(copy)
 
     await assert_paid_out_and_nothing_returned(stage, swap)
+
+
+@pytest.mark.parametrize("first_answer", [TxKind.UNKNOWN, TxKind.DEAD])
+async def test_a_lagging_first_answer_loses_no_new_deposit(stage: Stage, copy: Copy, swap: dict[str, str], first_answer: TxKind) -> None:
+    await lost(stage, copy, swap)
+    second = stage.deposit(swap)
+    force(stage, second, first_answer)
+    await wait(stage, copy, DAY - GONE)
+    await assert_the_swap_waits_for_a_better_answer(stage, copy, swap)
+
+
+async def test_one_unknown_about_the_only_replacement_does_not_fail_the_swap(stage: Stage, copy: Copy, swap: dict[str, str]) -> None:
+    first = await detected(stage, copy, swap)
+    stage.clock.advance(HOUR)
+    second = await detected(stage, copy, swap)
+    stage.networks["ETH"].forget(first)
+    await copy.find_deposits()
+    force(stage, second, TxKind.UNKNOWN)
+    await wait(stage, copy, DAY - HOUR)
+    await assert_the_swap_waits_for_a_better_answer(stage, copy, swap)
 
 
 async def test_a_further_deposit_confirmed_in_the_pass_that_fails_the_swap_queues_no_refund(stage: Stage, copy: Copy, swap: dict[str, str]) -> None:
