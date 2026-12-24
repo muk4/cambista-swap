@@ -2,6 +2,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from decimal import Decimal
+from functools import partial
 from typing import TYPE_CHECKING
 
 import asyncpg
@@ -14,6 +15,7 @@ from swapping import GOOD_TOKEN, PAYOUT_SOL, SOL_TO_ETH, create, refusal, swappi
 
 from cambista.chains.base import TxKind, TxState
 from cambista.config import FAUCET_LIMITS, OFFER, PAYMENT_LIMITS, Config
+from cambista.domain.faucet import faucet_amount
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -25,7 +27,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.anyio
 
-HELD_SECONDS = 3600
+NEVER_SECONDS = 3600
 DAY = FAUCET_LIMITS.claim_window_seconds
 MARGIN_SECONDS = Config(database_url="").settled_payout_margin_seconds
 ADDRESSES = {"ETH": OTHER_ETH, "SOL": "5F86TNSTre3CYwZd1wELsGQGhqG2HkN3d8zxhbyBSnzm"}
@@ -36,7 +38,7 @@ IP_HEADER = "CF-Connecting-IP"
 AMOUNTS = {"ETH": "0.00625", "SOL": "0.125"}
 SERVER = Config(
     database_url="",
-    workers_start_delay_seconds=HELD_SECONDS,
+    workers_start_delay_seconds=NEVER_SECONDS,
     client_address_header=IP_HEADER,
     faucet=replace(FAUCET_LIMITS, answer_wait_seconds=0),
 )
@@ -69,8 +71,6 @@ async def faucet(stage: Stage, config: Config = SERVER, /, **networks: ChainAdap
     outside = replace(outside_world(), networks={**stage.networks, **networks}, clock=stage.clock)
 
     async with swapping(stage.database_url, outside=outside, config=config) as client:
-        stage.clock.advance(config.workers_start_delay_seconds)
-
         yield Claims(client, stage)
 
 
@@ -118,7 +118,7 @@ async def test_the_page_is_told_how_much_each_coin_gives_without_a_request_to_a_
 
 @pytest.mark.both_modes
 async def test_the_answer_carries_the_transaction_as_soon_as_it_is_signed(stage: Stage) -> None:
-    async with faucet(stage, WAITING) as claims, stage.copy() as copy:
+    async with faucet(stage, WAITING) as claims, stage.copy() as copy, asyncio.timeout(WAITING.faucet.answer_wait_seconds / 3):
         claiming = asyncio.create_task(claims.claim())
 
         while not claiming.done():
@@ -136,6 +136,34 @@ async def test_a_delayed_transaction_leaves_the_answer_without_it_and_is_sent_la
         await send(stage)
 
     assert received(stage) == [AMOUNTS["ETH"]]
+
+
+async def test_the_wait_for_the_transaction_counts_from_the_start_of_the_claim(stage: Stage) -> None:
+    eth = InterferingNetwork(stage.networks["ETH"])
+
+    async def slow_balance() -> None:
+        await asyncio.sleep(2.5)
+
+    eth.before["balance"] = slow_balance
+    config = replace(SERVER, faucet=replace(FAUCET_LIMITS, answer_wait_seconds=3, check_seconds=0.01))
+
+    async with faucet(stage, config, ETH=eth) as claims, asyncio.timeout(4.5):
+        assert (await claims.claim()).json()["tx_hash"] is None
+
+
+async def test_a_claim_is_answered_and_health_told_when_its_transaction_cannot_be_looked_up(stage: Stage) -> None:
+    async with faucet(stage) as claims:
+        async with session(stage.database_url) as owner:
+            await owner.execute("ALTER TABLE payment_txs RENAME COLUMN tx_hash TO renamed")
+
+        assert await claims.told() == (201, {"asset": "ETH", "amount": AMOUNTS["ETH"], "tx_hash": None})
+        assert await health(claims.client) == (200, "DEGRADED: UNHANDLED_ERROR")
+
+    assert await stage.column(STATUSES) == ["queued"]
+
+
+def test_the_amount_is_rounded_down() -> None:
+    assert faucet_amount(Decimal(10), Decimal(1500), digits=4, decimals=18) == Decimal("0.006666")
 
 
 @pytest.mark.parametrize(
@@ -294,11 +322,37 @@ async def test_a_claim_stays_taken_off_the_free_funds_until_the_balance_surely_s
     assert in_block < settled < untouched
 
 
+async def test_a_claim_of_one_coin_takes_nothing_off_the_other(stage: Stage) -> None:
+    fund(stage, "0.012")
+
+    async with faucet(stage) as claims:
+        await claims.claim("SOL")
+
+        response = await create(claims.client, **SOL_TO_ETH)
+
+    assert response.status_code == 201
+
+
 async def test_an_open_claim_is_not_promised_to_a_swap(stage: Stage) -> None:
     fund(stage, "0.012")
 
     async with faucet(stage) as claims:
         await claims.claim()
+
+        response = await create(claims.client, **SOL_TO_ETH)
+
+    assert (response.status_code, response.json()["code"]) == (503, "NO_LIQUIDITY")
+
+
+async def test_a_claim_that_waits_for_a_retry_stays_taken_off(stage: Stage) -> None:
+    fund(stage, "0.012")
+    stage.networks["ETH"].refused_addresses.add(OTHER_ETH)
+
+    async with faucet(stage) as claims:
+        await claims.claim()
+        await send(stage, passes=1)
+
+        assert await stage.column(STATUSES) == ["retry_wait"]
 
         response = await create(claims.client, **SOL_TO_ETH)
 
@@ -378,13 +432,31 @@ async def test_two_claims_at_once_for_the_last_coins_give_them_once(stage: Stage
     assert len(await stage.column(STATUSES)) == 1
 
 
-async def test_a_claim_and_a_swap_at_once_never_get_the_same_coins(stage: Stage) -> None:
-    eth = one_claim_left_for_two(stage)
+async def until_waiting_in_the_database(owner: asyncpg.Connection, sessions: int, task: asyncio.Task[Response]) -> None:
+    query = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
 
-    async with faucet(stage, ETH=eth) as claims:
-        claim, swap = await asyncio.gather(claims.claim(), create(claims.client, **SOL_TO_ETH))
+    async with asyncio.timeout(10):
+        while not task.done() and await owner.fetchval(query) < sessions:
+            pass
 
-    assert sorted([claim.status_code, swap.status_code]) == [201, 503]
+
+@pytest.mark.parametrize("first", ["faucet_claims", "swaps"], ids=["the claim saves first", "the swap saves first"])
+async def test_a_claim_and_a_swap_at_once_never_get_the_same_coins(stage: Stage, first: str) -> None:
+    fund(stage, "0.012")
+
+    async with faucet(stage) as claims, session(stage.database_url) as owner:
+        await owner.execute("CREATE FUNCTION held() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_advisory_xact_lock(1); RETURN NEW; END'")
+        await owner.execute(f"CREATE TRIGGER held BEFORE INSERT ON {first} EXECUTE FUNCTION held()")
+        await owner.execute("SELECT pg_advisory_lock(1)")
+        requests = {"faucet_claims": claims.claim, "swaps": partial(create, claims.client, **SOL_TO_ETH)}
+        held = asyncio.create_task(requests.pop(first)())
+        await until_waiting_in_the_database(owner, 1, held)
+        [other] = [asyncio.create_task(request()) for request in requests.values()]
+        await until_waiting_in_the_database(owner, 2, other)
+        await owner.execute("SELECT pg_advisory_unlock(1)")
+        answers = await asyncio.gather(held, other)
+
+    assert [answer.status_code for answer in answers] == [201, 503]
 
 
 @pytest.mark.both_modes
@@ -418,6 +490,44 @@ async def test_an_address_that_takes_no_transfers_is_refused_and_holds_no_payout
 
     assert received(stage, address=refusing) == []
     assert len(await stage.tx_hashes()) == 1
+
+
+async def test_one_pass_tries_one_claim_so_a_payout_never_waits_for_many_refusing_ones(stage: Stage) -> None:
+    refusing = [f"0x{number:040x}" for number in range(1, 4)]
+    stage.networks["ETH"].refused_addresses.update(refusing)
+    eth = InterferingNetwork(stage.networks["ETH"])
+
+    async with faucet(stage) as claims:
+        for number, address in enumerate([*refusing, THIRD_ETH]):
+            await claims.claim(address=address, ip=f"203.0.113.{number}")
+
+        async with stage.copy(ETH=eth) as copy:
+            await copy.pay_out("ETH")
+
+            assert eth.receivers == refusing[:1]
+
+            for _ in refusing:
+                await copy.pay_out("ETH")
+
+    assert eth.receivers == [*refusing, THIRD_ETH]
+    assert await stage.column(STATUSES) == ["retry_wait", "retry_wait", "retry_wait", "sent"]
+
+
+async def test_a_claim_whose_signing_gets_no_answer_lets_the_next_one_have_its_turn(stage: Stage) -> None:
+    eth = InterferingNetwork(stage.networks["ETH"])
+
+    async with faucet(stage) as claims:
+        await claims.claim()
+        await claims.claim(address=THIRD_ETH, ip=OTHER_IP)
+
+        async with stage.copy(ETH=eth) as copy:
+            eth.before["sign"] = provider_down
+            await copy.pay_out("ETH")
+            del eth.before["sign"]
+            await copy.pay_out("ETH")
+
+    assert eth.receivers == [OTHER_ETH, THIRD_ETH]
+    assert await stage.column(STATUSES) == ["retry_wait", "sent"]
 
 
 async def test_payouts_of_users_go_before_the_faucet(stage: Stage) -> None:
@@ -512,26 +622,6 @@ async def test_two_copies_that_sign_a_claim_at_once_send_it_once(stage: Stage) -
 
     assert received(stage) == [AMOUNTS["ETH"]]
     assert len(await stage.tx_hashes()) == 1
-
-
-async def test_a_claim_made_while_an_older_copy_may_still_run_is_kept_out_of_its_queue(stage: Stage) -> None:
-    delay = 180
-    outside = replace(outside_world(), networks={**stage.networks}, clock=stage.clock)
-
-    async with swapping(stage.database_url, outside=outside, config=replace(SERVER, workers_start_delay_seconds=delay)) as client:
-        claims = Claims(client, stage)
-        assert await claims.status_of() == 201
-
-        assert await stage.column(STATUSES) == ["retry_wait"]
-        stage.clock.advance(delay - 1)
-        await send(stage)
-        assert await stage.tx_hashes() == []
-
-        stage.clock.advance(1)
-        await send(stage)
-
-    assert received(stage) == [AMOUNTS["ETH"]]
-    assert await stage.column("SELECT attempts FROM payments") == [0]
 
 
 async def test_a_claim_sends_no_event_to_any_swap(stage: Stage) -> None:

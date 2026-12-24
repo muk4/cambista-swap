@@ -387,6 +387,15 @@ async def test_a_failed_deposit_whose_transaction_may_still_go_through_stays_tak
         assert await demo.told() == USED_UP
 
 
+async def test_a_refused_example_uses_up_no_deposit_index(stage: Stage) -> None:
+    fund(stage, Decimal("0.001"))
+
+    async with examples(stage) as demo:
+        assert await demo.told() == USED_UP
+
+    assert (await stage.create())["deposit_address"] == "memory-eth-1"
+
+
 async def test_other_swaps_do_not_count_among_the_examples_of_a_day(stage: Stage) -> None:
     await stage.create()
 

@@ -58,7 +58,7 @@ export class FaucetClaim {
   protected readonly addressMaxLength = config.addressMaxLength;
   protected readonly address = computed(() => this.addresses()[this.asset()] ?? "");
   protected readonly amount = computed(() => this.amounts()?.[this.asset()] ?? "");
-  protected readonly isSending = signal(false);
+  readonly isSending = signal(false);
   protected readonly sent = signal<Sent | null>(null);
   private readonly refusal = linkedSignal<string, { code: Refusal } | null>({
     source: () => [this.asset(), this.address()].join(),

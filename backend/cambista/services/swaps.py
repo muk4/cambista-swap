@@ -94,21 +94,12 @@ class Swaps:
 
         async with self._database.connection() as connection, connection.transaction():
             await lock_chain_states(connection, request.quote.pair)
-            index = await next_deposit_index(connection)
 
-            return await self.place(connection, prices_usd, request, wallet, index=index)
+            return await self.place(connection, prices_usd, request, wallet)
 
-    async def place(
-        self,
-        connection: PoolConnectionProxy,
-        prices_usd: Mapping[str, Decimal],
-        request: SwapRequest,
-        wallet: Wallet,
-        *,
-        index: int,
-    ) -> SwapView:
+    async def place(self, connection: PoolConnectionProxy, prices_usd: Mapping[str, Decimal], request: SwapRequest, wallet: Wallet) -> SwapView:
         quote = await self._quote_within_limits(connection, prices_usd, request.quote, wallet)
-        swap = await self._save(connection, request, quote, index)
+        swap = await self._save(connection, request, quote)
 
         return SwapView(swap, quote.payout_amount, swap.seconds_left(self._clock()))
 
@@ -193,10 +184,11 @@ class Swaps:
 
         return quote
 
-    async def _save(self, connection: PoolConnectionProxy, request: SwapRequest, quote: Quote, index: int) -> Swap:
+    async def _save(self, connection: PoolConnectionProxy, request: SwapRequest, quote: Quote) -> Swap:
         asked = request.quote
         is_fixed = asked.rate_type is RateType.FIXED
         now = self._clock()
+        index = await next_deposit_index(connection)
         swap = Swap(
             id=uuid.uuid4(),
             deposit_asset=asked.deposit_asset,

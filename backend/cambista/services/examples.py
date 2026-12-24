@@ -7,7 +7,7 @@ from cambista.db.chain_state import lock_chain_states, read_down_networks
 from cambista.db.examples import count_examples, read_open_deposits
 from cambista.db.payments import insert_example_deposit
 from cambista.db.prices import read_prices
-from cambista.db.swaps import next_deposit_index
+from cambista.db.swaps import read_unused_deposit_index
 from cambista.domain.days import day_start
 from cambista.domain.example import OpenDeposits, covers, example_amount
 from cambista.domain.quote import QuoteRequest, make_quote
@@ -81,14 +81,14 @@ class Examples:
 
         async with self.database.connection() as connection:
             self._check_the_day(await count_examples(connection, day_start(self.clock())))
-            index = await next_deposit_index(connection)
+            unused_index = await read_unused_deposit_index(connection)
 
         test_wallet = await self.wallets.ask_test(limits.deposit_asset)
 
         if not covers(test_wallet.balance, NOTHING_WAITING, amount, fee=Decimal(0)):
             raise ExampleLimitError
 
-        fee = await self._fee(limits.deposit_asset, index, amount)
+        fee = await self._fee(limits.deposit_asset, unused_index, amount)
         wallet = await self.wallets.ask(limits.payout_asset)
 
         async with self.database.connection() as connection, connection.transaction():
@@ -99,7 +99,7 @@ class Examples:
             if not covers(test_wallet.balance, waiting, amount, fee):
                 raise ExampleLimitError
 
-            view = await self.swaps.place(connection, prices_usd, request, wallet, index=index)
+            view = await self.swaps.place(connection, prices_usd, request, wallet)
             await insert_example_deposit(connection, view.swap)
 
         return view

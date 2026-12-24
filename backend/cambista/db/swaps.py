@@ -6,7 +6,7 @@ from cambista.domain.swap import ACTIVE_STATUSES, Swap, SwapReason, SwapStatus
 
 if TYPE_CHECKING:
     from collections.abc import Collection
-    from datetime import datetime
+    from datetime import datetime, timedelta
     from decimal import Decimal
     from uuid import UUID
 
@@ -16,6 +16,10 @@ if TYPE_CHECKING:
 STATUSES_WATCHED_FOR_A_WHILE = [SwapStatus.COMPLETED, SwapStatus.EXPIRED, SwapStatus.REFUNDED]
 COLUMNS = ", ".join(column.name for column in fields(Swap))
 PLACEHOLDERS = ", ".join(f"${number}" for number in range(3, len(fields(Swap)) + 3))
+
+
+async def read_unused_deposit_index(connection: PoolConnectionProxy) -> int:
+    return await connection.fetchval("SELECT last_value + 1 FROM deposit_indexes")
 
 
 async def next_deposit_index(connection: PoolConnectionProxy) -> int:
@@ -81,16 +85,21 @@ async def save_progress(connection: PoolConnectionProxy, swap: Swap) -> None:
     )
 
 
-async def read_watched_addresses(connection: PoolConnectionProxy, asset: str) -> dict[str, UUID]:
+def is_watch_over(margin: str) -> str:
+    return f"swaps.watch_until + {margin} < (SELECT read_through FROM chain_state WHERE chain_state.asset = swaps.deposit_asset)"  # noqa: S608 - fixed parts of the query
+
+
+async def read_watched_addresses(connection: PoolConnectionProxy, asset: str, margin: timedelta) -> dict[str, UUID]:
     records = await connection.fetch(
-        """
-        SELECT deposit_address, id FROM swaps JOIN chain_state ON chain_state.asset = swaps.deposit_asset
+        f"""
+        SELECT deposit_address, id FROM swaps
         WHERE deposit_asset = $1 AND NOT is_deposit_limit_reached
-            AND (status = ANY($2) OR (status = ANY($3) AND coalesce(watch_until >= read_through, true)))
-        """,
+            AND (status = ANY($2) OR (status = ANY($3) AND ({is_watch_over("$4")}) IS NOT TRUE))
+        """,  # noqa: S608 - fixed parts of the query
         asset,
         ACTIVE_STATUSES,
         STATUSES_WATCHED_FOR_A_WHILE,
+        margin,
     )
 
     return {record["deposit_address"]: record["id"] for record in records}

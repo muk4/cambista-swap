@@ -61,7 +61,6 @@ if TYPE_CHECKING:
 
     from cambista.bot_check.base import BotCheck
     from cambista.chains.base import ChainAdapter
-    from cambista.domain.offer import Offer
     from cambista.prices.base import PriceSource
 
 
@@ -151,11 +150,10 @@ def network_work(
 
     for asset, network in outside.networks.items():
         context = NetworkContext(asset, network, config.network_timeout_seconds, database, config.offer, outside.clock, journal)
-        further_deposits = config.deposit_limits.further_deposits
         deposits = Deposits(context, watch_window, config.deposit_limits, outages)
-        collections = Collections(context, config.collection_limits, further_deposits)
+        collections = Collections(context, config.collection_limits, config.deposit_limits)
         work[f"{asset} deposit loop"] = partial(find_and_collect, deposits, collections)
-        work[f"{asset} payment loop"] = Payments(context, config.payment_limits, config.collection_limits, further_deposits).run_once
+        work[f"{asset} payment loop"] = Payments(context, config.payment_limits, config.collection_limits, config.deposit_limits).run_once
 
     return work
 
@@ -207,10 +205,11 @@ def add_guards(app: FastAPI, config: Config, clock: Callable[[], datetime], jour
     add_error_handlers(app, journal.note)
 
 
-def add_swap_routes(app: FastAPI, config: Config, outside: Outside, database: Database, wallets: Wallets) -> None:
+def add_routes(app: FastAPI, config: Config, outside: Outside, database: Database, wallets: Wallets) -> None:
     swaps = Swaps(database, config, wallets, outside.bot_check, outside.clock)
     quotes = Quotes(database, config.offer, wallets, outside.clock)
     examples = Examples(database, config, wallets, outside.bot_check, outside.clock, swaps, quotes)
+    app.include_router(wallets_router(WalletStates(database, config, wallets, outside.clock), config.offer))
     app.include_router(quote_router(quotes, config.offer))
     app.include_router(swaps_router(swaps, examples, config.offer, config.contact_email, config.max_request_body_bytes))
 
@@ -222,11 +221,6 @@ def network_checks(database: Database, config: Config, outside: Outside, stop_pr
     note_silence = Outages(database, outside.clock, config.outage_seconds, config.payment_limits.retry_waits_seconds).note_silence
 
     return NetworkChecks(outside.networks, config.network_timeout_seconds, config.network_loop_seconds, note_silence, stop_process)
-
-
-def add_status_routes(app: FastAPI, health: Health, wallet_states: WalletStates, offer: Offer) -> None:
-    app.include_router(health_router(health))
-    app.include_router(wallets_router(wallet_states, offer))
 
 
 def create_app(
@@ -241,13 +235,13 @@ def create_app(
     journal = HealthJournal(database, config, outside.clock)
     watch = LoopWatch(journal, config.loop_silence_seconds)
     wallets = Wallets(config, outside.networks, outside.clock)
-    faucet = Faucet(database, config, wallets, outside.bot_check, outside.clock)
+    faucet = Faucet(database, config, wallets, outside.bot_check, outside.clock, journal.note)
     work = [
         *background_loops(database, config, outside, checks, journal),
         Loop("faucet claim loop", faucet.forget_old_claims, config.faucet.forget_seconds),
     ]
     loops = Loops(work, migrations.wait_until_done, config.loop_restart_delay_seconds, watch)
-    health = Health(database, migrations, config, Monitored(wallets, journal, watch, outside.clock, checks.has_passed))
+    monitored = Monitored(wallets, journal, watch, outside.clock, checks.has_passed)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
@@ -268,8 +262,8 @@ def create_app(
 
     app = FastAPI(title="cambista-swap", lifespan=lifespan)
     add_guards(app, config, outside.clock, journal)
-    add_status_routes(app, health, WalletStates(database, config, wallets, outside.clock), config.offer)
-    add_swap_routes(app, config, outside, database, wallets)
+    app.include_router(health_router(Health(database, migrations, config, monitored)))
+    add_routes(app, config, outside, database, wallets)
     app.include_router(faucet_router(faucet, config.offer, client_addresses(config), config.max_request_body_bytes))
 
     return app

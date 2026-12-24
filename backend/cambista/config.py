@@ -43,6 +43,7 @@ DEPOSIT_LIMITS = DepositLimits(
     gone_seconds=60,
     lost_check_seconds=3600,
     further_deposits=10,
+    watch_margin_seconds=300,
 )
 
 PAYMENT_LIMITS = PaymentLimits(
@@ -51,7 +52,7 @@ PAYMENT_LIMITS = PaymentLimits(
 
 COLLECTION_LIMITS = CollectionLimits(tries=3, retry_seconds=86400, given_up_check_seconds=600)
 
-FAUCET_LIMITS = FaucetLimits(usd=Decimal(10), claim_window_seconds=86400, answer_wait_seconds=10, check_seconds=0.5, forget_seconds=600)
+FAUCET_LIMITS = FaucetLimits(usd=Decimal(10), claim_window_seconds=86400, answer_wait_seconds=8, check_seconds=0.5, forget_seconds=600)
 
 EXAMPLE_LIMITS = ExampleLimits(deposit_asset="ETH", payout_asset="SOL", usd=Decimal(2), daily=50)
 

@@ -32,6 +32,10 @@ describe("the faucet next to the form", () => {
     expect(find(faucet.page, "dialog .close").getAttribute("aria-label")).toBe(close);
     expect(document.activeElement).toBe(faucet.asset());
   });
+});
+
+describe("the coin of the faucet", () => {
+  useFakeClock();
 
   it("starts with the coin the form sends and follows the coin chosen in the dialog", async () => {
     const faucet = await openedFaucet("en-US");
@@ -44,11 +48,39 @@ describe("the faucet next to the form", () => {
     expect(faucet.text('label[for="faucet-address"]')).toBe("Your address, Solana devnet");
   });
 
+  it("starts with SOL when the form sends SOL", async () => {
+    const faucet = await openedFaucet("en-US");
+
+    await faucet.close();
+    await faucet.choose(faucet.deposit, "SOL");
+    faucet.opener.click();
+    await faucet.wait(0);
+
+    expect(faucet.asset().value).toBe("SOL");
+  });
+
+  it("keeps a separate address for each coin", async () => {
+    const faucet = await openedFaucet("en-US");
+
+    await faucet.write(ETH_ADDRESS);
+    await faucet.choose(faucet.asset(), "SOL");
+
+    expect(faucet.address().value).toBe("");
+
+    await faucet.write("a-sol-address");
+    await faucet.choose(faucet.asset(), "ETH");
+
+    expect(faucet.address().value).toBe(ETH_ADDRESS);
+
+    await faucet.choose(faucet.asset(), "SOL");
+
+    expect(faucet.address().value).toBe("a-sol-address");
+  });
+
   it("closes with the button and gives the focus back to the link", async () => {
     const faucet = await openedFaucet("en-US");
 
-    find<HTMLButtonElement>(faucet.page, "dialog .close").click();
-    await faucet.wait(0);
+    await faucet.close();
 
     expect(faucet.dialog()).toBeNull();
     expect(document.activeElement).toBe(faucet.opener);
@@ -72,10 +104,41 @@ describe("a claim of test coins", () => {
       ]),
     );
     expect(others).toEqual([]);
-    expect(faucet.button().disabled).toBe(true);
+    expect(faucet.button().getAttribute("aria-disabled")).toBe("true");
     expect(faucet.button().getAttribute("aria-busy")).toBe("true");
     expect(faucet.asset().disabled).toBe(true);
     expect(faucet.address().readOnly).toBe(true);
+  });
+
+  it("sends once with Enter twice in the address field", async () => {
+    const faucet = await openedFaucet("en-US");
+
+    await faucet.write(ETH_ADDRESS);
+
+    for (const _press of [1, 2]) {
+      faucet.address().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      await faucet.wait(0);
+    }
+
+    expect(faucet.claims()).toHaveLength(1);
+  });
+});
+
+describe("a claim of test coins with its transaction", () => {
+  useFakeClock();
+
+  it.each([
+    ["en-US", "They usually arrive in under a minute."],
+    ["pl-PL", "Dotrą zwykle w niecałą minutę."],
+  ])("says that SOL arrives sooner (%s)", async (language, time) => {
+    const faucet = await openedFaucet(language);
+
+    await faucet.choose(faucet.asset(), "SOL");
+    await faucet.write("a-sol-address");
+    await faucet.submit();
+    await faucet.grant("abc", "SOL");
+
+    expect(faucet.text("dialog .sent p")).toBe(time);
   });
 
   it.each([
@@ -97,18 +160,50 @@ describe("a claim of test coins", () => {
 
     expect(faucet.dialog()).toBeNull();
   });
+});
+
+describe("a claim of test coins without a transaction yet", () => {
+  useFakeClock();
 
   it.each([
-    ["en-US", "We are sending 0.00625 ETH", "See the address in the explorer"],
-    ["pl-PL", "Wysyłamy 0.00625 ETH", "Zobacz adres w eksploratorze"],
-  ])("links to the address when the transaction is delayed (%s)", async (language, title, link) => {
+    [
+      "en-US",
+      "We are sending 0.00625 ETH",
+      "It is taking longer than usual. Check your address in the explorer in a moment.",
+      "See the address in the explorer",
+    ],
+    ["pl-PL", "Wysyłamy 0.00625 ETH", "Trwa to dłużej niż zwykle. Sprawdź za chwilę swój adres w eksploratorze.", "Zobacz adres w eksploratorze"],
+  ])("links to the address when the transaction is delayed (%s)", async (language, title, delayed, link) => {
     const faucet = await sending(language);
 
     await faucet.grant(null);
 
     expect(faucet.text("dialog h3")).toBe(title);
+    expect(faucet.text("dialog .sent p")).toBe(delayed);
     expect(faucet.text("dialog a")).toBe(link);
     expect(faucet.links()).toEqual([`https://sepolia.etherscan.io/address/${ETH_ADDRESS}`]);
+  });
+
+  it("keeps the claim when the dialog is closed while sending and shows its result on the next opening", async () => {
+    const faucet = await sending("en-US");
+
+    await faucet.close();
+
+    expect(faucet.dialog()?.open).toBe(false);
+    expect(document.activeElement).toBe(faucet.opener);
+
+    await faucet.grant("0xabc");
+    faucet.opener.focus();
+    faucet.opener.click();
+    await faucet.wait(0);
+
+    expect(faucet.dialog()?.open).toBe(true);
+    expect(faucet.text("dialog h3")).toBe("We sent 0.00625 ETH");
+    expect(document.activeElement).toBe(find(faucet.page, "dialog h3"));
+
+    await faucet.close();
+
+    expect(faucet.dialog()).toBeNull();
   });
 });
 
@@ -138,7 +233,7 @@ describe("a claim of test coins that is refused", () => {
     await faucet.refuseWith(status, code, ["address"]);
 
     expect(faucet.addressError()).toEqual({ text: error, isInvalid: true, isFocused: true });
-    expect(faucet.button().disabled).toBe(false);
+    expect(faucet.button().getAttribute("aria-disabled")).toBeNull();
   });
 
   it.each([
@@ -171,13 +266,30 @@ describe("a claim of test coins that gets no coins", () => {
     expect(find(faucet.page, "#faucet-message")).toBeNull();
   });
 
-  it("says the server is starting when there is no answer", async () => {
+  it("says the server is starting when there is no answer, and asks the server", async () => {
     const faucet = await sending("en-US");
 
+    faucet.health().flush("UP");
+    await faucet.wait(0);
     faucet.claim().error(new ProgressEvent("error"));
     await faucet.wait(0);
 
     expect(faucet.text("#faucet-message")).toBe("The server is starting, this can take up to a minute.");
+    expect(faucet.health().request.method).toBe("GET");
+  });
+
+  it("keeps the focus on the button through a claim refused with a message", async () => {
+    const faucet = await openedFaucet("en-US");
+
+    await faucet.write(ETH_ADDRESS);
+    faucet.button().focus();
+    await faucet.submit();
+
+    expect(faucet.button().disabled).toBe(false);
+
+    await faucet.refuseWith(503, "FAUCET_EMPTY");
+
+    expect(document.activeElement).toBe(faucet.button());
   });
 
   it("asks nothing of the server when the bot check does not answer", async () => {

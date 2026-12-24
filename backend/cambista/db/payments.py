@@ -21,12 +21,14 @@ if TYPE_CHECKING:
     from asyncpg.pool import PoolConnectionProxy
 
     from cambista.chains.base import TxState
+    from cambista.domain.deposit_limits import DepositLimits
     from cambista.domain.swap import Swap
 
 
 PAYMENTS = "payments LEFT JOIN swaps ON swaps.id = payments.swap_id LEFT JOIN deposits ON deposits.id = payments.deposit_id"
+LEAVES_A_DEPOSIT_ADDRESS = "payments.kind IN ('refund', 'sweep')"
 FROM_INDEX = f"""
-    CASE WHEN payments.kind IN ('refund', 'sweep') THEN swaps.deposit_index
+    CASE WHEN {LEAVES_A_DEPOSIT_ADDRESS} THEN swaps.deposit_index
         WHEN payments.kind = 'example_deposit' THEN {TEST_WALLET_INDEX} END AS from_index
 """
 IS_MAIN = "coalesce(deposits.is_main, false) AS is_main"
@@ -135,13 +137,8 @@ async def insert_collection(connection: PoolConnectionProxy, swap_id: UUID, asse
     return await _queue_payment(connection, PaymentKind.SWEEP, swap_id, None, asset, to_address, amount)
 
 
-async def insert_faucet_payment(connection: PoolConnectionProxy, asset: str, to_address: str, amount: Decimal, held_until: datetime | None) -> int:
-    payment_id = await _queue_payment(connection, PaymentKind.FAUCET, None, None, asset, to_address, amount)
-
-    if held_until is not None:
-        await save_retry(connection, payment_id, 0, held_until)
-
-    return payment_id
+async def insert_faucet_payment(connection: PoolConnectionProxy, asset: str, to_address: str, amount: Decimal) -> int:
+    return await _queue_payment(connection, PaymentKind.FAUCET, None, None, asset, to_address, amount)
 
 
 async def insert_example_deposit(connection: PoolConnectionProxy, swap: Swap) -> None:
@@ -159,14 +156,15 @@ async def read_signing(connection: PoolConnectionProxy, payment_id: int) -> Sign
     return Signing(PaymentStatus(records[0]["status"]), records[0]["tx_hash"])
 
 
-async def read_last_txs(connection: PoolConnectionProxy, asset: str) -> dict[int | None, LastTx]:
+async def read_last_txs(connection: PoolConnectionProxy, asset: str, from_indexes: Collection[int | None]) -> dict[int | None, LastTx]:
     records = await connection.fetch(
         f"""
         SELECT DISTINCT ON (1) {FROM_INDEX}, payment_txs.id AS last_id, payment_txs.chain_data
         FROM {PAYMENTS} JOIN payment_txs ON payment_txs.payment_id = payments.id
-        WHERE payments.asset = $1 ORDER BY 1, payment_txs.id DESC
+        WHERE payments.asset = $1 AND (NOT {LEAVES_A_DEPOSIT_ADDRESS} OR swaps.deposit_index = ANY($2)) ORDER BY 1, payment_txs.id DESC
         """,  # noqa: S608 - fixed parts of the query
         asset,
+        list(from_indexes),
     )
 
     return {record["from_index"]: LastTx(record["last_id"], json.loads(record["chain_data"])) for record in records}
@@ -189,7 +187,7 @@ async def read_payments_from(connection: PoolConnectionProxy, asset: str, addres
     return {record["deposit_address"]: set(record["tx_hashes"]) for record in records}
 
 
-async def read_ledger(connection: PoolConnectionProxy, asset: str, now: datetime, further_deposits: int) -> Ledger:
+async def read_ledger(connection: PoolConnectionProxy, asset: str, now: datetime, limits: DepositLimits) -> Ledger:
     sent = await connection.fetch(f"{TXS} ORDER BY deposits.is_main DESC NULLS LAST, payments.id", asset, PaymentStatus.SENT)
     given_up = await connection.fetch(
         f"{TXS} AND payment_txs.state = ANY($3) ORDER BY payments.id",
@@ -197,12 +195,13 @@ async def read_ledger(connection: PoolConnectionProxy, asset: str, now: datetime
         PaymentStatus.FAILED,
         OPEN_KINDS,
     )
-    ready = await connection.fetch(
+    records = await connection.fetch(
         f"""
         WITH ready AS (
             SELECT {COLUMNS}, payments.deposit_id, swaps.status AS swap_status FROM {PAYMENTS}
-            WHERE payments.asset = $1 AND (payments.status = $2 OR (payments.status = $3 AND payments.next_attempt_at <= $4))
-                AND (payments.kind <> 'sweep' OR ({owes_nothing("$4", "$5")}))
+            WHERE payments.asset = $1 AND payments.kind = ANY($7)
+                AND (payments.status = $2 OR (payments.status = $3 AND payments.next_attempt_at <= $4))
+                AND (payments.kind <> 'sweep' OR ({owes_nothing("$4", "$5", "$6")}))
         )
         SELECT * FROM ready WHERE deposit_id IS NULL OR is_main OR deposit_id IN ({returned_deposits("SELECT swap_id FROM ready", "$5")})
         ORDER BY kind = 'sweep', deposit_id IS NULL, is_main DESC, id
@@ -211,14 +210,17 @@ async def read_ledger(connection: PoolConnectionProxy, asset: str, now: datetime
         PaymentStatus.QUEUED,
         PaymentStatus.RETRY_WAIT,
         now,
-        further_deposits,
+        limits.further_deposits,
+        limits.watch_margin,
+        list(PaymentKind),
     )
+    ready = [payment for record in records if (payment := _payment(record)).is_due(_swap_status(record))]
 
     return Ledger(
         sent=list(map(_sent_payment, sent)),
         given_up=list(map(_sent_payment, given_up)),
-        ready=[payment for record in ready if (payment := _payment(record)).is_due(_swap_status(record))],
-        last_txs=await read_last_txs(connection, asset),
+        ready=ready,
+        last_txs=await read_last_txs(connection, asset, {payment.from_index for payment in ready}),
     )
 
 

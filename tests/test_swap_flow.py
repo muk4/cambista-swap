@@ -44,6 +44,7 @@ ALLOWED = {
     (SwapStatus.PAYING_OUT, SwapStatus.FAILED),
     (SwapStatus.WAITING_DEPOSIT, SwapStatus.REFUNDING),
     (SwapStatus.WAITING_DEPOSIT, SwapStatus.EXPIRED),
+    (SwapStatus.WAITING_DEPOSIT, SwapStatus.FAILED),
     (SwapStatus.EXPIRED, SwapStatus.REFUNDING),
     (SwapStatus.REFUNDING, SwapStatus.CONFIRMING),
     (SwapStatus.REFUNDING, SwapStatus.REFUNDED),
