@@ -49,29 +49,21 @@ async def test_a_provider_that_did_not_answer_about_one_address_is_no_error(stag
     assert await health(stage.client) == OK
 
 
-async def test_a_deposit_check_that_breaks_is_told(stage: Stage) -> None:
+@pytest.mark.parametrize(
+    ("failure", "said"),
+    [(RuntimeError("a bug"), degraded("UNHANDLED_ERROR ETH")), *((silence, OK) for silence in SILENCES)],
+    ids=["bug", *SILENCE_NAMES],
+)
+async def test_only_a_deposit_check_that_broke_by_itself_is_told(stage: Stage, failure: Exception, said: tuple[int, str]) -> None:
     network = InterferingNetwork(stage.networks["ETH"])
-    network.before["deposit_state"] = failing(RuntimeError("a bug"))
+    network.before["deposit_state"] = failing(failure)
     stage.deposit(await stage.create())
 
     async with stage.copy(ETH=network) as copy:
         await copy.find_deposits()
 
     assert "deposit_state" in network.calls
-    assert await health(stage.client) == degraded("UNHANDLED_ERROR ETH")
-
-
-@pytest.mark.parametrize("silence", SILENCES, ids=SILENCE_NAMES)
-async def test_a_provider_that_does_not_answer_about_a_deposit_is_no_error(stage: Stage, silence: Exception) -> None:
-    network = InterferingNetwork(stage.networks["ETH"])
-    network.before["deposit_state"] = failing(silence)
-    stage.deposit(await stage.create())
-
-    async with stage.copy(ETH=network) as copy:
-        await copy.find_deposits()
-
-    assert "deposit_state" in network.calls
-    assert await health(stage.client) == OK
+    assert await health(stage.client) == said
 
 
 async def test_a_deposit_answer_that_cannot_be_saved_is_told(stage: Stage) -> None:
