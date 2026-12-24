@@ -16,6 +16,7 @@ import {
 import { takeUntilDestroyed, toObservable } from "@angular/core/rxjs-interop";
 import { Router } from "@angular/router";
 import { concatMap, defaultIfEmpty, EMPTY, filter, type Observable, of, takeUntil, throwError, timeout } from "rxjs";
+import { takeAddress } from "../address";
 import { type components, offer } from "../api/schema";
 import { config } from "../config";
 import { RateLimit } from "../rate-limit";
@@ -64,7 +65,7 @@ function refusalFrom(body: Partial<ErrorBody> | null): Refusal {
   selector: "app-swap-order",
   imports: [Turnstile],
   templateUrl: "./swap-order.html",
-  styleUrls: ["./fields.css", "../address-field.css", "./swap-order.css"],
+  styleUrls: ["./fields.css", "../address-field.css", "../send-form.css", "./swap-order.css"],
 })
 export class SwapOrder {
   private readonly swaps = inject(Swaps);
@@ -143,11 +144,7 @@ export class SwapOrder {
   });
 
   protected typeAddress(field: HTMLTextAreaElement, asset: AssetCode, side: Side): void {
-    const address = field.value.replace(/\s/gu, "");
-
-    if (address !== field.value) {
-      field.value = address;
-    }
+    const address = takeAddress(field);
 
     this.addresses.update((addresses) => ({ ...addresses, [asset]: address }));
     this.errors.update((errors) => ({ ...errors, [side]: null }));

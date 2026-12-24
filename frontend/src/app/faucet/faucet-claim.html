@@ -1,0 +1,54 @@
+@let faucet = texts.current().faucet;
+@if (sent(); as grant) {
+  <div class="sent">
+    <h3 #result tabindex="-1">{{ grant.tx_hash ? faucet.sent(grant.amount, grant.asset) : faucet.sending(grant.amount, grant.asset) }}</h3>
+    <p>{{ grant.tx_hash ? faucet.usualTime(grant.asset) : faucet.delayed }}</p>
+    @if (grant.tx_hash) {
+      <app-explorer-link [asset]="grant.asset" [of]="grant.tx_hash">{{ faucet.seeTransaction }}</app-explorer-link>
+    } @else {
+      <app-explorer-link [asset]="grant.asset" page="address" [of]="grant.address">{{ texts.current().swapPage.seeAddress }}</app-explorer-link>
+    }
+  </div>
+  <button type="button" class="primary" (click)="done.emit()">{{ faucet.back }}</button>
+} @else {
+  <form novalidate (submit)="submit($event)">
+    <label for="faucet-asset">{{ faucet.coin }}</label>
+    <select #assetSelect id="faucet-asset" [disabled]="isSending()" (change)="choose(assetSelect.value)">
+      @for (code of assets; track code) {
+        <option [value]="code" [selected]="code === asset()">{{ code }}</option>
+      }
+    </select>
+
+    <label for="faucet-address">{{ faucet.address(networks[asset()].name) }}</label>
+    <textarea
+      #addressField
+      id="faucet-address"
+      rows="1"
+      autocomplete="off"
+      autocapitalize="off"
+      [maxLength]="addressMaxLength"
+      spellcheck="false"
+      [placeholder]="networks[asset()].chain === 'Ethereum' ? '0x...' : ''"
+      [readOnly]="isSending()"
+      [attr.aria-invalid]="addressError() !== ''"
+      [attr.aria-describedby]="addressError() ? 'faucet-address-error' : null"
+      [value]="address()"
+      (input)="typeAddress(addressField)"
+      (keydown.enter)="submit($event)"
+    ></textarea>
+    @if (addressError()) {
+      <p class="error" id="faucet-address-error" role="alert">{{ addressError() }}</p>
+    }
+
+    @if (message()) {
+      <p class="message" id="faucet-message" role="alert">{{ message() }}</p>
+    }
+
+    <app-turnstile />
+    <app-server-notice />
+
+    <button type="submit" class="primary" [disabled]="isSending()" [attr.aria-busy]="isSending()">
+      {{ amount() ? faucet.get(amount(), asset()) : faucet.open }}
+    </button>
+  </form>
+}

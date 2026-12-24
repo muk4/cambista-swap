@@ -53,7 +53,7 @@
           "options": {
             "tsConfig": "tsconfig.json",
             "buildTarget": "frontend:build",
-            "setupFiles": ["src/testing/clear-storage.ts"]
+            "setupFiles": ["src/testing/clear-storage.ts", "src/testing/dialog.ts"]
           }
         }
       }

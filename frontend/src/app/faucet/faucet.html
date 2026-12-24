@@ -1,0 +1,15 @@
+@let faucet = texts.current().faucet;
+<button #opener type="button" class="text-link" aria-haspopup="dialog" (click)="open()">{{ faucet.open }}</button>
+@if (isOpen()) {
+  <dialog #dialog aria-labelledby="faucet-title" (close)="isOpen.set(false); opener.focus()">
+    <div class="heading">
+      <h2 id="faucet-title">{{ faucet.title }}</h2>
+      <button type="button" class="close" [attr.aria-label]="faucet.close" (click)="dialog.close()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="m6 6 12 12M18 6 6 18" />
+        </svg>
+      </button>
+    </div>
+    <app-faucet-claim [asset]="asset()" (done)="dialog.close()" />
+  </dialog>
+}

@@ -1,0 +1,31 @@
+select {
+  width: 100%;
+}
+
+.sent {
+  margin-top: 1.5rem;
+  padding: 1.25rem;
+  border: 1px solid var(--good-edge);
+  border-radius: 0.5rem;
+  background: var(--good-surface);
+  color: var(--good-ink);
+  overflow-wrap: anywhere;
+}
+
+h3 {
+  margin: 0;
+  font-size: 1.375rem;
+}
+
+h3:focus {
+  outline: none;
+}
+
+.sent p {
+  margin: 0.75rem 0 0;
+}
+
+.primary {
+  width: 100%;
+  margin-top: 1.5rem;
+}

@@ -1,6 +1,9 @@
 @let form = texts.current().swapForm;
 <app-return-link />
-<h1>{{ form.title }}</h1>
+<div class="heading">
+  <h1>{{ form.title }}</h1>
+  <app-faucet [asset]="deposit()" />
+</div>
 
 <label for="amount">{{ form.youSend }}</label>
 <div class="row">
