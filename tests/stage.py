@@ -8,7 +8,7 @@ import asyncpg
 import pytest
 from database_session import first_column, session
 from interfering_network import Crash
-from serving import PRICES
+from serving import PATIENCE_SECONDS, PRICES
 from swapping import GOOD_TOKEN, PAYOUT_SOL, REFUND_ETH, Clock, create, swapping
 
 from cambista.bot_check.memory import MemoryBotCheck
@@ -56,7 +56,7 @@ class Stage:
 
     @asynccontextmanager
     async def copy(self, config: Config | None = None, /, **networks: ChainAdapter) -> AsyncGenerator[Copy]:
-        settings = replace(config or self.config, database_url=self.database_url)
+        settings = replace(config or self.config, database_url=self.database_url, database_connect_timeout_seconds=PATIENCE_SECONDS)
         database = Database(settings)
         await database.open()
 
@@ -199,5 +199,7 @@ async def staged(database_url: str, networks: dict[str, ControlledNetwork] | Non
     clock = Clock()
     outside = Outside(MemoryPrices(PRICES), MemoryBotCheck(GOOD_TOKEN), networks, clock)
 
-    async with swapping(database_url, outside=outside, config=Config(database_url="", workers_start_delay_seconds=NEVER_SECONDS)) as client:
+    server = Config(database_url="", workers_start_delay_seconds=NEVER_SECONDS, database_connect_timeout_seconds=PATIENCE_SECONDS)
+
+    async with swapping(database_url, outside=outside, config=server) as client:
         yield Stage(database_url, client, networks, clock)

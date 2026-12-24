@@ -57,8 +57,8 @@ async def wait_until_healthy(client: AsyncClient) -> None:
             await asyncio.sleep(0.05)
 
 
-async def eventually(check: Callable[[], Awaitable[bool]]) -> None:
-    async with asyncio.timeout(PATIENCE_SECONDS):
+async def eventually(check: Callable[[], Awaitable[bool]], patience_seconds: float = PATIENCE_SECONDS) -> None:
+    async with asyncio.timeout(patience_seconds):
         while True:
             if await check():
                 return

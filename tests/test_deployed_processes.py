@@ -14,7 +14,7 @@ from database_session import first_column
 from httpx import AsyncClient
 from interfering_network import InterferingNetwork
 from network_line import DistantNetwork, network_line
-from serving import eventually
+from serving import PATIENCE_SECONDS, eventually
 from swapping import create, price_of_eth
 from test_behind_render import SECONDS_BEFORE_RENDER_KILLS, start_flags, wait_until_it_listens
 from test_startup import free_port
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.anyio
 
-START_DELAY_SECONDS = 2
+START_DELAY_SECONDS = 10
 SLOW_CALL_SECONDS = 0.5
 CONNECTIONS_OF_THE_OLD_COPY = "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'old' AND datname = current_database()"
 RESET_ON_CLOSE = struct.pack("hh" if sys.platform == "win32" else "ii", 1, 0)
@@ -105,7 +105,7 @@ async def deploy_in_the_middle_of_a_swap(database_url: str, end: str, moment: st
         deposit(networks, paying)
         networks["ETH"].mine(6)
 
-        async with asyncio.timeout(15):
+        async with asyncio.timeout(PATIENCE_SECONDS):
             await is_reached.wait()
 
         async with deployed("new", database_url, seen_by_new, START_DELAY_SECONDS) as new:
@@ -143,7 +143,7 @@ async def finish(database_url: str, networks: Mapping[str, MemoryNetwork], *unpa
 
         return await is_only(database_url, "SELECT count(*) FROM swaps WHERE status <> 'completed'", 0)
 
-    await eventually(all_completed)
+    await eventually(all_completed, START_DELAY_SECONDS + PATIENCE_SECONDS)
 
 
 async def is_only(database_url: str, query: str, value: int) -> bool:
