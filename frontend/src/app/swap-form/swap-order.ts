@@ -5,7 +5,7 @@ import { config } from "../config";
 import { type NewSwap, Swaps } from "../swaps";
 import { Texts } from "../texts/texts";
 import type { AssetCode, RateType, Shortage } from "./quotes";
-import type { Refusal } from "./refusal";
+import { knownRefusal } from "./refusal";
 import { type CreateSwap, SendSwap } from "./send-swap";
 
 type Side = "payout" | "refund";
@@ -72,7 +72,7 @@ export class SwapOrder {
     return (check) => this.swaps.create({ ...body, ...check });
   });
   protected readonly question = computed(() => [this.pair(), this.rateType(), this.amount()].join());
-  protected readonly known = computed(() => this.knownOutage() ?? this.knownShortage());
+  protected readonly known = computed(() => knownRefusal(this.downNetwork(), this.shortage()));
 
   protected typeAddress(field: HTMLTextAreaElement, asset: AssetCode, side: Side): void {
     const address = takeAddress(field);
@@ -133,18 +133,6 @@ export class SwapOrder {
       payout: fields.includes("payout_address") ? "invalid" : null,
       refund: fields.includes("refund_address") ? "invalid" : null,
     }));
-  }
-
-  private knownOutage(): Refusal | null {
-    const asset = this.downNetwork();
-
-    return asset && { code: "PROVIDER_DOWN", asset };
-  }
-
-  private knownShortage(): Refusal | null {
-    const shortage = this.shortage();
-
-    return shortage && { code: "NO_LIQUIDITY", shortage };
   }
 
   private addressError(side: Side, asset: AssetCode): string {

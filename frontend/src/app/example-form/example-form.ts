@@ -10,7 +10,7 @@ import { PageLink } from "../page-link";
 import { ServerNotice } from "../server-notice/server-notice";
 import { type AssetCode, Quotes, type RateType } from "../swap-form/quotes";
 import { RatePicker } from "../swap-form/rate-picker";
-import type { Refusal } from "../swap-form/refusal";
+import { knownRefusal } from "../swap-form/refusal";
 import { ReturnLink } from "../swap-form/return-link";
 import { type CreateSwap, SendSwap } from "../swap-form/send-swap";
 import { type NewExample, Swaps } from "../swaps";
@@ -58,7 +58,11 @@ export class ExampleForm {
 
     return (check) => this.swaps.createExample({ ...(Object.fromEntries([["rate_type", rateType]]) as Pick<NewExample, "rate_type">), ...check });
   });
-  protected readonly known = computed(() => this.knownOutage() ?? this.knownShortage());
+  protected readonly known = computed(() => {
+    const offered = this.offered();
+
+    return knownRefusal(offered?.down_network, offered?.shortage ? { asset: this.payout(), maximum: null } : null);
+  });
 
   protected submit(event: Event): void {
     event.preventDefault();
@@ -69,15 +73,5 @@ export class ExampleForm {
 
     this.sender().forgetRefusal();
     this.sender().send();
-  }
-
-  private knownOutage(): Refusal | null {
-    const asset = this.offered()?.down_network;
-
-    return asset ? { code: "PROVIDER_DOWN", asset: asset as AssetCode } : null;
-  }
-
-  private knownShortage(): Refusal | null {
-    return this.offered()?.shortage ? { code: "NO_LIQUIDITY", shortage: { asset: this.payout(), maximum: null } } : null;
   }
 }
