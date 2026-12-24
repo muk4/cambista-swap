@@ -59,6 +59,17 @@ async def test_every_connection_keeps_its_timeouts(database_url: str) -> None:
         await database.close()
 
 
+async def test_a_forgotten_transaction_ends_after_15_seconds_by_default(database_url: str) -> None:
+    database = Database(Config(database_url=database_url))
+    await database.open()
+
+    try:
+        async with database.connection() as connection:
+            assert await connection.fetchval("SHOW idle_in_transaction_session_timeout") == "15s"
+    finally:
+        await database.close()
+
+
 async def test_a_query_on_a_database_gone_silent_gives_up_after_the_command_timeout(database_switch: TcpSwitch) -> None:
     database = Database(Config(database_url=database_switch.url, database_command_timeout_seconds=1))
     await database.open()

@@ -137,7 +137,7 @@ The same names are used in the database, in the API and in the frontend. The fro
 | Payments, separate for every network | every 5 seconds | signs, sends, checks and retries |
 | Prices | every 60 seconds | fetches prices from Kraken and saves them in the `prices` table |
 
-The whole backend is async. We call blocking libraries in a separate thread, so that they do not stop the API. Every loop catches errors, has timeouts on network calls and records that it is alive; `GET /health` shows a loop that has stopped. A loop that crashed starts again. The database has `lock_timeout` and `statement_timeout`.
+The whole backend is async. We call blocking libraries in a separate thread, so that they do not stop the API. Every loop catches errors, has timeouts on network calls and records that it is alive; `GET /health` shows a loop that has stopped. A loop that crashed starts again. The database has `lock_timeout` and `statement_timeout`, and `idle_in_transaction_session_timeout` releases the locks of a copy that vanished in the middle of a transaction after 15 seconds.
 
 ## 4. Swap flow
 
@@ -186,4 +186,4 @@ Rules that must not be broken:
 
 ### Two copies at once
 
-During a deployment the old and the new copy run side by side for a while. So that both do not send money at once, the loops, except prices, start with a delay of `WORKERS_START_DELAY_SECONDS`: 180 on Render (set in `render.yaml`), 0 locally and in tests. The API works right away. Migrations must not break the old copy, and each copy has at most 6 database connections, because Supabase Free allows 15 by default. We connect to Supabase through the pooler in session mode.
+During a deployment the old and the new copy run side by side for a while. So that both do not send money at once, the loops, except prices, start with a delay of `WORKERS_START_DELAY_SECONDS`: 180 on Render (set in `render.yaml`), 0 locally and in tests. The API works right away. Migrations must not break the old copy, and each copy has at most 6 database connections, because Supabase Free allows 15 by default. We connect to Supabase through the pooler in session mode. A copy told to stop gives open requests, and then the current pass of each network loop, up to 10 seconds to finish, starts no new pass and closes its connections, all within the 30 seconds after which Render kills it.
