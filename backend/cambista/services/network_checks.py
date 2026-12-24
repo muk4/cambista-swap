@@ -38,6 +38,9 @@ class NetworkChecks:
                 retries.add_done_callback(self._report_wrong)
                 self._retries.append(retries)
 
+    def has_passed(self, asset: str) -> bool:
+        return self._passed[asset].is_set()
+
     async def wait_until_passed(self, asset: str) -> None:
         await self._passed[asset].wait()
 

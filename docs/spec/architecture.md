@@ -127,7 +127,7 @@ For `GET /health`, the `health_events` table holds the time of the last event (`
 
 `GET /health` answers 503 with `DOWN` only when the database does not answer, because Render takes any other status than 2xx for a broken version. Everything else is 200: `OK`, or `LOW: ETH, ETH test`, `DEGRADED: ...`, or both joined with `; `. No other answer may contain "OK", because UptimeRobot looks for that word.
 
-- **Low.** A payout wallet or the ETH test wallet (`test_wallets`) is worth less than `low_balance_usd`. The page uses the same rule. Health asks a network for a balance at most every 5 minutes (`health_balance_max_age_seconds`), and takes a newer one when the page or the form has read it.
+- **Low.** A payout wallet or the ETH test wallet (`test_wallets`) is worth less than `low_balance_usd`. The page uses the same rule. Health asks no network for a balance before it has passed its check. Health asks a network for a balance at most every 5 minutes (`health_balance_max_age_seconds`), and takes a newer one when the page or the form has read it.
 - **Degraded for an hour** after the last event of its kind:
 
 | Code | When |

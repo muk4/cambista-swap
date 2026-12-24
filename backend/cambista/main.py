@@ -215,7 +215,7 @@ def create_app(
     background = background_loops(database, config, outside, checks, journal)
     loops = Loops(background, migrations.wait_until_done, config.loop_restart_delay_seconds, watch)
     wallets = Wallets(config, outside.networks, outside.clock)
-    health = Health(database, migrations, config, Monitored(wallets, journal, watch, outside.clock))
+    health = Health(database, migrations, config, Monitored(wallets, journal, watch, outside.clock, checks.has_passed))
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:

@@ -142,7 +142,9 @@ async def test_health_gives_up_the_question_it_no_longer_waits_for() -> None:
     config = Config(database_url=UNREACHABLE_URL, health_timeout_seconds=0.1)
     wallets = Wallets(config, {}, utc_now)
     journal = HealthJournal(database, config, utc_now)
-    health_of_a_hanging_database = Health(database, migrations, config, Monitored(wallets, journal, LoopWatch(journal, 1), utc_now))
+    health_of_a_hanging_database = Health(
+        database, migrations, config, Monitored(wallets, journal, LoopWatch(journal, 1), utc_now, lambda _asset: True)
+    )
 
     assert not (await health_of_a_hanging_database.report()).is_database_up
 

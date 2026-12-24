@@ -44,6 +44,7 @@ class Monitored:
     journal: HealthJournal
     loops: LoopWatch
     clock: Callable[[], datetime]
+    has_passed_its_check: Callable[[str], bool]
 
 
 @dataclass(frozen=True)
@@ -68,7 +69,7 @@ class Health:
             return DOWN
 
         since = self._monitored.clock() - timedelta(seconds=self._config.health_window_seconds)
-        wallets = self._monitored.wallets.service_wallets()
+        wallets = [wallet for wallet in self._monitored.wallets.service_wallets() if self._monitored.has_passed_its_check(wallet.asset)]
         stored, balances = await asyncio.gather(self._probe(since), self._read_balances(wallets))
 
         if stored is None:
