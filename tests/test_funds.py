@@ -1,4 +1,5 @@
 from dataclasses import replace
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -10,13 +11,14 @@ from cambista.domain.quote import Quote, QuoteRequest, Shortage, make_quote
 from cambista.domain.refusal import InvalidInputError
 
 PRICES = {"ETH": Decimal(1600), "SOL": Decimal(80)}
-NOTHING = Commitments(reserved=Decimal(0), paid_out=Decimal(0), today=Decimal(0))
+NOTHING = Commitments(reserved=Decimal(0), settling=Decimal(0), today=Decimal(0))
+AT = datetime(2026, 12, 23, tzinfo=UTC)
 
 
-def funds(balance: str | None, reserved: str = "0", paid_out: str = "0", today: str = "0", paid_out_before: str = "0") -> Funds:
-    wallet = None if balance is None else Wallet(Decimal(balance), Decimal(paid_out_before))
+def funds(balance: str | None, reserved: str = "0", settling: str = "0", today: str = "0") -> Funds:
+    wallet = None if balance is None else Wallet(Decimal(balance), AT)
 
-    return Funds(Commitments(Decimal(reserved), Decimal(paid_out), Decimal(today)), wallet)
+    return Funds(Commitments(Decimal(reserved), Decimal(settling), Decimal(today)), wallet)
 
 
 def quote(available: Funds | None, amount: str | None = "0.01", rate_type: RateType = RateType.FLOATING) -> Quote:
@@ -29,15 +31,15 @@ def quote(available: Funds | None, amount: str | None = "0.01", rate_type: RateT
         (funds("1"), "0.9"),
         (funds("1", reserved="0.5"), "0.4"),
         (funds("1", reserved="0.95"), "0"),
-        (funds("1", reserved="0.5", paid_out="7", paid_out_before="7"), "0.4"),
-        (funds("1", reserved="0.5", paid_out="7.1", paid_out_before="7"), "0.3"),
+        (funds("1", reserved="0.5", settling="0.1"), "0.3"),
+        (funds("1", settling="0.95"), "0"),
         (funds("0"), "0"),
         (funds("100"), "6.25"),
         (funds("100", today="6"), "0.25"),
         (funds("100", today="7"), "0"),
         (funds("1", reserved="0.5", today="6"), "0.25"),
         (funds(None), "6.25"),
-        (funds(None, reserved="50", today="6"), "0.25"),
+        (funds(None, reserved="50", settling="50", today="6"), "0.25"),
     ],
 )
 def test_what_is_available_is_the_lower_of_the_free_funds_and_the_rest_of_the_daily_limit(known: Funds, available: str) -> None:
@@ -89,7 +91,7 @@ def test_without_enough_for_the_minimum_the_coin_is_out_whatever_the_amount(amou
 def test_enough_for_exactly_the_minimum_is_not_out() -> None:
     exactly = funds("0.02425", today="0")
 
-    assert quote(replace(exactly, wallet=Wallet(Decimal("0.02425") / Decimal("0.9") + Decimal("1e-20"), Decimal(0))), "0.00125").shortage is None
+    assert quote(replace(exactly, wallet=Wallet(Decimal("0.02425") / Decimal("0.9") + Decimal("1e-20"), AT)), "0.00125").shortage is None
 
 
 @pytest.mark.parametrize(("balance", "maximum", "first"), [("0.1", "0.004639", "0.0046"), ("0.0274", "0.001271", "0.00125")])
@@ -105,7 +107,7 @@ def test_the_lowered_maximum_never_pays_out_more_than_is_available(prices: tuple
     prices_usd = {"ETH": Decimal(prices[0]), "SOL": Decimal(prices[1])}
 
     for step in range(1, 200):
-        known = Funds(NOTHING, Wallet(Decimal(step) * 3 / prices_usd["SOL"], Decimal(0)))
+        known = Funds(NOTHING, Wallet(Decimal(step) * 3 / prices_usd["SOL"], AT))
         highest = make_quote(OFFER, prices_usd, QuoteRequest("ETH", "SOL", rate_type, None), known).limits.maximum
 
         if highest >= make_quote(OFFER, prices_usd, QuoteRequest("ETH", "SOL", rate_type, None)).limits.minimum:

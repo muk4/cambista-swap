@@ -5,19 +5,21 @@ from typing import TYPE_CHECKING
 from cambista.domain.amounts import EXACT
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from cambista.domain.offer import Offer
 
 
 @dataclass(frozen=True)
 class Wallet:
     balance: Decimal
-    paid_out_before: Decimal
+    settled_before: datetime
 
 
 @dataclass(frozen=True)
 class Commitments:
     reserved: Decimal
-    paid_out: Decimal
+    settling: Decimal
     today: Decimal
 
 
@@ -31,7 +33,7 @@ class Funds:
             available = offer.daily_payout_usd / price_usd - self.commitments.today
 
             if self.wallet is not None:
-                paid_out_since = self.commitments.paid_out - self.wallet.paid_out_before
-                available = min(available, self.wallet.balance * offer.wallet_share - self.commitments.reserved - paid_out_since)
+                free = self.wallet.balance * offer.wallet_share - self.commitments.reserved - self.commitments.settling
+                available = min(available, free)
 
         return max(available, Decimal(0))

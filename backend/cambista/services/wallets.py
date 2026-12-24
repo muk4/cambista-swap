@@ -1,10 +1,9 @@
 import asyncio
 import logging
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from cambista.db.commitments import read_commitments
-from cambista.domain.days import day_start
 from cambista.domain.funds import Wallet
 from cambista.domain.refusal import ProviderDownError
 
@@ -14,7 +13,6 @@ if TYPE_CHECKING:
 
     from cambista.chains.base import ChainAdapter
     from cambista.config import Config
-    from cambista.db.database import Database
 
 logger = logging.getLogger(__name__)
 
@@ -26,8 +24,7 @@ class _Shown:
 
 
 class Wallets:
-    def __init__(self, database: Database, config: Config, networks: Mapping[str, ChainAdapter], clock: Callable[[], datetime]) -> None:
-        self._database = database
+    def __init__(self, config: Config, networks: Mapping[str, ChainAdapter], clock: Callable[[], datetime]) -> None:
         self._config = config
         self._networks = networks
         self._clock = clock
@@ -45,8 +42,7 @@ class Wallets:
     async def ask(self, asset: str) -> Wallet:
         network = self.network(asset)
 
-        async with self._database.connection() as connection:
-            before = await read_commitments(connection, asset, day_start(self._clock()))
+        settled_before = self._clock() - timedelta(seconds=self._config.settled_payout_margin_seconds)
 
         try:
             async with asyncio.timeout(self._config.network_timeout_seconds):
@@ -55,7 +51,7 @@ class Wallets:
             logger.exception("The balance of the %s payout wallet was not read", asset)
             raise ProviderDownError(asset) from error
 
-        return Wallet(balance, before.paid_out)
+        return Wallet(balance, settled_before)
 
     async def shown(self, asset: str) -> Wallet | None:
         if asset not in self._networks:

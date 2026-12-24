@@ -24,6 +24,7 @@ class InterferingNetwork:
         self.before: dict[str, Interference] = {}
         self.after: dict[str, Interference] = {}
         self.calls: list[str] = []
+        self.outdated_balance: Decimal | None = None
 
     def is_valid_address(self, address: str) -> bool:
         return self._network.is_valid_address(address)
@@ -35,7 +36,9 @@ class InterferingNetwork:
         return self._network.payout_address()
 
     async def balance(self, address: str) -> Decimal:
-        return await self._around("balance", lambda: self._network.balance(address))
+        balance = await self._around("balance", lambda: self._network.balance(address))
+
+        return balance if self.outdated_balance is None else self.outdated_balance
 
     async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> tuple[list[Deposit], Cursor]:
         return await self._around("find_deposits", lambda: self._network.find_deposits(addresses, cursor))

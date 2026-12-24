@@ -27,6 +27,6 @@ class Quotes:
 
         async with self._database.connection() as connection:
             prices_usd = await read_prices(connection)
-            commitments = await read_commitments(connection, request.payout_asset, day_start(self._clock()))
+            commitments = await read_commitments(connection, request.payout_asset, day_start(self._clock()), wallet)
 
         return make_quote(self._offer, prices_usd, request, Funds(commitments, wallet))

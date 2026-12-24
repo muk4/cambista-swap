@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.anyio
 
+MARGIN_SECONDS = Config(database_url="").settled_payout_margin_seconds
 OUT_OF_SOL = refusal(503, "NO_LIQUIDITY", asset="SOL")
 TOO_MANY = refusal(503, "SWAP_LIMIT")
 FINAL = ["completed", "expired", "refunded", "failed"]
@@ -35,7 +36,7 @@ INSERT_LIKE_AN_OLDER_COPY = """
 
 
 @asynccontextmanager
-async def server(stage: Stage, config: Config | None = None, **networks: ChainAdapter) -> AsyncGenerator[AsyncClient]:
+async def server(stage: Stage, config: Config | None = None, /, **networks: ChainAdapter) -> AsyncGenerator[AsyncClient]:
     outside = replace(outside_world(), networks={**stage.networks, **networks}, clock=stage.clock)
     settings = replace(config or Config(database_url=""), workers_start_delay_seconds=3600)
 
@@ -235,7 +236,7 @@ async def free_eth(stage: Stage) -> object:
     return (await quoted(stage, deposit_asset="SOL", payout_asset="ETH"))["maximum"]
 
 
-async def test_money_on_its_way_is_counted_once_at_every_moment(stage: Stage) -> None:
+async def test_money_on_its_way_is_counted_at_every_moment_and_also_for_a_while_after_it_arrived(stage: Stage) -> None:
     fund(stage, "0.02", "ETH")
     seen = [await free_eth(stage)]
 
@@ -251,7 +252,10 @@ async def test_money_on_its_way_is_counted_once_at_every_moment(stage: Stage) ->
             seen.append(await free_eth(stage))
 
     assert await stage.status(swap) == "completed"
-    assert seen == ["0.3711", *["0.2711"] * 7, "0.2811"]
+    assert seen == ["0.3711", *["0.2711"] * 7, "0.1811"]
+
+    stage.clock.advance(MARGIN_SECONDS)
+    assert await free_eth(stage) == "0.2811"
 
 
 async def complete(stage: Stage, copy: Copy) -> None:
@@ -308,7 +312,64 @@ async def test_a_swap_that_ends_by_itself_releases_its_reservation(stage: Stage)
 
     fund(stage, "0.594")
     assert await stage.status(swap) == "completed"
+    assert await free_after_a_minute(stage) == "0.008556"
+
+    stage.clock.advance(MARGIN_SECONDS)
     assert await free_after_a_minute(stage) == "0.01855"
+
+
+async def pay_out_unseen(stage: Stage, balance: str, changes: dict[str, str], lagging: InterferingNetwork) -> None:
+    asset = changes["payout_asset"]
+    fund(stage, balance, asset)
+    lagging.outdated_balance = Decimal(balance)
+
+    async with stage.copy() as copy:
+        await stage.queue_payout(copy, **changes)
+        await copy.pay_out(asset)
+        stage.networks[asset].mine(6)
+        await copy.pay_out(asset)
+
+    assert await stage.column("SELECT status FROM swaps") == ["completed"]
+
+
+@pytest.mark.parametrize(
+    ("changes", "balance", "maximum"),
+    [({"payout_asset": "SOL"}, "0.4", "0.008556"), (SOL_TO_ETH, "0.01", "0.08556")],
+)
+@pytest.mark.parametrize("seconds", [0, MARGIN_SECONDS, MARGIN_SECONDS + 1])
+async def test_a_payout_a_lagging_node_has_not_seen_is_taken_off_its_balance_until_the_margin_has_passed(
+    stage: Stage,
+    seconds: float,
+    changes: dict[str, str],
+    balance: str,
+    maximum: str,
+) -> None:
+    asset = changes["payout_asset"]
+    network = InterferingNetwork(stage.networks[asset])
+    await pay_out_unseen(stage, balance, changes, network)
+    stage.clock.advance(seconds)
+
+    async with server(stage, **{asset: network}) as client:
+        answer = await create(client, **changes)
+
+    if seconds > MARGIN_SECONDS:
+        assert answer.status_code == 201
+    else:
+        assert told(answer) == refusal(503, "NO_LIQUIDITY", asset=asset, maximum=maximum)
+
+
+async def test_two_server_copies_never_reserve_money_already_paid_out_when_one_asks_a_lagging_node(stage: Stage) -> None:
+    lagging, current = InterferingNetwork(stage.networks["SOL"]), InterferingNetwork(stage.networks["SOL"])
+    await pay_out_unseen(stage, "0.4", {"payout_asset": "SOL"}, lagging)
+
+    async with server(stage, SOL=lagging) as old, server(stage, SOL=current) as new:
+        lagging.after["balance"] = current.after["balance"] = meeting(4)
+        answers = await asyncio.gather(*(create(client, amount="0.005") for client in (old, new) for _ in range(2)))
+
+    real = await stage.networks["SOL"].balance(stage.networks["SOL"].payout_address())
+    reserved = await stage.column("SELECT sum(reserved_amount) FROM swaps WHERE status = 'waiting_deposit'")
+    assert sorted(answer.status_code for answer in answers) == [201, 503, 503, 503]
+    assert (real, reserved) == (Decimal("0.206"), [Decimal("0.097")])
 
 
 async def test_a_floating_swap_whose_payout_grew_takes_its_actual_payout_from_the_free_funds_and_is_still_paid(stage: Stage) -> None:

@@ -51,6 +51,7 @@ class Config:
     network_loop_seconds: float = 5
     network_timeout_seconds: float = 10
     shown_balance_max_age_seconds: float = 60
+    settled_payout_margin_seconds: float = 600
     workers_start_delay_seconds: float = 0
     memory_networks: bool = False
     memory_block_seconds: float = 3

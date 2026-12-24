@@ -151,7 +151,7 @@ class Swaps:
         if await count_active_swaps(connection, asked.deposit_asset) >= self._config.offer.active_swaps:
             raise SwapLimitError
 
-        commitments = await read_commitments(connection, asked.payout_asset, day_start(self._clock()))
+        commitments = await read_commitments(connection, asked.payout_asset, day_start(self._clock()), wallet)
         quote = make_quote(self._config.offer, prices_usd, asked, Funds(commitments, wallet))
 
         if quote.shortage is not None:

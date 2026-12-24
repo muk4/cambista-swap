@@ -106,7 +106,7 @@ def create_app(
     database = Database(config, migrations_directory)
     migrations = Migrations(database, config.migration_retry_seconds, stop_process)
     loops = Loops(background_loops(database, config, outside), migrations.wait_until_done, config.loop_restart_delay_seconds)
-    wallets = Wallets(database, config, outside.networks, outside.clock)
+    wallets = Wallets(config, outside.networks, outside.clock)
     swaps = Swaps(database, config, wallets, outside.bot_check, outside.clock)
 
     @asynccontextmanager
