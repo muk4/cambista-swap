@@ -445,8 +445,17 @@ def fail_the_next_signing(network: InterferingNetwork, error: Exception) -> None
     network.before["sign"] = fail
 
 
-@pytest.mark.parametrize("error", [TimeoutError(), ConnectionError("the provider is down"), ValueError("not an answer")])
-async def test_a_signing_that_breaks_holds_nothing_back_and_is_tried_again(stage: Stage, error: Exception, caplog: pytest.LogCaptureFixture) -> None:
+@pytest.mark.parametrize(
+    ("error", "level", "wait"),
+    [
+        (TimeoutError(), logging.WARNING, 0),
+        (ConnectionError("the provider is down"), logging.WARNING, 0),
+        (ValueError("not an answer"), logging.ERROR, 60),
+    ],
+)
+async def test_a_signing_that_breaks_holds_nothing_back_and_is_tried_again(
+    stage: Stage, error: Exception, level: int, wait: int, caplog: pytest.LogCaptureFixture
+) -> None:
     network = InterferingNetwork(stage.networks["ETH"])
 
     async with stage.copy(ETH=network) as copy:
@@ -458,9 +467,10 @@ async def test_a_signing_that_breaks_holds_nothing_back_and_is_tried_again(stage
         await copy.pay_out("ETH")
         assert (stage.paid_out(broken), stage.paid_out(behind_it), stage.refunded(refund)) == ([], ["0.00485"], ["0.4999"])
         assert network.calls.count("sign") == 3
-        assert [record.exc_info is not None for record in caplog.records if record.levelno >= logging.ERROR] == [True]
+        assert [record.levelno for record in caplog.records if record.levelno >= logging.WARNING] == [level]
+        assert type(error).__name__ in caplog.text
 
-        stage.clock.advance(60)
+        stage.clock.advance(wait)
         await stage.finish(copy)
 
     assert [await stage.status(swap) for swap in (broken, behind_it, refund)] == ["completed", "completed", "refunded"]
