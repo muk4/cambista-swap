@@ -23,7 +23,7 @@ function buttons(swap: SwapPageUnderTest): string[] {
 }
 
 function explorerLinks(swap: SwapPageUnderTest) {
-  return [...swap.page.querySelectorAll<HTMLAnchorElement>("app-explorer-link a")].map((link) => [
+  return [...swap.page.querySelectorAll<HTMLAnchorElement>("app-instruction app-explorer-link a")].map((link) => [
     link.textContent?.trim(),
     link.getAttribute("href"),
   ]);
@@ -130,7 +130,7 @@ describe("explorer link after a payout or a refund", () => {
 
     expect(explorerLinks(swap)).toEqual([[label, address]]);
 
-    const link = swap.page.querySelector("app-explorer-link a") as HTMLAnchorElement;
+    const link = swap.page.querySelector("app-instruction app-explorer-link a") as HTMLAnchorElement;
 
     expect([link.target, link.rel]).toEqual(["_blank", "noopener"]);
     expect(link.closest(".completed, .refunded")).not.toBeNull();

@@ -26,7 +26,7 @@ import { ExplorerLink } from "./explorer-link";
           <h1>{{ page.completed }}</h1>
           <p>{{ page.paidOut(payout(), address()) }}</p>
           @if (swap().payment_tx_hash; as hash) {
-            <app-explorer-link [asset]="swap().payout_asset" [hash]="hash">{{ page.seePayout }}</app-explorer-link>
+            <app-explorer-link [asset]="swap().payout_asset" [of]="hash">{{ page.seePayout }}</app-explorer-link>
           }
         </div>
       }
@@ -47,7 +47,7 @@ import { ExplorerLink } from "./explorer-link";
           <h1>{{ page.refunded }}</h1>
           <p>{{ refundReason() }} {{ page.refundSent(swap().refund?.sent_amount + " " + swap().deposit_asset) }}</p>
           @if (swap().payment_tx_hash; as hash) {
-            <app-explorer-link [asset]="swap().deposit_asset" [hash]="hash">{{ page.seeRefund }}</app-explorer-link>
+            <app-explorer-link [asset]="swap().deposit_asset" [of]="hash">{{ page.seeRefund }}</app-explorer-link>
           }
         </div>
       }
