@@ -29,7 +29,7 @@ TXS = f"""
     WHERE payments.asset = $1 AND payments.status = $2
 """  # noqa: S608 - fixed parts of the query
 OPEN_KINDS = [TxKind.UNKNOWN, TxKind.PENDING]
-REFUSED_VALUES = (asyncpg.DataError, asyncpg.IntegrityConstraintViolationError, asyncpg.ProgramLimitExceededError, TypeError, ValueError)
+REFUSED_VALUES = (asyncpg.DataError, asyncpg.IntegrityConstraintViolationError, asyncpg.ProgramLimitExceededError, TypeError)
 
 
 class UnsavableTxError(Exception):

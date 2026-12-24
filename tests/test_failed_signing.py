@@ -202,6 +202,7 @@ async def test_a_signing_that_never_ends_fails_no_payment_and_holds_back_no_othe
 
 UNSAVABLE = {
     "a hash with a zero byte": {"tx_hash": "a\0b"},
+    "a hash that cannot be encoded": {"tx_hash": "\ud800"},
     "chain data with a zero byte": {"chain_data": {"nonce": "\0"}},
     "chain data that is not text": {"chain_data": {"nonce": b"1"}},
     "an amount that is not a number": {"amount": "much"},
