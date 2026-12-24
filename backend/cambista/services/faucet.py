@@ -7,11 +7,11 @@ from typing import TYPE_CHECKING
 from cambista.db.chain_state import lock_chain_state, read_down_networks
 from cambista.db.commitments import read_commitments
 from cambista.db.database import DATABASE_ERRORS
-from cambista.db.faucet import delete_claims_before, has_claim, insert_claim
+from cambista.db.faucet import count_claims, delete_claims_before, has_claim, insert_claim
 from cambista.db.payments import insert_faucet_payment, read_signing
 from cambista.db.prices import read_prices
 from cambista.domain.days import day_start
-from cambista.domain.faucet import Claim, faucet_amount
+from cambista.domain.faucet import Claim, faucet_amount, fits_daily_total
 from cambista.domain.funds import free_funds
 from cambista.domain.health import HealthCode
 from cambista.domain.payment import PaymentStatus
@@ -22,6 +22,8 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping
     from datetime import datetime
     from decimal import Decimal
+
+    from asyncpg.pool import PoolConnectionProxy
 
     from cambista.bot_check.base import BotCheck
     from cambista.config import Config
@@ -79,6 +81,8 @@ class Faucet:
             if await has_claim(connection, claim.ip, wallet_address):
                 raise FaucetLimitError
 
+            await self._keep_within_daily_total(connection, asset)
+
         payment_id, amount = await self._save(asset, claim, await self.wallets.ask(asset.code))
 
         return Grant(asset.code, amount, await self._signed_tx(payment_id, answer_by))
@@ -92,9 +96,14 @@ class Faucet:
 
         return faucet_amount(self.config.faucet.usd, prices_usd[asset.code], digits=digits, decimals=asset.decimals)
 
+    async def _keep_within_daily_total(self, connection: PoolConnectionProxy, asset: Asset) -> None:
+        if not fits_daily_total(await count_claims(connection, asset.code), self.config.faucet):
+            raise FaucetEmptyError
+
     async def _save(self, asset: Asset, claim: Claim, wallet: Wallet) -> tuple[int, Decimal]:
         async with self.database.connection() as connection, connection.transaction():
             await lock_chain_state(connection, asset.code)
+            await self._keep_within_daily_total(connection, asset)
             now = self.clock()
             amount = self._amount(asset, await read_prices(connection))
             commitments = await read_commitments(connection, asset.code, day_start(now), wallet)

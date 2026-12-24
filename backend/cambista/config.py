@@ -51,7 +51,7 @@ PAYMENT_LIMITS = PaymentLimits(
 
 COLLECTION_LIMITS = CollectionLimits(tries=3, retry_seconds=86400, given_up_check_seconds=600)
 
-FAUCET_LIMITS = FaucetLimits(usd=Decimal(10), claim_window_seconds=86400, answer_wait_seconds=8, check_seconds=0.5, forget_seconds=600)
+FAUCET_LIMITS = FaucetLimits(usd=Decimal(10), daily_usd=Decimal(100), claim_window_seconds=86400, answer_wait_seconds=8, check_seconds=0.5, forget_seconds=600)
 
 
 @dataclass(frozen=True)
