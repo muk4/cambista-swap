@@ -61,7 +61,33 @@ class EthereumConfig:
     single_receipts: int = 3
 
 
+@dataclass(frozen=True)
+class SolanaConfig:
+    provider_url: str = "https://solana-devnet.g.alchemy.com/v2"
+    genesis_hash: str = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"
+    call_seconds: float = 8
+    fee_multiplier: Decimal = Decimal("2.5")
+    compute_units: int = 1000
+    expiry_margin_blocks: int = 100
+    check_seconds: float = 2
+    first_read_slots: int = 6000
+    full_read_slots: int = 18_000
+    newest_slot_seconds: float = 120
+    accounts_at_once: int = 100
+    histories_at_once: int = 5
+    signatures_at_once: int = 1000
+    transactions_one_by_one: int = 5
+    small_transfers: int = 11
+    large_transfer: Decimal = Decimal("0.001")
+    deposits_for_address: int = 20
+    address_seconds: float = 4
+    requests_for_address: int = 10
+    requests_for_read: int = 25
+
+
 ETHEREUM = EthereumConfig()
+
+SOLANA = SolanaConfig()
 
 KEY_VARIABLES = ("ALCHEMY_API_KEY", "PAYOUT_SEED", "DEPOSIT_SEED")
 
@@ -103,6 +129,7 @@ class Config:
     turnstile_url: str = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
     turnstile_secret_key: str = field(default="", repr=False)
     ethereum: EthereumConfig = ETHEREUM
+    solana: SolanaConfig = SOLANA
     alchemy_api_key: str = field(default="", repr=False)
     payout_seed: str = field(default="", repr=False)
     deposit_seed: str = field(default="", repr=False)

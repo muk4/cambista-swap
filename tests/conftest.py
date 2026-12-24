@@ -1,6 +1,7 @@
 import asyncio
 import uuid
-from typing import TYPE_CHECKING
+from contextlib import ExitStack
+from typing import TYPE_CHECKING, Protocol
 from urllib.parse import urlsplit
 
 import asyncpg
@@ -8,6 +9,7 @@ import pytest
 from containers import container, run_docker, wait_until
 from interfering_network import CRASH_POINTS, InterferingNetwork, crash
 from local_networks import local_networks, started
+from solana_control import validator
 from stage import Stage, staged
 from tcp_switch import TcpSwitch
 
@@ -25,6 +27,12 @@ POSTGRES_PASSWORD = uuid.uuid4().hex
 POSTGRES_DATA = "/var/lib/postgresql/data"
 POSTGRES_DATA_LIMIT = "512m"
 LOCAL_MODE = "local"
+VALIDATOR_URL = pytest.StashKey[str]()
+
+
+class Worker(Protocol):
+    config: pytest.Config
+    workerinput: dict[str, object]
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -34,6 +42,22 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "both_modes: runs on in-memory networks, and on local networks with --networks=local")
     config.addinivalue_line("markers", "local_only: needs local networks, so it runs only with --networks=local")
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    config = session.config
+    from_the_first_process = getattr(config, "workerinput", None)
+
+    if from_the_first_process is not None:
+        config.stash[VALIDATOR_URL] = from_the_first_process["validator_url"]
+    elif config.getoption("--networks") == LOCAL_MODE:
+        running = ExitStack()
+        config.add_cleanup(running.close)
+        config.stash[VALIDATOR_URL] = running.enter_context(validator())
+
+
+def pytest_configure_node(node: Worker) -> None:
+    node.workerinput["validator_url"] = node.config.stash.get(VALIDATOR_URL, "")
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
@@ -99,7 +123,7 @@ async def database_url(new_database: Callable[[], Awaitable[str]]) -> str:
 @pytest.fixture(scope="session")
 def local_starts(request: pytest.FixtureRequest) -> Iterator[LocalNetworks]:
     if request.config.getoption("--networks") == LOCAL_MODE:
-        with local_networks() as starts:
+        with local_networks(request.config.stash[VALIDATOR_URL]) as starts:
             yield starts
     else:
         yield {}

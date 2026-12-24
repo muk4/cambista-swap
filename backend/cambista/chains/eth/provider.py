@@ -9,7 +9,7 @@ from web3 import AsyncHTTPProvider
 from web3.exceptions import Web3Exception
 from web3.types import RPCEndpoint
 
-from cambista.chains.base import ProviderUnavailableError, WrongNetworkError
+from cambista.chains.base import ProviderUnavailableError, WrongNetworkError, answer_within
 from cambista.chains.eth.refusals import is_refusal
 
 if TYPE_CHECKING:
@@ -69,14 +69,7 @@ class EthereumProvider:
         self._http = AsyncHTTPProvider(url, {"timeout": ClientTimeout(total=timeout_seconds)}, exception_retry_configuration=None)
 
     async def in_time[Answer](self, call: Awaitable[Answer], seconds: float | None = None) -> Answer:
-        limit = seconds or self._timeout_seconds
-
-        try:
-            async with asyncio.timeout(limit):
-                return await call
-        except TimeoutError:
-            message = f"The provider did not answer in {limit} seconds"
-            raise ProviderUnavailableError(message) from None
+        return await answer_within(seconds or self._timeout_seconds, call)
 
     async def ask(self, method: str, *question: object) -> Any:  # noqa: ANN401 - the answer of a provider can be anything
         answer = await self._post(method, question)

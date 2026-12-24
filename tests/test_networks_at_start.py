@@ -7,10 +7,11 @@ from interfering_network import InterferingNetwork, provider_down
 from local_ethereum import DEPOSIT_SEED, PAYOUT_SEED
 from scripted_provider import API_KEY, scripted_provider
 from serving import eventually, health, outside_world, serving
-from swapping import ETH_TO_SOL, create, refusal, swapping, told
+from swapping import ETH_TO_SOL, SOL_TO_ETH, create, swapping
 
 from cambista.chains.base import WrongNetworkError
 from cambista.chains.eth.keys import EthereumKeys
+from cambista.chains.sol.keys import SolanaKeys
 from cambista.config import Config, load_config
 from cambista.main import create_app, outside_networks
 
@@ -89,12 +90,16 @@ def test_no_keys_turn_no_network_on() -> None:
     assert outside_networks(load_config(DATABASE)) == {}
 
 
-async def test_all_the_keys_turn_ethereum_on() -> None:
+def test_all_the_keys_turn_both_networks_on() -> None:
     networks = outside_networks(load_config({**DATABASE, **KEYS}))
 
-    assert list(networks) == ["ETH"]
-    assert networks["ETH"].payout_address() == EthereumKeys("PAYOUT_SEED", PAYOUT_SEED).address(0)
-    assert networks["ETH"].deposit_address(1) == EthereumKeys("DEPOSIT_SEED", DEPOSIT_SEED).address(1)
+    keys = {"ETH": EthereumKeys, "SOL": SolanaKeys}
+
+    assert list(networks) == list(keys)
+
+    for asset, network in networks.items():
+        assert network.payout_address() == keys[asset]("PAYOUT_SEED", PAYOUT_SEED).address(0)
+        assert network.deposit_address(1) == keys[asset]("DEPOSIT_SEED", DEPOSIT_SEED).address(1)
 
 
 @pytest.mark.parametrize("missing", KEYS)
@@ -131,14 +136,28 @@ async def quote(client: AsyncClient) -> int:
     return (await client.get("/quote", params=asked)).status_code
 
 
-async def test_with_ethereum_alone_the_form_works_and_no_swap_is_created(database_url: str) -> None:
+async def test_with_all_the_keys_the_form_works_and_a_swap_is_created_in_both_directions(database_url: str) -> None:
     config = load_config({**DATABASE, **KEYS})
 
     async with scripted_provider() as provider:
-        provider.answers |= {"eth_blockNumber": "0x64", "eth_getBalance": "0xde0b6b3a7640000"}
-        config = replace(config, ethereum=replace(config.ethereum, provider_url=provider.url))
+        provider.answers |= {
+            "eth_blockNumber": "0x64",
+            "eth_getBalance": "0xde0b6b3a7640000",
+            "getBalance": {"context": {"slot": 100}, "value": 10_000_000_000},
+        }
+        config = replace(
+            config,
+            ethereum=replace(config.ethereum, provider_url=provider.url),
+            solana=replace(config.solana, provider_url=provider.url),
+        )
         outside = replace(outside_world(), networks=outside_networks(config))
 
         async with swapping(database_url, outside=outside, config=config) as client:
             assert await quote(client) == 200
-            assert told(await create(client)) == refusal(503, "PROVIDER_DOWN", asset="SOL")
+            created = [await create(client), await create(client, **SOL_TO_ETH)]
+
+    assert [response.status_code for response in created] == [201, 201]
+    assert [response.json()["deposit_address"] for response in created] == [
+        EthereumKeys("DEPOSIT_SEED", DEPOSIT_SEED).address(1),
+        SolanaKeys("DEPOSIT_SEED", DEPOSIT_SEED).address(2),
+    ]

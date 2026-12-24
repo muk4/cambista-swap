@@ -1,7 +1,7 @@
 import asyncio
 from typing import TYPE_CHECKING
 
-from cambista.chains.base import AmountBelowFeeError, ProviderUnavailableError, RejectedError, TxKind, TxState
+from cambista.chains.base import AmountBelowFeeError, OwnAddresses, ProviderUnavailableError, RejectedError, TxKind, TxState
 from cambista.chains.eth.blocks import EthereumBlocks
 from cambista.chains.eth.deposit_reader import SUCCESS, DepositReader
 from cambista.chains.eth.nonce import NonceHistory
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from cambista.config import EthereumConfig
 
 
-class EthereumNetwork:
+class EthereumNetwork(OwnAddresses["EthereumKeys"]):
     def __init__(
         self,
         provider: EthereumProvider,
@@ -30,10 +30,8 @@ class EthereumNetwork:
         address_check: Callable[[str], bool],
         config: EthereumConfig,
     ) -> None:
+        super().__init__(payout_keys, deposit_keys, address_check)
         self._provider = provider
-        self._payout_keys = payout_keys
-        self._deposit_keys = deposit_keys
-        self._address_check = address_check
         self._config = config
         self._blocks = EthereumBlocks(provider, config.confirmations)
         self._deposits = DepositReader(provider, self._blocks, config)
@@ -42,15 +40,6 @@ class EthereumNetwork:
 
     async def check_testnet(self) -> None:
         await self._provider.in_time(self._provider.check_chain(self._config.chain_id))
-
-    def is_valid_address(self, address: str) -> bool:
-        return self._address_check(address)
-
-    def deposit_address(self, index: int) -> str:
-        return self._deposit_keys.address(index)
-
-    def payout_address(self) -> str:
-        return self._payout_keys.address(0)
 
     async def balance(self, address: str) -> Decimal:
         return from_wei(await self._provider.in_time(self._settled_balance(address)))

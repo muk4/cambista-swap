@@ -32,7 +32,7 @@ Any valid addresses will do, for example `So111111111111111111111111111111111111
 
 ## Tests
 
-`npm run check` runs every gate with the networks simulated in memory. `npm run test:full` runs the scenarios with real Ethereum transactions on a local [Anvil](https://getfoundry.sh/anvil/overview) network in Docker. Both need Docker, and the containers disappear with the tests.
+`npm run check` runs every gate with the networks simulated in memory. `npm run test:full` runs the scenarios with real transactions on local networks in Docker: Ethereum on [Anvil](https://getfoundry.sh/anvil/overview), Solana on [solana-test-validator](https://docs.anza.xyz/cli/examples/test-validator). The first run builds a small image with the validator from its official release. Both need Docker, and the containers disappear with the tests.
 
 ## A stuck Ethereum transaction
 

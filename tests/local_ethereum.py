@@ -1,9 +1,9 @@
 from contextlib import asynccontextmanager, contextmanager
-from itertools import count
 from typing import TYPE_CHECKING, Any, override
 
 import httpx
 from containers import container, wait_until
+from json_rpc import JsonRpc
 
 from cambista.chains.base import ProviderUnavailableError
 from cambista.chains.eth.keys import EthereumKeys
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Generator, Mapping
     from decimal import Decimal
 
-    from cambista.chains.base import Deposit, SignedTx, Transfer, TxState
+    from cambista.chains.base import SignedTx, Transfer, TxState
 
 ANVIL_IMAGE = "ghcr.io/foundry-rs/foundry:v1.11.0"
 ANVIL_PORT = 8545
@@ -33,30 +33,7 @@ UNITS_IN_10_SECONDS = 3000
 ANVIL_COMMAND = f"anvil --host 0.0.0.0 --chain-id {SETTINGS.chain_id} --hardfork amsterdam --no-mining --quiet"
 
 
-class AnvilControl:
-    def __init__(self, url: str) -> None:
-        self.url = url
-        self._client = httpx.Client(base_url=url)
-        self._ids = count()
-
-    def ask(self, method: str, *question: object) -> Any:  # noqa: ANN401 - the answer of Anvil can be anything
-        return self.ask_all([(method, question)])[0]
-
-    def ask_all(self, questions: list[tuple[str, tuple[object, ...]]]) -> list[Any]:
-        if not questions:
-            return []
-
-        asked = [{"jsonrpc": "2.0", "id": next(self._ids), "method": method, "params": question} for method, question in questions]
-        answers = {answer["id"]: answer for answer in self._client.post("/", json=asked).raise_for_status().json()}
-
-        for answer in answers.values():
-            assert "error" not in answer, answer["error"]
-
-        return [answers[question["id"]]["result"] for question in asked]
-
-    def close(self) -> None:
-        self._client.close()
-
+class AnvilControl(JsonRpc):
     def is_ready(self) -> bool:
         try:
             return self.ask("eth_chainId") == hex(SETTINGS.chain_id)
@@ -186,12 +163,8 @@ class LocalEthereum(EthereumNetwork):
         return await super().sign(transfer)
 
     @override
-    async def deposit_state(self, deposit: Deposit) -> TxState:
-        return self.forced_states.get(deposit.tx_hash) or await super().deposit_state(deposit)
-
-    @override
-    async def tx_state(self, tx: SignedTx) -> TxState:
-        return self.forced_states.get(tx.tx_hash) or await super().tx_state(tx)
+    async def _known_state(self, tx_hash: str) -> TxState:
+        return self.forced_states.get(tx_hash) or await super()._known_state(tx_hash)
 
     async def send(self, transfer: Transfer) -> SignedTx:
         tx = await self.sign(transfer)

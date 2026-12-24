@@ -35,6 +35,7 @@ from cambista.domain.flow import (
     stop_returning_deposits,
 )
 from cambista.domain.swap import FURTHER_REFUND_STATUSES, SwapStatus
+from cambista.services.swap_addresses import SwapAddresses
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
@@ -132,7 +133,7 @@ class Deposits:
             await set_missing_watch_deadlines(connection, self._context.asset, read_started + self._watch_window)
             watched = await read_watched_addresses(connection, self._context.asset)
 
-        reading = await self._context.answer(self._context.network.find_deposits(watched.keys(), cursor))
+        reading = await self._context.answer(self._context.network.find_deposits(SwapAddresses(self._context, watched.keys()), cursor))
 
         found: defaultdict[UUID, list[Deposit]] = defaultdict(list)
 

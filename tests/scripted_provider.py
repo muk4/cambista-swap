@@ -1,35 +1,43 @@
 import asyncio
 from collections import Counter
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from aiohttp import web
+from local_ethereum import DEPOSIT_SEED, PAYOUT_SEED
+
+from cambista.config import Config
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
+    from collections.abc import AsyncGenerator, Callable, Mapping
 
 API_KEY = "not-a-real-key-Zx81"
-
+DEVNET_GENESIS_HASH = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"
 
 SILENCE = object()
+PLENTY_SECONDS = 30
 
 
 @dataclass
 class ScriptedProvider:
     url: str = ""
-    answers: dict[str, object] = field(default_factory=lambda: {"eth_chainId": "0xaa36a7"})
+    answers: dict[str, object] = field(default_factory=lambda: {"eth_chainId": "0xaa36a7", "getGenesisHash": DEVNET_GENESIS_HASH})
     status: int = 200
     raw_answer: str | None = None
     is_silent: bool = False
+    delay_seconds: float = 0
     asked: Counter[str] = field(default_factory=Counter[str])
+    questions: list[tuple[str, list[object]]] = field(default_factory=list[tuple[str, list[object]]])
     closing: asyncio.Event = field(default_factory=asyncio.Event)
 
     async def answer(self, request: web.Request) -> web.Response:
         question = await request.json()
         method = question["method"]
         self.asked[method] += 1
+        self.questions.append((method, question["params"]))
         found = self.answers.get(method)
+        await asyncio.sleep(self.delay_seconds)
 
         if callable(found):
             found = found(*question["params"])
@@ -49,15 +57,33 @@ class ScriptedProvider:
 class Failure:
     code: int
     message: str
+    data: object = None
 
     @property
     def content(self) -> dict[str, object]:
-        return {"code": self.code, "message": self.message}
+        return {"code": self.code, "message": self.message, "data": self.data}
+
+
+def in_turn(*answers: object) -> Callable[..., object]:
+    left = list(answers)
+
+    return lambda *_: left.pop(0) if len(left) > 1 else left[0]
+
+
+def config_on(provider: ScriptedProvider, seconds: float = PLENTY_SECONDS, check_seconds: float = PLENTY_SECONDS) -> Config:
+    config = Config(database_url="", alchemy_api_key=API_KEY, payout_seed=PAYOUT_SEED, deposit_seed=DEPOSIT_SEED)
+
+    return replace(
+        config,
+        ethereum=replace(config.ethereum, provider_url=provider.url, call_seconds=seconds, estimate_seconds=check_seconds),
+        solana=replace(config.solana, provider_url=provider.url, call_seconds=seconds, check_seconds=check_seconds),
+    )
 
 
 @asynccontextmanager
-async def scripted_provider() -> AsyncGenerator[ScriptedProvider]:
+async def scripted_provider(answers: Mapping[str, object] | None = None) -> AsyncGenerator[ScriptedProvider]:
     provider = ScriptedProvider()
+    provider.answers |= answers or {}
     app = web.Application()
     app.router.add_post("/v2/{key}", provider.answer)
     runner = web.AppRunner(app, access_log=None)

@@ -1,10 +1,14 @@
+import asyncio
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping
+    from collections.abc import Awaitable, Callable
     from decimal import Decimal
+
+    from cambista.seed_keys import SeedKeys
 
 type Cursor = str
 
@@ -69,6 +73,40 @@ class AmountBelowFeeError(Exception):
     pass
 
 
+class OtherNetworkDataError(Exception):
+    def __init__(self, network: str) -> None:
+        super().__init__(f"The database has data saved by the in-memory {network} network, so use an empty database")
+
+
+async def answer_within[Answer](seconds: float, call: Awaitable[Answer]) -> Answer:
+    try:
+        async with asyncio.timeout(seconds):
+            return await call
+    except TimeoutError:
+        message = f"The provider did not answer in {seconds} seconds"
+        raise ProviderUnavailableError(message) from None
+
+
+class OwnAddresses[OwnKeys: SeedKeys]:
+    def __init__(self, payout_keys: OwnKeys, deposit_keys: OwnKeys, address_check: Callable[[str], bool]) -> None:
+        self._payout_keys = payout_keys
+        self._deposit_keys = deposit_keys
+        self._address_check = address_check
+
+    def is_valid_address(self, address: str) -> bool:
+        return self._address_check(address)
+
+    def deposit_address(self, index: int) -> str:
+        return self._deposit_keys.address(index)
+
+    def payout_address(self) -> str:
+        return self._payout_keys.address(0)
+
+
+class WatchedAddresses(Collection[str], Protocol):
+    async def payments(self) -> Mapping[str, Collection[str]]: ...
+
+
 class ChainAdapter(Protocol):
     async def check_testnet(self) -> None: ...
 
@@ -80,7 +118,7 @@ class ChainAdapter(Protocol):
 
     async def balance(self, address: str) -> Decimal: ...
 
-    async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> Reading: ...
+    async def find_deposits(self, addresses: WatchedAddresses, cursor: Cursor | None) -> Reading: ...
 
     async def deposit_state(self, deposit: Deposit) -> TxState: ...
 

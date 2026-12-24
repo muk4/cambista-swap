@@ -14,11 +14,9 @@ from cambista.chains.base import TxKind
 from cambista.config import DEPOSIT_LIMITS, OFFER, Config
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
-
     from stage import Copy, Stage
 
-    from cambista.chains.base import ChainAdapter, Cursor, Deposit, Reading, TxState
+    from cambista.chains.base import ChainAdapter, Cursor, Deposit, Reading, TxState, WatchedAddresses
 
 pytestmark = pytest.mark.anyio
 
@@ -39,7 +37,7 @@ class NotedAddresses(InterferingNetwork):
         self.asked: set[str] = set()
 
     @override
-    async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> Reading:
+    async def find_deposits(self, addresses: WatchedAddresses, cursor: Cursor | None) -> Reading:
         self.addresses = [*addresses]
 
         return await super().find_deposits(addresses, cursor)

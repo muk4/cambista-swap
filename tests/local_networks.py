@@ -2,6 +2,7 @@ from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from typing import TYPE_CHECKING
 
 from local_ethereum import anvil, local_ethereum
+from local_solana import local_solana
 
 from cambista.main import memory_networks
 
@@ -15,9 +16,9 @@ type LocalNetworks = Mapping[str, Callable[[], AbstractAsyncContextManager[Contr
 
 
 @contextmanager
-def local_networks() -> Generator[LocalNetworks]:
+def local_networks(validator_url: str) -> Generator[LocalNetworks]:
     with anvil() as anvil_url:
-        yield {"ETH": lambda: local_ethereum(anvil_url)}
+        yield {"ETH": lambda: local_ethereum(anvil_url), "SOL": lambda: local_solana(validator_url)}
 
 
 @asynccontextmanager
