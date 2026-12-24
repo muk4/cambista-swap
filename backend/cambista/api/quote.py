@@ -6,7 +6,7 @@ from pydantic import BaseModel
 
 from cambista.api.errors import ErrorCode, error_responses
 from cambista.api.offered import amount_shape, asset_choices
-from cambista.domain.amounts import plain
+from cambista.domain.amounts import plain, plain_or_none
 from cambista.domain.fees import RateType
 from cambista.domain.quote import Quote, QuoteRequest
 
@@ -39,8 +39,6 @@ def quote_router(quotes: Quotes, offer: Offer) -> APIRouter:
 
     def body(quote: Quote) -> QuoteBody:
         shortage = quote.shortage
-        shown_maximum = None if shortage is None or shortage.maximum is None else plain(shortage.maximum)
-
         return QuoteBody(
             deposit_amount=plain(quote.deposit_amount),
             payout_amount=plain(quote.payout_amount),
@@ -50,7 +48,7 @@ def quote_router(quotes: Quotes, offer: Offer) -> APIRouter:
             maximum=plain(quote.limits.maximum),
             minimum_usd=plain(offer.minimum_usd),
             maximum_usd=plain(quote.maximum_usd),
-            shortage=None if shortage is None else ShortageBody(asset=shortage.asset, maximum=shown_maximum),
+            shortage=None if shortage is None else ShortageBody(asset=shortage.asset, maximum=plain_or_none(shortage.maximum)),
         )
 
     @router.get("/quote", responses=error_responses(ErrorCode.VALIDATION))
