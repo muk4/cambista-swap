@@ -6,8 +6,19 @@ import type { Dictionary } from "../texts/en";
 import { Texts } from "../texts/texts";
 import { timeOfDay } from "../time-of-day";
 
+function describeError({ of = "", reason = "", hours = "" }: SwapEvent["data"], log: Dictionary["eventLog"]): string | null {
+  switch (reason) {
+    case "below_fee":
+      return log.belowFee;
+    case "no_confirmations":
+      return log.noConfirmations(hours);
+    default:
+      return log.paymentFailed[of as keyof typeof log.paymentFailed] ?? null;
+  }
+}
+
 function describe(event: SwapEvent, log: Dictionary["eventLog"]): string | null {
-  const { amount = "", asset = "", count = "", required = "", of = "", reason = "" } = event.data;
+  const { amount = "", asset = "", count = "", required = "", of = "", returned = "" } = event.data;
   const progress = `${count}/${required}`;
 
   switch (event.type) {
@@ -16,7 +27,7 @@ function describe(event: SwapEvent, log: Dictionary["eventLog"]): string | null 
     case "waiting_for_deposit":
       return log.waitingForDeposit(asset);
     case "deposit_detected":
-      return log.depositDetected(`${amount} ${asset}`);
+      return returned === "no" ? log.depositNotReturned(`${amount} ${asset}`) : log.depositDetected(`${amount} ${asset}`);
     case "confirmations":
       return log.confirmations[of as keyof typeof log.confirmations]?.(progress) ?? null;
     case "deposit_confirmed":
@@ -42,7 +53,7 @@ function describe(event: SwapEvent, log: Dictionary["eventLog"]): string | null 
     case "refund_confirmed":
       return log.refundConfirmed(progress);
     case "error":
-      return reason === "below_fee" ? log.belowFee : (log.paymentFailed[of as keyof typeof log.paymentFailed] ?? null);
+      return describeError(event.data, log);
     default:
       return null;
   }

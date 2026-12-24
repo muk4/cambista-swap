@@ -45,6 +45,7 @@ class MemoryNetwork:
         self._required_confirmations = required_confirmations
         self._id = uuid.uuid4().hex
         self._transactions: dict[str, _Transaction] = {}
+        self._forgotten: dict[str, _Transaction] = {}
         self._last_number = 0
         self._height = 0
         self._outdated_view: _View | None = None
@@ -128,7 +129,11 @@ class MemoryNetwork:
         self._height += blocks
 
     def forget(self, tx_hash: str) -> None:
-        del self._transactions[tx_hash]
+        self._forgotten[tx_hash] = self._transactions.pop(tx_hash)
+
+    def bring_back(self, tx_hash: str) -> None:
+        returned = self._forgotten.pop(tx_hash)
+        self._add(tx_hash, returned.to_address, returned.amount, returned.from_address, returned.fee)
 
     def fall_behind(self) -> None:
         self._outdated_view = self._view()

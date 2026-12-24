@@ -10,6 +10,7 @@ const stepsDone: Partial<Record<Swap["status"], number>> = Object.fromEntries([
   ["refunding", 1],
   ["refunded", 3],
 ]);
+const confirmationsStep = 1;
 const refundStep = 1;
 const payoutStep = 2;
 
@@ -51,6 +52,10 @@ export class Steps {
       return refundStep;
     }
 
-    return status === "failed" && paidFor !== null ? payoutStep : (stepsDone[status] ?? Number.NaN);
+    if (status === "failed") {
+      return paidFor === null ? confirmationsStep : payoutStep;
+    }
+
+    return stepsDone[status] ?? Number.NaN;
   });
 }

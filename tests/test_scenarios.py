@@ -1,5 +1,5 @@
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -9,7 +9,7 @@ from interfering_network import Crash, InterferingNetwork, crash, signing_togeth
 from swapping import ETH_TO_SOL, SOL_TO_ETH
 
 from cambista.chains.base import TxKind
-from cambista.config import OFFER, PAYMENT_LIMITS, Config
+from cambista.config import DEPOSIT_LIMITS, OFFER, PAYMENT_LIMITS, Config
 
 if TYPE_CHECKING:
     from controlled_network import ControlledNetwork
@@ -294,3 +294,68 @@ async def test_an_hour_without_a_block_fails_the_swap_and_its_transaction_is_not
 
     assert await amounts(stage, way.payout, swap["payout_address"]) == []
     assert (len(await stage.tx_hashes()), await stage.column("SELECT state FROM payment_txs")) == (1, [TxKind.UNKNOWN])
+
+
+async def lose_the_deposit(stage: Stage, copy: Copy, way: Way) -> tuple[dict[str, str], str]:
+    swap = await stage.create(**way.form)
+    deposit = stage.deposit(swap)
+
+    for _ in range(MOST_PASSES):
+        await copy.find_deposits(way.deposit)
+
+        if await stage.status(swap) == "confirming":
+            way.deposits(stage).forget(deposit)
+            await copy.find_deposits(way.deposit)
+            stage.clock.advance(DEPOSIT_LIMITS.gone_seconds)
+            return swap, deposit
+
+        way.deposits(stage).mine()
+
+    pytest.fail(f"The swap stayed {await stage.status(swap)}")
+
+
+@both_ways
+async def test_the_next_deposit_takes_the_place_of_a_vanished_one_that_goes_back_when_it_returns(stage: Stage, way: Way) -> None:
+    async with stage.copy() as copy:
+        swap, lost = await lose_the_deposit(stage, copy, way)
+        await copy.work()
+        assert (await stage.status(swap), way.deposits(stage).held(swap["deposit_address"])) == ("confirming", 0)
+
+        stage.deposit(swap)
+        await finish(stage, copy, swap, "completed")
+        assert await stage.column("SELECT is_main FROM deposits ORDER BY id") == [False, True]
+        await assert_paid_out_once(stage, swap)
+
+        way.deposits(stage).bring_back(lost)
+        await finish(stage, copy, swap, "completed", payments=2)
+
+    [returned] = await amounts(stage, way.deposit, way.form["refund_address"])
+    assert 0 < returned < Decimal(swap["deposit_amount"])
+    assert len(await amounts(stage, way.payout, swap["payout_address"])) == 1
+    assert way.deposits(stage).held(swap["deposit_address"]) == Decimal(swap["deposit_amount"])
+    assert len(await stage.tx_hashes()) == 2
+
+
+@both_ways
+async def test_a_vanished_deposit_that_nothing_replaces_fails_the_swap_after_24_hours_and_stays_when_it_returns(stage: Stage, way: Way) -> None:
+    limits = replace(DEPOSIT_LIMITS, counted_silence_seconds=DEPOSIT_LIMITS.confirm_seconds)
+
+    async with stage.copy(Config(database_url="", deposit_limits=limits)) as copy:
+        swap, lost = await lose_the_deposit(stage, copy, way)
+        way.deposits(stage).mine(3)
+        stage.clock.advance(limits.confirm_seconds - limits.gone_seconds - 1)
+        await copy.work()
+        assert await stage.status(swap) == "confirming"
+
+        stage.clock.advance(1)
+        await copy.work()
+        assert ((await stage.read(swap))["reason"], await stage.status(swap)) == ("no_confirmations", "failed")
+
+        way.deposits(stage).bring_back(lost)
+
+        for _ in range(3):
+            way.deposits(stage).mine(3)
+            await copy.work()
+
+    assert await stage.column("SELECT id FROM payments") == []
+    assert way.deposits(stage).held(swap["deposit_address"]) == Decimal(swap["deposit_amount"])

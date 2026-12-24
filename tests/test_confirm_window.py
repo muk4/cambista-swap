@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from cambista.config import PAYMENT_LIMITS
-from cambista.domain.confirm_window import ConfirmWindow, after_answer, is_over
+from cambista.domain.confirm_window import ConfirmWindow, after_answer, is_over, without_silence
 
 START = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
 HOUR = 3600
@@ -40,6 +40,13 @@ def test_a_silence_counts_only_up_to_a_minute() -> None:
     window = after_answer(PAYMENT_LIMITS, answered_every(60, 1800), later(1800 + 5 * HOUR), is_in_block=False)
 
     assert window == ConfirmWindow(later(6 * HOUR - 60), later(1800 + 5 * HOUR))
+
+
+@pytest.mark.parametrize("silence", [1, 60, 61, HOUR, 30 * 24 * HOUR])
+def test_a_window_that_is_over_stays_over_whatever_the_silence(silence: float) -> None:
+    window = without_silence(ConfirmWindow(START, START), later(silence), 60)
+
+    assert window.deadline < window.answered_at == later(silence)
 
 
 def test_an_answer_older_than_the_last_one_changes_nothing() -> None:
