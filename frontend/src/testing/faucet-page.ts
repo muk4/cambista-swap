@@ -1,7 +1,7 @@
 import { HttpTestingController, type TestRequest } from "@angular/common/http/testing";
 import { TestBed } from "@angular/core/testing";
 import { config } from "../app/config";
-import { type FormPage, find, startedForm } from "./swap-form-page";
+import { type FormPage, find, startedForm, write } from "./swap-form-page";
 
 export const ETH_ADDRESS = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed";
 const AMOUNTS = Object.fromEntries([
@@ -28,21 +28,7 @@ export interface FaucetPage extends FormPage {
   addressError(): { text: string; isInvalid: boolean; isFocused: boolean };
 }
 
-async function closeDialog(form: FormPage): Promise<void> {
-  find<HTMLButtonElement>(form.page, "dialog .close").click();
-  await form.wait(0);
-}
-
-export async function openedFaucet(browserLanguage: string): Promise<FaucetPage> {
-  const form = await startedForm(browserLanguage);
-  const http = TestBed.inject(HttpTestingController);
-  const opener = find<HTMLButtonElement>(form.page, "app-faucet button");
-
-  opener.click();
-  await form.wait(0);
-  http.expectOne((request) => request.method === "GET" && request.url === FAUCET_URL).flush({ amounts: AMOUNTS });
-  await form.wait(0);
-
+function filling(form: FormPage) {
   function text(selector: string): string {
     return find(form.page, selector)?.textContent?.trim() ?? "";
   }
@@ -51,38 +37,46 @@ export async function openedFaucet(browserLanguage: string): Promise<FaucetPage>
     return find<HTMLTextAreaElement>(form.page, "#faucet-address");
   }
 
-  function claims(): TestRequest[] {
-    return http.match((request) => request.method === "POST" && request.url === FAUCET_URL);
-  }
-
-  function claim(): TestRequest {
-    return http.expectOne((request) => request.method === "POST" && request.url === FAUCET_URL);
-  }
-
   function button(): HTMLButtonElement {
     return find<HTMLButtonElement>(form.page, "app-faucet-claim .primary");
   }
 
   return {
-    ...form,
-    opener,
     dialog: () => find<HTMLDialogElement>(form.page, "dialog"),
     text,
     asset: () => find<HTMLSelectElement>(form.page, "#faucet-asset"),
     address,
     button,
-    claims,
-    claim,
-    async write(value: string) {
-      address().value = value;
-      address().dispatchEvent(new Event("input"));
+    write: (value: string) => write(form, address(), value),
+    async close() {
+      find<HTMLButtonElement>(form.page, "dialog .close").click();
       await form.wait(0);
     },
-    close: () => closeDialog(form),
     async submit() {
       button().click();
       await form.wait(0);
     },
+    links: () => [...form.page.querySelectorAll<HTMLAnchorElement>("dialog a")].map((link) => link.href),
+    addressError: () => ({
+      text: text("#faucet-address-error"),
+      isInvalid: address().getAttribute("aria-invalid") === "true",
+      isFocused: document.activeElement === address(),
+    }),
+  };
+}
+
+function claiming(form: FormPage) {
+  function claims(): TestRequest[] {
+    return TestBed.inject(HttpTestingController).match((request) => request.method === "POST" && request.url === FAUCET_URL);
+  }
+
+  function claim(): TestRequest {
+    return TestBed.inject(HttpTestingController).expectOne((request) => request.method === "POST" && request.url === FAUCET_URL);
+  }
+
+  return {
+    claims,
+    claim,
     async grant(txHash: string | null, asset = "ETH") {
       const grant = Object.fromEntries([
         ["asset", asset],
@@ -97,11 +91,19 @@ export async function openedFaucet(browserLanguage: string): Promise<FaucetPage>
       claim().flush({ code, fields, params: {} }, { status, statusText: "Refused" });
       await form.wait(0);
     },
-    links: () => [...form.page.querySelectorAll<HTMLAnchorElement>("dialog a")].map((link) => link.href),
-    addressError: () => ({
-      text: text("#faucet-address-error"),
-      isInvalid: address().getAttribute("aria-invalid") === "true",
-      isFocused: document.activeElement === address(),
-    }),
   };
+}
+
+export async function openedFaucet(browserLanguage: string): Promise<FaucetPage> {
+  const form = await startedForm(browserLanguage);
+  const opener = find<HTMLButtonElement>(form.page, "app-faucet button");
+
+  opener.click();
+  await form.wait(0);
+  TestBed.inject(HttpTestingController)
+    .expectOne((request) => request.method === "GET" && request.url === FAUCET_URL)
+    .flush({ amounts: AMOUNTS });
+  await form.wait(0);
+
+  return { ...form, opener, ...filling(form), ...claiming(form) };
 }

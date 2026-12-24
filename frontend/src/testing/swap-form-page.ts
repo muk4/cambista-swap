@@ -46,6 +46,12 @@ export function find<Found extends Element>(page: HTMLElement, selector: string)
   return page.querySelector(selector) as Found;
 }
 
+export async function write(app: OpenApp, field: HTMLInputElement | HTMLTextAreaElement, text: string): Promise<void> {
+  field.value = text;
+  field.dispatchEvent(new Event("input"));
+  await app.wait(0);
+}
+
 function quoteRequests(): TestRequest[] {
   return TestBed.inject(HttpTestingController).match((request) => request.url === `${config.backendUrl}/quote`);
 }
@@ -102,12 +108,8 @@ function answering(app: OpenApp) {
 }
 
 function acting(app: OpenApp) {
-  async function type(text: string): Promise<void> {
-    const input = find<HTMLInputElement>(app.page, "#amount");
-
-    input.value = text;
-    input.dispatchEvent(new Event("input"));
-    await app.wait(0);
+  function type(text: string): Promise<void> {
+    return write(app, find<HTMLInputElement>(app.page, "#amount"), text);
   }
 
   async function choose(select: HTMLSelectElement, asset: string): Promise<void> {
