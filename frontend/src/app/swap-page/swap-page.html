@@ -17,16 +17,7 @@
     <p class="warning">{{ page.realCoins(swap.deposit_asset) }}</p>
     <h1>{{ page.send.before }} <strong>{{ swap.deposit_amount }}</strong> {{ swap.deposit_asset }} {{ page.send.after }}</h1>
     <p class="tolerance">{{ page.tolerance(tolerance) }}</p>
-    <dl>
-      <div class="deposit-amount">
-        <dt>{{ page.amount }}</dt>
-        <dd>{{ swap.deposit_amount }} {{ swap.deposit_asset }}</dd>
-      </div>
-      <div class="deposit-address">
-        <dt>{{ page.address(networks[swap.deposit_asset].name) }}</dt>
-        <dd>{{ swap.deposit_address }}</dd>
-      </div>
-    </dl>
+    <app-deposit [swap]="swap" />
   } @else {
     <app-instruction [swap]="swap" [payout]="payout()" />
   }

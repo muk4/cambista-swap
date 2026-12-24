@@ -1,0 +1,13 @@
+<button type="button" aria-controls="payment-code" [attr.aria-expanded]="isOpen()" (click)="toggle()">
+  {{ texts.current().swapPage.qrCode }}
+  <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+    <path d="M6 9l6 6 6-6" />
+  </svg>
+</button>
+<div id="payment-code" class="panel" [class.open]="isOpen()">
+  <svg class="picture" role="img" aria-labelledby="payment-code-name" shape-rendering="crispEdges" [attr.viewBox]="edge + ' ' + edge + ' ' + side() + ' ' + side()">
+    <title id="payment-code-name">{{ name() }}</title>
+    <rect fill="#ffffff" [attr.x]="edge" [attr.y]="edge" [attr.width]="side()" [attr.height]="side()" />
+    <path fill="#0f172a" [attr.d]="path()" />
+  </svg>
+</div>

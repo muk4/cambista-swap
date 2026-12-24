@@ -5,7 +5,7 @@ import { Texts } from "../texts/texts";
 @Component({
   selector: "app-copy-field",
   templateUrl: "./copy-field.html",
-  styleUrls: ["../address-field.css", "./copy-field.css"],
+  styleUrls: ["../address-field.css", "../outline-button.css", "./copy-field.css"],
 })
 export class CopyField {
   readonly value = input.required<string>();
