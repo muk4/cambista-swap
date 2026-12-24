@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from itertools import count
 from pathlib import Path
+from shutil import copytree
 from typing import TYPE_CHECKING, override
 from urllib.parse import urlsplit
 
@@ -21,7 +22,7 @@ from serving import PATIENCE_SECONDS, health, serving, wait_until_healthy
 
 import cambista
 from cambista.config import Config
-from cambista.db.database import Database
+from cambista.db.database import MIGRATIONS_DIRECTORY, Database
 from cambista.db.migrator import MIGRATION_LOCK_KEY
 from cambista.services.migrations import Migrations
 
@@ -69,7 +70,12 @@ def quick_config(database_url: str) -> Config:
 
 
 def write(directory: Path, sql: str) -> None:
+    copytree(MIGRATIONS_DIRECTORY, directory, dirs_exist_ok=True)
     (directory / "0001_change.sql").write_text(sql, encoding="utf-8")
+
+
+def names(directory: Path) -> list[str]:
+    return sorted(file.name for file in directory.iterdir())
 
 
 async def assert_503_at_once(client: AsyncClient) -> None:
@@ -195,7 +201,7 @@ async def test_a_passing_database_error_delays_the_migration_instead_of_stopping
     async with serving(quick_config(database_url), tmp_path) as client:
         await wait_until_healthy(client)
 
-    assert await first_column(database_url, "SELECT name FROM schema_migrations") == ["0001_change.sql"]
+    assert await first_column(database_url, 'SELECT name FROM schema_migrations ORDER BY name COLLATE "C"') == names(tmp_path)
 
 
 async def test_two_copies_start_while_a_migration_outlasts_the_lock_timeout(database_url: str, tmp_path: Path) -> None:

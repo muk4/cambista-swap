@@ -7,7 +7,7 @@ from itertools import product
 import pytest
 
 from cambista.config import OFFER
-from cambista.domain.events import EventType, NewEvent
+from cambista.domain.events import ConfirmedTransfer, EventType, NewEvent
 from cambista.domain.fees import RateType
 from cambista.domain.flow import (
     ForbiddenTransitionError,
@@ -16,6 +16,7 @@ from cambista.domain.flow import (
     confirm_deposit,
     confirm_deposit_to_refund,
     detect_deposit,
+    fail_payment,
     fail_refund_below_fee,
     move,
     refund_wrong_amount,
@@ -29,6 +30,7 @@ ALLOWED = {
     (SwapStatus.WAITING_DEPOSIT, SwapStatus.CONFIRMING),
     (SwapStatus.CONFIRMING, SwapStatus.PAYING_OUT),
     (SwapStatus.PAYING_OUT, SwapStatus.COMPLETED),
+    (SwapStatus.PAYING_OUT, SwapStatus.FAILED),
     (SwapStatus.WAITING_DEPOSIT, SwapStatus.REFUNDING),
     (SwapStatus.REFUNDING, SwapStatus.REFUNDED),
     (SwapStatus.REFUNDING, SwapStatus.FAILED),
@@ -113,6 +115,14 @@ def test_a_refund_below_the_fee_fails_the_swap_with_its_reason() -> None:
 
     assert (step.swap.status, step.swap.reason) == (SwapStatus.FAILED, SwapReason.BELOW_FEE)
     assert step.events == (NewEvent(EventType.ERROR, {"reason": "below_fee"}),)
+
+
+@pytest.mark.parametrize(("status", "of"), [(SwapStatus.PAYING_OUT, ConfirmedTransfer.PAYOUT), (SwapStatus.REFUNDING, ConfirmedTransfer.REFUND)])
+def test_a_failed_payment_fails_the_swap_and_says_which_payment_it_was(status: SwapStatus, of: ConfirmedTransfer) -> None:
+    step = fail_payment(a_swap(status), of)
+
+    assert (step.swap.status, step.swap.reason) == (SwapStatus.FAILED, SwapReason.PAYMENT_FAILED)
+    assert step.events == (NewEvent(EventType.ERROR, {"reason": "payment_failed", "of": of.value}),)
 
 
 @pytest.mark.parametrize(("received", "payout"), [("0.0098", "0.19012"), ("0.01", "0.194"), ("0.0102", "0.19788")])

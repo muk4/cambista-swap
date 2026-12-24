@@ -26,6 +26,7 @@ export function swapBody(changes: Partial<Swap> = {}): Swap {
       ["payout_address", "7Yx3bN5qRkT1sVwZ2mPc8LhJ4gFdSaQeWuXyKkQ9d"],
       ["refund", null],
       ["confirmations", null],
+      ["contact_email", null],
       ["deposit_address", "0x66f796bdf4514358ee21cBe26BC296fF0A361f7b"],
       ["seconds_left", 7092],
     ]) as Swap),

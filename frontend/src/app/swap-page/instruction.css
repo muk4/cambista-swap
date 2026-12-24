@@ -51,3 +51,11 @@ p {
 .failed p {
   color: var(--bad-ink);
 }
+
+.failed a {
+  display: inline-block;
+  margin-top: 1rem;
+  color: var(--bad-ink);
+  font-weight: 600;
+  text-underline-offset: 0.25rem;
+}

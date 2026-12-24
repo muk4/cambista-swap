@@ -26,6 +26,12 @@ def test_printing_the_configuration_does_not_show_the_database_password() -> Non
     assert "secret-password" not in repr(load_config({"DATABASE_URL": DATABASE_URL}))
 
 
+def test_the_contact_address_comes_from_the_environment() -> None:
+    addresses = [load_config({"DATABASE_URL": DATABASE_URL, **contact}).contact_email for contact in ({}, {"CONTACT_EMAIL": "us@demo.example"})]
+
+    assert addresses == ["", "us@demo.example"]
+
+
 def test_prices_are_refreshed_every_60_seconds() -> None:
     assert load_config({"DATABASE_URL": DATABASE_URL}).price_refresh_seconds == 60
 

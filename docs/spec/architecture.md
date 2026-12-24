@@ -91,8 +91,8 @@ TxState(kind, confirmations)
 - `balance` counts only transactions with all the required confirmations, so it changes at the same moment as `tx_state` becomes `confirmed`. The shared adapter tests check this.
 - `find_deposits` returns only transfers executed without an error, because a failed transfer is also in a block.
 - `sign` asks the network whether the transfer will go through, and calculates the fee itself. For a refund and for collecting funds it subtracts the fee from the amount, for a payout it does not. It sets the fee 2-3 times higher than the market fee.
-- `broadcast` only sends. Only `tx_state` tells whether a transaction went through. The adapter counts confirmations in its own way: ETH and BTC in blocks, Solana gives 0, and 1 once the level is `finalized`. The rest of the system and the frontend see only x of N.
-- Errors: `ProviderDown` (the provider does not respond), `Rejected` (no funds or the network refused), `AmountBelowFee`.
+- `broadcast` only sends. Only `tx_state` tells whether a transaction went through. When the network already has the transaction, waiting or in a block, `broadcast` returns normally, and the shared adapter tests check this. An answer that can also mean that it already went through, such as "already known", "nonce too low" or "already processed", is not a refusal either. The adapter counts confirmations in its own way: ETH and BTC in blocks, Solana gives 0, and 1 once the level is `finalized`. The rest of the system and the frontend see only x of N.
+- Errors: `ProviderDown` (the provider does not respond), `Rejected` (only a real refusal: no funds, or the network does not accept the transaction), `AmountBelowFee`.
 
 | Difference | Ethereum | Solana | Bitcoin (stage 2) |
 |---|---|---|---|
@@ -106,7 +106,7 @@ TxState(kind, confirmations)
 | `swaps` | one swap | `id` (GUID), pair, rate type, `status`, `reason`, amounts, rate, addresses, `deposit_index`, `reserved_amount`, `is_example`, `expires_at`, `watch_until` |
 | `deposits` | every detected deposit | `swap_id`, `tx_hash`, `amount`, `is_main`, `state`, `detected_at`, `confirm_deadline` |
 | `payments` | the intent to send money | `kind`, `swap_id`, `deposit_id`, `asset`, `to_address`, `amount`, `status`, `attempts`, `next_attempt_at`, `confirm_deadline` |
-| `payment_txs` | every signed transaction | `payment_id`, `tx_hash`, `raw_tx`, `chain_data`, `amount`, `state` |
+| `payment_txs` | every signed transaction | `payment_id`, `tx_hash`, `raw_tx`, `chain_data`, `amount`, `state`, `answered_at`, `refusals` |
 | `events` | console entries | `id` (increasing), `swap_id`, `type`, `data`, `created_at` |
 | `faucet_claims` | who took coins and when | `ip`, `address`, `asset`, `payment_id`, `created_at` |
 | `chain_state` | state of each network | `asset`, `cursor`, `down_since` |
@@ -158,8 +158,8 @@ A swap, the faucet and the example swap first lock the asset row in `chain_state
 
 Free funds are 90% of the balance minus the reservations, minus the payouts completed in the last 10 minutes and minus open faucet payments.
 
-- **Reservation.** Every swap that can still be paid out reserves its payout, so the reservation follows from the status and ends in every final one. A swap in `refunding` keeps it only until its main deposit is confirmed, because until then a new deposit can take the place of a lost one and the swap can still go back to `confirming`. The reservation is `reserved_amount`, and the actual payout amount once the rate is set. `reserved_amount` is not cleared at the end.
-- **Margin of 10 minutes.** The node that gives the balance may be behind the one that confirmed the payout, and then the money already paid out still looks free. So a payout counts as missing from the balance only when it was completed more than 10 minutes before we asked for the balance. Until then it may be subtracted twice: for a few minutes there is too little free money, never too much.
+- **Reservation.** Every swap that can still be paid out reserves its payout, so the reservation follows from the status and ends in every final one, with one exception: a failed payout whose signed transaction can still go through (`unknown` or `pending`) keeps it until that transaction is `dead` or `reverted`. If it goes through after all, it counts like a completed payout, with the margin below. It also counts towards the daily limit in both cases. A swap in `refunding` keeps it only until its main deposit is confirmed, because until then a new deposit can take the place of a lost one and the swap can still go back to `confirming`. The reservation is `reserved_amount`, and the actual payout amount once the rate is set. `reserved_amount` is not cleared at the end.
+- **Margin of 10 minutes.** The node that gives the balance may be behind the one that confirmed the payout, and then the money already paid out still looks free. So a payout counts as missing from the balance only when it was completed, or seen as confirmed after it had failed, more than 10 minutes before we asked for the balance. Until then it may be subtracted twice: for a few minutes there is too little free money, never too much.
 - **Refund after expiry.** A late deposit is always refunded and never leads to a payout. A refund leaves from the deposit address and takes nothing from the payout wallet, so it does not need a reservation.
 
 `GET /wallets` shows free funds from the same formula, but locks nothing. We keep the balances for the page in memory for a minute, so the number of visitors does not increase the number of requests to network providers. A decision about a new swap always asks for the balance again, and the page gets that balance too. The form uses the same memory: when the provider fails or is slow, it gets the last known balance and does not wait for the provider longer than a second.
@@ -179,15 +179,23 @@ Rules that must not be broken:
 - **One at a time.** The next payment from the same address starts when nothing from the previous one is waiting to get into a block. The nonce is always the next free one according to the network. A stuck ETH or BTC transaction holds back the next ones. As long as the transaction of a `failed` payment is waiting to get into a block, `GET /health` returns `QUEUE_STUCK` with the network. The owner replaces it with the local `tools/unstick` script, which saves nothing to the database.
 - **One payment, one transaction.** We never sign a second one, so the same payment will not go out twice.
 - **Before signing**, `sign` checks that the transfer will go through. When it will not, nothing is created, and the payment waits until `next_attempt_at`: 1, 10 and 60 minutes. Then `failed`.
-- **After signing** we send the same transaction on every loop pass until it is `confirmed`. `reverted`, `dead`, `Rejected` or an hour without confirmation (`confirm_deadline`) give `failed`. An "already known" kind of response is checked with `tx_state`, it is not a failure.
+- **After signing** we send the same transaction on every loop pass until it is `confirmed`. `reverted`, `dead`, `Rejected` or an hour without confirmation (`confirm_deadline`) give `failed`. An "already known" kind of response is not `Rejected`: the network has the transaction, and `tx_state` tells the rest.
 - **After a `failed` payment** the system sends nothing for it (FR-29). Before a manual payout the owner checks in the explorer that the transaction did not go through.
 - **Fund collection** takes the whole balance of the address of a `completed` swap, once `watch_until` has passed and no deposit is waiting for confirmation or refund. It skips addresses where a refund failed.
+
+How the system tells a failure from a delay:
+
+- `ProviderDown` never uses up an attempt, and neither does a call that ran out of time or lost its connection, because we cannot tell whose fault it is. Such a payment is tried again on every pass, after which the others go on. Any other unexpected error from `sign` uses up an attempt, but only when `check_testnet` answers right after it. When it does not, the network is down and the pass ends.
+- A signed transaction whose values the database refuses to save is never sent and uses up an attempt. A database that fails for another reason uses up none.
+- A transaction that is in a block gets a new hour from every answer that says so, because it only waits for confirmations.
+- `Rejected` gives `failed` when the network has refused the transaction on 120 passes, about 10 minutes, and all that time does not know it. A node that lags behind also refuses and does not know a transaction that went through. One accepted send starts the count again, and a transaction that was ever in a block is not counted.
+- The transaction of a `failed` payment is still asked about, but not sent. When it goes through after all, `payment_txs.state` says `confirmed` and an error is logged, while the payment and the swap stay `failed`.
 
 ### Deadlines and outages
 
 - We check deadlines only at the end of a read that reached the last block, and compare them with the time that read started. After a break we first catch up on deposits, and only then close swaps.
 - We save `cursor` together with the found deposits, in one database transaction.
-- `ProviderDown` records `down_since`. When the network comes back, `confirm_deadline` and `next_attempt_at` of that network are moved by the outage time. An outage does not block the application startup.
+- `ProviderDown` records `down_since`. When the network comes back, `next_attempt_at` of that network is moved by the outage time. `confirm_deadline` moves on its own: the hour starts with the first answer about the transaction, and a break between two answers (`answered_at`) counts for at most a minute, also when the service itself was off. An outage does not block the application startup.
 
 ### Two copies at once
 

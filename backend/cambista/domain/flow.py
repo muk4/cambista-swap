@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 NEXT_STATUSES = {
     SwapStatus.WAITING_DEPOSIT: {SwapStatus.CONFIRMING, SwapStatus.REFUNDING},
     SwapStatus.CONFIRMING: {SwapStatus.PAYING_OUT},
-    SwapStatus.PAYING_OUT: {SwapStatus.COMPLETED},
+    SwapStatus.PAYING_OUT: {SwapStatus.COMPLETED, SwapStatus.FAILED},
     SwapStatus.REFUNDING: {SwapStatus.REFUNDED, SwapStatus.FAILED},
 }
 
@@ -101,3 +101,9 @@ def fail_refund_below_fee(swap: Swap) -> Step:
     failed = replace(move(swap, SwapStatus.FAILED), reason=SwapReason.BELOW_FEE)
 
     return Step(failed, (NewEvent(EventType.ERROR, {"reason": SwapReason.BELOW_FEE}),))
+
+
+def fail_payment(swap: Swap, of: ConfirmedTransfer) -> Step:
+    failed = replace(move(swap, SwapStatus.FAILED), reason=SwapReason.PAYMENT_FAILED)
+
+    return Step(failed, (NewEvent(EventType.ERROR, {"reason": SwapReason.PAYMENT_FAILED, "of": of}),))

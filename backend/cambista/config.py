@@ -6,6 +6,7 @@ from cambista.domain.amounts import AmountFormat
 from cambista.domain.assets import Asset
 from cambista.domain.fees import RateType
 from cambista.domain.offer import Offer
+from cambista.domain.payment_limits import PaymentLimits
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -30,6 +31,8 @@ OFFER = Offer(
 )
 
 
+PAYMENT_LIMITS = PaymentLimits(retry_waits_seconds=(60, 600, 3600), confirm_seconds=3600, counted_silence_seconds=60, refusals=120)
+
 MEMORY_NETWORK_FEES = {"ETH": Decimal("0.0001"), "SOL": Decimal("0.00001")}
 
 
@@ -47,6 +50,7 @@ class Config:
     migration_startup_wait_seconds: float = 10
     migration_retry_seconds: float = 5
     offer: Offer = OFFER
+    payment_limits: PaymentLimits = PAYMENT_LIMITS
     price_url: str = "https://api.kraken.com"
     price_refresh_seconds: float = 60
     price_timeout_seconds: float = 10
@@ -61,6 +65,7 @@ class Config:
     workers_start_delay_seconds: float = 0
     memory_networks: bool = False
     memory_block_seconds: float = 3
+    contact_email: str = ""
     turnstile_url: str = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
     turnstile_secret_key: str = field(default="", repr=False)
     bot_check_timeout_seconds: float = 5
@@ -84,6 +89,7 @@ def load_config(environment: Mapping[str, str]) -> Config:
         frontend_origin=environment.get("FRONTEND_ORIGIN") or Config.frontend_origin,
         workers_start_delay_seconds=int(environment.get("WORKERS_START_DELAY_SECONDS") or 0),
         memory_networks=environment.get("MEMORY_NETWORKS") == "true",
+        contact_email=environment.get("CONTACT_EMAIL") or "",
         turnstile_secret_key=environment.get("TURNSTILE_SECRET_KEY") or "",
         client_address_header=RENDER_CLIENT_ADDRESS_HEADER if environment.get("RENDER") == "true" else "",
     )

@@ -53,6 +53,9 @@ class MemoryNetwork:
         self.forced_states: dict[str, TxState] = {}
         self.refused_addresses: set[str] = set()
 
+    async def check_testnet(self) -> None:
+        return
+
     def is_valid_address(self, address: str) -> bool:
         return self._address_check(address)
 
@@ -101,8 +104,7 @@ class MemoryNetwork:
 
     async def broadcast(self, tx: SignedTx) -> None:
         if tx.tx_hash in self._transactions:
-            message = f"{tx.tx_hash} is already known"
-            raise RejectedError(message)
+            return
 
         content = json.loads(tx.raw_tx)
         self._add(tx.tx_hash, content["to"], Decimal(content["amount"]), content["from"], Decimal(content["fee"]))

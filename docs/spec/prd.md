@@ -138,7 +138,7 @@ The values are in configuration, not in code.
 | Watching the address after a final status | 6 hours |
 | Rate refresh | every 60 seconds (FR-21) |
 | Active swaps (no final status) | 20 per deposit network |
-| Fund reservation | sum of payouts of active swaps up to 90% of the wallet balance, released in a final status, and for a refund already when its deposit is confirmed |
+| Fund reservation | sum of payouts of active swaps up to 90% of the wallet balance, released in a final status, for a refund already when its deposit is confirmed, and for a failed payout only when its transaction can no longer go through |
 | Daily payout limit | 500 USD per asset, checked when the swap is created (NO_LIQUIDITY) |
 | Faucet | worth 10 USD, once a day per IP address and wallet address. It pays from the unreserved funds of the payout wallet, which the owner tops up manually. |
 | Example swap | about 2 USD, up to 50 a day in total for everyone. The owner tops up and empties the test wallets, ETH and SOL, manually. When ETH runs out, the example returns EXAMPLE_LIMIT. |

@@ -11,6 +11,7 @@ const stepsDone: Partial<Record<Swap["status"], number>> = Object.fromEntries([
   ["refunded", 3],
 ]);
 const refundStep = 1;
+const payoutStep = 2;
 
 @Component({
   selector: "app-steps",
@@ -39,8 +40,12 @@ export class Steps {
     return this.swap().refund ? page.refundSteps : page.steps;
   });
   protected readonly done = computed(() => {
-    const { status, refund } = this.swap();
+    const { status, refund, received_amount: paidFor } = this.swap();
 
-    return status === "failed" && refund ? refundStep : (stepsDone[status] ?? Number.NaN);
+    if (status === "failed" && refund) {
+      return refundStep;
+    }
+
+    return status === "failed" && paidFor !== null ? payoutStep : (stepsDone[status] ?? Number.NaN);
   });
 }
