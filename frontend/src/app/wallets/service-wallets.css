@@ -68,11 +68,7 @@ svg {
 }
 
 code {
-  font:
-    0.875rem / 1.25rem ui-monospace,
-    "Cascadia Mono",
-    Consolas,
-    monospace;
+  font: 0.875rem / 1.25rem var(--code-font);
   color: var(--body-ink);
 }
 

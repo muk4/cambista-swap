@@ -22,6 +22,7 @@
   --bad-surface: #fef2f2;
   --bad-edge: #fecaca;
   --bad-ink: #7f1d1d;
+  --code-font: ui-monospace, "Cascadia Mono", Consolas, monospace;
 }
 
 body {
