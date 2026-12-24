@@ -64,6 +64,7 @@ class InterferingNetwork:
         self.receivers: list[str] = []
         self.outdated_balance: Decimal | None = None
         self.stands_still = False
+        self.asks_nothing = False
 
     def is_valid_address(self, address: str) -> bool:
         return self._network.is_valid_address(address)
@@ -84,6 +85,9 @@ class InterferingNetwork:
 
     async def find_deposits(self, addresses: WatchedAddresses, cursor: Cursor | None) -> Reading:
         reading = await self._around("find_deposits", lambda: self._network.find_deposits(addresses, cursor))
+
+        if self.asks_nothing:
+            return replace(reading, is_current=None)
 
         return replace(reading, is_complete=False, is_current=False) if self.stands_still else reading
 
