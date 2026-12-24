@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 import time
 from base64 import b64decode, b64encode
@@ -155,7 +156,7 @@ async def provider() -> AsyncIterator[ScriptedProvider]:
         yield provider
 
 
-def reader(provider: ScriptedProvider, **settings: int) -> DepositReader:
+def reader(provider: ScriptedProvider, **settings: float) -> DepositReader:
     asked = SolanaProvider(f"{provider.url}/{API_KEY}", SOLANA.call_seconds)
 
     return started_reader(asked, replace(SOLANA, **settings))
@@ -545,6 +546,7 @@ async def requests_for_a_read(
 
 
 async def test_watching_costs_nothing_without_addresses_and_one_request_for_all_of_them(provider: ScriptedProvider, network: SolanaNetwork) -> None:
+    provider.answers["getMultipleAccounts"] = watched(SLOT)
     cursor = (await network.find_deposits(unpaid(), None)).cursor
     provider.asked.clear()
     assert await network.find_deposits(unpaid(), cursor) == Reading([], cursor, is_complete=True)
@@ -663,11 +665,40 @@ async def test_a_node_that_stands_still_gives_its_deposits_but_no_complete_read(
         "getTransaction": arrival(10, balance=10),
     }
     first = await network.find_deposits(unpaid(DEPOSIT_ADDRESS), None)
-    assert ([deposit.tx_hash for deposit in first.deposits], first.is_complete) == ([SIGNATURE], is_complete)
+    assert ([deposit.tx_hash for deposit in first.deposits], first.is_complete, first.is_current) == ([SIGNATURE], is_complete, is_complete)
 
     provider.asked.clear()
     assert (await network.find_deposits(unpaid(DEPOSIT_ADDRESS), first.cursor)).is_complete == is_complete
     assert provider.asked == Counter({"getMultipleAccounts": 1})
+
+
+async def test_without_addresses_the_provider_is_asked_once_a_minute_whether_it_works(provider: ScriptedProvider) -> None:
+    provider.answers["getMultipleAccounts"] = watched(SLOT)
+    deposits = reader(provider, idle_seconds=0.2)
+    cursor = (await deposits.read(unpaid(), None)).cursor
+    assert (await deposits.read(unpaid(), cursor)).is_current is None
+
+    await asyncio.sleep(0.25)
+    provider.asked.clear()
+    assert (await deposits.read(unpaid(), cursor)).is_current is True
+    assert provider.asked == Counter({"getMultipleAccounts": 1})
+
+
+@pytest.mark.parametrize("answer", [Failure(429, "slow down"), watched(SLOT, age_seconds=SOLANA.newest_slot_seconds + 20)], ids=["silent", "still"])
+async def test_without_addresses_a_provider_that_does_not_work_is_asked_in_every_read(provider: ScriptedProvider, answer: object) -> None:
+    provider.answers["getMultipleAccounts"] = answer
+    deposits = reader(provider)
+    cursor = SavedProgress(SLOT).cursor
+
+    for _ in range(2):
+        with contextlib.suppress(ProviderUnavailableError):
+            assert (await deposits.read(unpaid(), cursor)).is_current is False
+
+    assert provider.asked["getMultipleAccounts"] == 2
+
+    provider.answers["getMultipleAccounts"] = watched(SLOT)
+    reading = await deposits.read(unpaid(), cursor)
+    assert (reading.cursor, reading.is_complete, reading.is_current) == (cursor, True, True)
 
 
 @pytest.mark.parametrize("told", [None, account(1), account(1, b"1234")], ids=["none", "empty", "short"])
@@ -712,7 +743,7 @@ async def test_a_failed_transfer_is_told_by_the_history_without_reading_it(provi
 
 
 async def test_a_first_read_without_addresses_remembers_where_to_start(provider: ScriptedProvider, network: SolanaNetwork) -> None:
-    provider.answers["getSlot"] = SOLANA.first_read_slots + SLOT
+    provider.answers |= {"getSlot": SOLANA.first_read_slots + SLOT, "getMultipleAccounts": watched(SOLANA.first_read_slots + SLOT)}
     cursor = (await network.find_deposits(unpaid(), None)).cursor
 
     assert json.loads(cursor) == {"slot": SLOT, "addresses": {}}

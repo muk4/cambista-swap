@@ -4,7 +4,7 @@ import re
 from typing import TYPE_CHECKING, Any, TypeGuard
 from urllib.parse import urlsplit
 
-from aiohttp import ClientConnectionError, ClientError, ClientResponseError, ClientTimeout
+from aiohttp import ClientConnectionError, ClientError, ClientPayloadError, ClientResponseError, ClientTimeout
 from web3 import AsyncHTTPProvider
 from web3.exceptions import Web3Exception
 from web3.types import RPCEndpoint
@@ -143,7 +143,7 @@ class EthereumProvider:
             answer: object = await self._http.make_request(RPCEndpoint(method), list(question))
         except ClientResponseError as error:
             return failed_with_status(method, error.status)
-        except ClientConnectionError as error:
+        except (ClientConnectionError, ClientPayloadError) as error:
             return TryLaterError(f"{method} lost its connection: {type(error).__name__}")
         except (ClientError, OSError, ValueError, Web3Exception) as error:
             return ProviderUnavailableError(f"{method} failed: {type(error).__name__}")

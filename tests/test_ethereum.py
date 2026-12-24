@@ -126,7 +126,7 @@ async def test_a_plain_transfer_is_a_deposit_once_and_in_full(network: LocalEthe
     found, cursor = reading.deposits, reading.cursor
 
     assert found == [Deposit(address, tx_hash, AMOUNT)]
-    assert await network.find_deposits([address], cursor) == Reading([], cursor, is_complete=True)
+    assert await network.find_deposits([address], cursor) == Reading([], cursor, is_complete=True, is_current=True)
     assert await network.deposit_state(found[0]) == TxState(TxKind.PENDING, 1)
 
 
@@ -293,7 +293,7 @@ async def test_a_node_that_is_behind_takes_no_deposit_away(network: LocalEthereu
     assert [deposit.tx_hash for deposit in found] == [tx_hash]
 
     network.provider.outdated_head = 5
-    assert await reader(network).read([address], cursor) == Reading([], cursor, is_complete=False)
+    assert await reader(network).read([address], cursor) == Reading([], cursor, is_complete=False, is_current=True)
 
 
 async def test_a_transaction_is_dead_only_when_another_one_with_its_nonce_has_6_confirmations(network: LocalEthereum) -> None:
