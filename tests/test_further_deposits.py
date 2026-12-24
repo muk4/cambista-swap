@@ -45,11 +45,6 @@ async def deposit_again(stage: Stage, copy: Copy, end: str = "completed") -> tup
     return swap, stage.deposit(swap, "0.3")
 
 
-@pytest.fixture
-async def eth(stage: Stage) -> InterferingNetwork:
-    return InterferingNetwork(stage.networks["ETH"])
-
-
 def held(stage: Stage, swap: dict[str, str]) -> Decimal:
     return stage.networks["ETH"].held(swap["deposit_address"])
 

@@ -145,22 +145,20 @@ async def read_ledger(connection: PoolConnectionProxy, asset: str, now: datetime
     )
     ready = await connection.fetch(
         f"""
-        SELECT {COLUMNS} FROM {PAYMENTS}
+        SELECT {COLUMNS}, swaps.status AS swap_status FROM {PAYMENTS}
         WHERE payments.asset = $1 AND (payments.status = $2 OR (payments.status = $3 AND payments.next_attempt_at <= $4))
-            AND swaps.status IS DISTINCT FROM $5
         ORDER BY payments.id
         """,  # noqa: S608 - fixed parts of the query
         asset,
         PaymentStatus.QUEUED,
         PaymentStatus.RETRY_WAIT,
         now,
-        SwapStatus.FAILED,
     )
 
     return Ledger(
         sent=list(map(_sent_payment, sent)),
         given_up=list(map(_sent_payment, given_up)),
-        ready=list(map(_payment, ready)),
+        ready=[payment for record in ready if (payment := _payment(record)).is_due(SwapStatus(record["swap_status"]))],
         last_txs=await read_last_txs(connection, asset),
     )
 

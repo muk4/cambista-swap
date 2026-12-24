@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from cambista.domain.swap import SwapStatus
+from cambista.domain.swap import FURTHER_REFUND_STATUSES, SwapStatus
 
 if TYPE_CHECKING:
     from decimal import Decimal
@@ -37,4 +37,4 @@ class Payment:
     is_main: bool
 
     def is_due(self, status: SwapStatus) -> bool:
-        return status is PAYING_STATUS[self.kind] if self.is_main else status is not SwapStatus.FAILED
+        return status is PAYING_STATUS[self.kind] if self.is_main else status in FURTHER_REFUND_STATUSES

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 import asyncpg
 import pytest
 from database_session import session
+from deposit_steps import finished
 from interfering_network import NETWORK_CALLS, InterferingNetwork, crash, meeting, two_meeting_networks
 from paid_from import unpaid
 from stage import wait_until_blocked
@@ -251,25 +252,21 @@ async def test_addresses_do_not_wait_for_each_other(stage: Stage) -> None:
         assert [await stage.status(swap) for swap in (payout, *refunds)] == ["completed", "refunding", "refunded"]
 
 
-async def queue_a_second_refund_from_the_same_address(stage: Stage, copy: Copy) -> dict[str, str]:
-    swap = await stage.queue_refund(copy)
-    stage.deposit(swap, "0.3")
-    await copy.find_deposits()
+async def queue_two_refunds_from_the_same_address(stage: Stage, copy: Copy) -> dict[str, str]:
+    swap = await finished(stage, copy)
 
-    async with session(stage.database_url) as owner:
-        await owner.execute(
-            """
-            INSERT INTO payments (kind, swap_id, deposit_id, asset, to_address, amount, status)
-            SELECT 'refund', swap_id, (SELECT max(id) FROM deposits), asset, to_address, 0.3, status FROM payments
-            """,
-        )
+    for amount in ("0.5", "0.3"):
+        stage.deposit(swap, amount)
+
+    stage.networks["ETH"].mine(6)
+    await copy.find_deposits()
 
     return swap
 
 
 async def test_two_refunds_from_the_same_address_go_one_after_the_other(stage: Stage) -> None:
     async with stage.copy() as copy:
-        swap = await queue_a_second_refund_from_the_same_address(stage, copy)
+        swap = await queue_two_refunds_from_the_same_address(stage, copy)
         await copy.pay_out("ETH")
         await copy.pay_out("ETH")
         assert stage.refunded(swap) == ["0.4999"]
@@ -283,7 +280,7 @@ async def test_a_signature_is_thrown_away_when_the_same_address_signed_meanwhile
     network = InterferingNetwork(stage.networks["ETH"])
 
     async with stage.copy() as other, stage.copy(ETH=network) as slow:
-        swap = await queue_a_second_refund_from_the_same_address(stage, other)
+        swap = await queue_two_refunds_from_the_same_address(stage, other)
 
         async def leave_the_first_one_to_the_other_copy() -> None:
             network.before.clear()
@@ -295,8 +292,8 @@ async def test_a_signature_is_thrown_away_when_the_same_address_signed_meanwhile
         await slow.pay_out("ETH")
 
     assert network.calls == ["sign", "sign"]
-    assert (await stage.status(swap), stage.refunded(swap)) == ("refunding", ["0.4999"])
-    assert len(await stage.tx_hashes()) == 1
+    assert (await stage.status(swap), stage.refunded(swap)) == ("completed", ["0.4999"])
+    assert await stage.column(PAYMENTS) == ["payout confirmed", "refund sent", "refund queued"]
 
 
 async def test_a_signature_is_kept_when_another_address_signed_meanwhile(stage: Stage) -> None:

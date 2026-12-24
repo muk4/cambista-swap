@@ -63,18 +63,20 @@ describe("swap page of a deposit of a wrong amount", () => {
       "en-US",
       "The swap failed, contact us",
       "The deposit is smaller than the refund fee, we cannot send it back. Your deposit is recorded, do not send another one.",
+      "Further deposits to this address are not returned automatically. Contact us about them.",
     ],
     [
       "pl-PL",
       "Swap się nie udał, napisz do nas",
       "Wpłata jest mniejsza niż opłata za zwrot, nie możemy jej odesłać. Twoja wpłata jest zapisana, nie wysyłaj kolejnej.",
+      "Kolejne wpłaty na ten adres nie wrócą automatycznie. Napisz do nas w ich sprawie.",
     ],
-  ])("says that a deposit smaller than the fee stays (%s)", async (language, title, details) => {
+  ])("says that a deposit smaller than the fee stays (%s)", async (language, title, details, furtherDeposits) => {
     const swap = await openSwap(language);
 
     await swap.answer(swapBody(refunds.belowFee));
 
-    expect(swap.texts("app-instruction .failed > *")).toEqual([title, details]);
+    expect(swap.texts("app-instruction .failed > *")).toEqual([title, details, furtherDeposits]);
     expect(swap.texts("app-steps li")).toHaveLength(3);
     expect(swap.stepsDone()).toEqual(["done", "failed", "ahead"]);
   });

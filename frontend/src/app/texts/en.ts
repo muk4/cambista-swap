@@ -65,6 +65,7 @@ export const en = {
     contact: { link: "Contact us", subject: "Failed swap" },
     belowFee: "The deposit is smaller than the refund fee, we cannot send it back.",
     depositRecorded: "Your deposit is recorded, do not send another one.",
+    furtherDeposits: "Further deposits to this address are not returned automatically. Contact us about them.",
     missing: { title: "There is no such swap", advice: "Check the link.", newSwap: "New swap" },
     seePayout: "See the payout in the explorer",
     seeRefund: "See the refund in the explorer",
@@ -80,6 +81,7 @@ export const en = {
     swapCreated: "Swap created",
     waitingForDeposit: (asset: string): string => `Waiting for the ${asset} deposit`,
     depositDetected: (amount: string): string => `Deposit of ${amount} detected`,
+    depositNotReturned: (amount: string): string => `Deposit of ${amount} detected, not returned automatically, contact us`,
     confirmations: {
       deposit: (progress: string): string => `Deposit confirmations ${progress}`,
       payout: (progress: string): string => `Payout confirmations ${progress}`,
@@ -96,6 +98,7 @@ export const en = {
     refundSent: "Refund sent",
     refundConfirmed: (progress: string): string => `Refund confirmed (${progress})`,
     belowFee: "The deposit is smaller than the refund fee, we cannot send it back",
+    noConfirmations: (hours: string): string => `No confirmations for ${hours} hours`,
     retrying: {
       payout: (progress: string): string => `Payout failed, retrying (${progress})`,
       refund: (progress: string): string => `Refund failed, retrying (${progress})`,

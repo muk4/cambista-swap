@@ -1,4 +1,5 @@
 from dataclasses import dataclass, replace
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from cambista.domain.amounts import plain
@@ -16,9 +17,9 @@ if TYPE_CHECKING:
 NEXT_STATUSES = {
     SwapStatus.WAITING_DEPOSIT: {SwapStatus.CONFIRMING, SwapStatus.EXPIRED, SwapStatus.REFUNDING},
     SwapStatus.EXPIRED: {SwapStatus.REFUNDING},
-    SwapStatus.CONFIRMING: {SwapStatus.PAYING_OUT},
+    SwapStatus.CONFIRMING: {SwapStatus.PAYING_OUT, SwapStatus.REFUNDING, SwapStatus.FAILED},
     SwapStatus.PAYING_OUT: {SwapStatus.COMPLETED, SwapStatus.FAILED},
-    SwapStatus.REFUNDING: {SwapStatus.REFUNDED, SwapStatus.FAILED},
+    SwapStatus.REFUNDING: {SwapStatus.CONFIRMING, SwapStatus.REFUNDED, SwapStatus.FAILED},
 }
 
 
@@ -38,6 +39,10 @@ def move(swap: Swap, status: SwapStatus) -> Swap:
         raise ForbiddenTransitionError(swap.status, status)
 
     return replace(swap, status=status)
+
+
+def _enter(swap: Swap, status: SwapStatus) -> Swap:
+    return swap if swap.status is status else move(swap, status)
 
 
 def _is_within_tolerance(offer: Offer, swap: Swap, received: Decimal) -> bool:
@@ -63,22 +68,25 @@ def _payment_failed(of: ConfirmedTransfer) -> NewEvent:
 
 
 def _start_refund(offer: Offer, swap: Swap, reason: SwapReason, cause: EventType) -> Step:
-    refunding = replace(move(swap, SwapStatus.REFUNDING), reason=reason, watch_until=None)
+    refunding = replace(_enter(swap, SwapStatus.REFUNDING), reason=reason, watch_until=None)
 
     return Step(refunding, (NewEvent(cause), _first_deposit_confirmations(offer, swap)))
 
 
+def accept_main_deposit(offer: Offer, swap: Swap, received: Decimal) -> Step:
+    if swap.status is SwapStatus.EXPIRED or swap.reason is SwapReason.LATE_DEPOSIT:
+        return _start_refund(offer, swap, SwapReason.LATE_DEPOSIT, EventType.LATE_DEPOSIT)
+
+    if _is_within_tolerance(offer, swap, received):
+        return Step(replace(_enter(swap, SwapStatus.CONFIRMING), reason=None), (_first_deposit_confirmations(offer, swap),))
+
+    return refund_wrong_amount(offer, swap)
+
+
 def detect_deposit(offer: Offer, swap: Swap, received: Decimal) -> Step:
-    detected = _deposit_detected(swap, received)
+    accepted = accept_main_deposit(offer, swap, received)
 
-    if swap.status is SwapStatus.EXPIRED:
-        refunding = _start_refund(offer, swap, SwapReason.LATE_DEPOSIT, EventType.LATE_DEPOSIT)
-    elif _is_within_tolerance(offer, swap, received):
-        return Step(move(swap, SwapStatus.CONFIRMING), (detected, _first_deposit_confirmations(offer, swap)))
-    else:
-        refunding = refund_wrong_amount(offer, swap)
-
-    return Step(refunding.swap, (detected, *refunding.events))
+    return Step(accepted.swap, (_deposit_detected(swap, received), *accepted.events))
 
 
 def refund_wrong_amount(offer: Offer, swap: Swap) -> Step:
@@ -90,7 +98,12 @@ def expire(swap: Swap, watch_until: datetime) -> Step:
 
 
 def detect_further_deposit(swap: Swap, received: Decimal) -> Step:
-    return Step(swap, (_deposit_detected(swap, received),))
+    detected = _deposit_detected(swap, received)
+
+    if swap.status is SwapStatus.FAILED:
+        detected = replace(detected, data={**detected.data, "returned": "no"})
+
+    return Step(swap, (detected,))
 
 
 def confirm_further_refund(offer: Offer, swap: Swap) -> Step:
@@ -143,3 +156,10 @@ def fail_payment(swap: Swap, of: ConfirmedTransfer) -> Step:
     failed = replace(move(swap, SwapStatus.FAILED), reason=SwapReason.PAYMENT_FAILED)
 
     return Step(failed, (_payment_failed(of),))
+
+
+def fail_unconfirmed_deposit(swap: Swap, waited: timedelta) -> Step:
+    failed = replace(move(swap, SwapStatus.FAILED), reason=SwapReason.NO_CONFIRMATIONS)
+    hours = f"{waited / timedelta(hours=1):g}"
+
+    return Step(failed, (NewEvent(EventType.ERROR, {"reason": SwapReason.NO_CONFIRMATIONS, "hours": hours}),))

@@ -63,6 +63,7 @@ export const pl: Dictionary = {
     contact: { link: "Napisz do nas", subject: "Nieudany swap" },
     belowFee: "Wpłata jest mniejsza niż opłata za zwrot, nie możemy jej odesłać.",
     depositRecorded: "Twoja wpłata jest zapisana, nie wysyłaj kolejnej.",
+    furtherDeposits: "Kolejne wpłaty na ten adres nie wrócą automatycznie. Napisz do nas w ich sprawie.",
     missing: { title: "Nie ma takiego swapu", advice: "Sprawdź link.", newSwap: "Nowy swap" },
     seePayout: "Zobacz wypłatę w eksploratorze",
     seeRefund: "Zobacz zwrot w eksploratorze",
@@ -78,6 +79,7 @@ export const pl: Dictionary = {
     swapCreated: "Swap utworzony",
     waitingForDeposit: (asset) => `Czekamy na wpłatę ${asset}`,
     depositDetected: (amount) => `Wykryto wpłatę ${amount}`,
+    depositNotReturned: (amount) => `Wykryto wpłatę ${amount}, nie wróci automatycznie, napisz do nas`,
     confirmations: {
       deposit: (progress) => `Potwierdzenia wpłaty ${progress}`,
       payout: (progress) => `Potwierdzenia wypłaty ${progress}`,
@@ -94,6 +96,7 @@ export const pl: Dictionary = {
     refundSent: "Zwrot wysłany",
     refundConfirmed: (progress) => `Zwrot potwierdzony (${progress})`,
     belowFee: "Wpłata jest mniejsza niż opłata za zwrot, nie możemy jej odesłać",
+    noConfirmations: (hours) => `Brak potwierdzeń przez ${hours} godz.`,
     retrying: {
       payout: (progress) => `Wypłata nieudana, ponawiamy (${progress})`,
       refund: (progress) => `Zwrot nieudany, ponawiamy (${progress})`,

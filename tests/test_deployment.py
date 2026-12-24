@@ -12,7 +12,7 @@ import pytest
 from database_session import first_column, session
 from serving import eventually, outside_world, serving, wait_until_healthy
 from stage import staged
-from stopping_at_a_step import StoppedAtStep
+from stopping_at_a_step import is_stopped_at
 from swapping import ETH_TO_SOL, PAYOUT_SOL, REFUND_ETH, SOL_TO_ETH, create, price_of_eth
 from together import together
 
@@ -54,18 +54,6 @@ async def go_through_a_swap(copy: Copy, stage: Stage) -> None:
     await copy.pay_out()
 
 
-async def stop_at(step: int, copy: Copy, stage: Stage) -> bool:
-    work = StoppedAtStep(go_through_a_swap(copy, stage), step)
-
-    async def run() -> None:
-        await work
-
-    with contextlib.suppress(asyncio.CancelledError):
-        await asyncio.create_task(run())
-
-    return work.is_stopped
-
-
 async def stop_at_steps(database_url: str, steps: Iterable[int], left_in: set[object]) -> None:
     async with staged(database_url) as stage, stage.copy() as old, stage.copy() as new:
         await old.work()
@@ -74,7 +62,7 @@ async def stop_at_steps(database_url: str, steps: Iterable[int], left_in: set[ob
             stage.clock.advance(DAY_SECONDS)
             swap = await stage.create(amount="0.002")
             stage.deposit(swap)
-            is_stopped = await stop_at(step, old, stage)
+            is_stopped = await is_stopped_at(go_through_a_swap(old, stage), step)
             left_in.add(await stage.status(swap))
             await stage.finish(new, passes=3)
 
