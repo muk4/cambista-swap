@@ -150,12 +150,16 @@ async def find_and_collect(deposits: Deposits, collections: Collections) -> None
         await collections.run_once()
 
 
+def network_outages(database: Database, config: Config, clock: Callable[[], datetime]) -> Outages:
+    return Outages(database, clock, config.outage_seconds, config.payment_limits.retry_waits_seconds)
+
+
 def network_work(
     database: Database, config: Config, outside: Outside, journal: HealthJournal | None = None
 ) -> dict[str, Callable[[], Awaitable[None]]]:
     work: dict[str, Callable[[], Awaitable[None]]] = {}
     journal = journal or HealthJournal(database, config, outside.clock)
-    outages = Outages(database, outside.clock, config.outage_seconds, config.payment_limits.retry_waits_seconds)
+    outages = network_outages(database, config, outside.clock)
     watch_window = timedelta(seconds=config.watch_window_seconds)
 
     for asset, network in outside.networks.items():
@@ -228,7 +232,7 @@ def add_routes(app: FastAPI, config: Config, outside: Outside, database: Databas
 
 
 def network_checks(database: Database, config: Config, outside: Outside, stop_process: Callable[[], None]) -> NetworkChecks:
-    note_silence = Outages(database, outside.clock, config.outage_seconds, config.payment_limits.retry_waits_seconds).note_silence
+    note_silence = network_outages(database, config, outside.clock).note_silence
 
     return NetworkChecks(outside.networks, config.network_timeout_seconds, config.network_loop_seconds, note_silence, stop_process)
 
