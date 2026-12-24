@@ -72,10 +72,8 @@ async def _refuse(_request: Request, error: Exception) -> JSONResponse:
         case ProviderDownError():
             code, params = ErrorCode.PROVIDER_DOWN, {"asset": error.asset}
         case NoLiquidityError():
-            code, params = ErrorCode.NO_LIQUIDITY, {"asset": error.asset}
-
-            if error.maximum is not None:
-                params = {**params, "maximum": plain(error.maximum)}
+            most = {} if error.maximum is None else {"maximum": plain(error.maximum)}
+            code, params = ErrorCode.NO_LIQUIDITY, {"asset": error.asset, **most}
         case SwapLimitError():
             code = ErrorCode.SWAP_LIMIT
         case SwapNotFoundError():
