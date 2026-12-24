@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.anyio
 
 OTHER_ETH = "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359"
+THIRD_ETH = "0xD1220A0cf47c7B9Be7A2E6BA89F429762e7b9aDb"
 STORY = [
     "swap_created",
     "waiting_for_deposit ETH",
@@ -423,3 +424,87 @@ async def test_a_wrong_deposit_noted_by_an_older_copy_is_refunded(stage: Stage) 
 
     await assert_refunded_once(stage, swap)
     assert await stage.log(swap) == [*STORY[:2], *STORY[3:]]
+
+
+@pytest.mark.parametrize("reason", ["wrong_amount", "late_deposit", "below_fee", "no_confirmations", "payment_failed"])
+async def test_a_reason_saved_by_another_version_does_not_stop_the_deposits_of_others(stage: Stage, reason: str) -> None:
+    async with stage.copy() as copy:
+        other = await stage.queue_refund(copy)
+
+        async with session(stage.database_url) as another_version:
+            await another_version.execute("UPDATE swaps SET reason = $1", reason)
+
+        stage.deposit(other)
+        swap = await stage.queue_payout(copy)
+
+    assert (await stage.read(other))["reason"] == reason
+    assert await stage.status(swap) == "paying_out"
+
+
+def fail_the_next_signing(network: InterferingNetwork, error: Exception) -> None:
+    async def fail() -> None:
+        network.before.clear()
+        raise error
+
+    network.before["sign"] = fail
+
+
+@pytest.mark.parametrize("error", [TimeoutError(), ConnectionError("the provider is down"), ValueError("not an answer")])
+async def test_a_signing_that_breaks_holds_back_only_its_own_address(stage: Stage, error: Exception, caplog: pytest.LogCaptureFixture) -> None:
+    network = InterferingNetwork(stage.networks["ETH"])
+
+    async with stage.copy(ETH=network) as copy:
+        broken = await stage.queue_payout(copy, **{**SOL_TO_ETH, "payout_address": OTHER_ETH})
+        behind_it = await stage.queue_payout(copy, **{**SOL_TO_ETH, "payout_address": THIRD_ETH})
+        refund = await stage.queue_refund(copy)
+
+        for _ in range(2):
+            fail_the_next_signing(network, error)
+            await copy.pay_out("ETH")
+            assert (stage.paid_out(broken), stage.paid_out(behind_it), stage.refunded(refund)) == ([], [], ["0.4999"])
+
+        assert network.calls.count("sign") == 3
+        assert [record.exc_info is not None for record in caplog.records if record.levelno >= logging.ERROR] == [True, True]
+
+        await stage.finish(copy)
+
+    assert [await stage.status(swap) for swap in (broken, behind_it, refund)] == ["completed", "completed", "refunded"]
+
+
+async def test_stopping_the_loop_during_a_signing_stops_it_at_once(stage: Stage) -> None:
+    network = InterferingNetwork(stage.networks["ETH"])
+    is_signing = asyncio.Event()
+
+    async def never() -> None:
+        is_signing.set()
+        await asyncio.Event().wait()
+
+    network.before["sign"] = never
+
+    async with stage.copy(ETH=network) as copy, asyncio.timeout(15):
+        for amount in ("0.5", "0.6"):
+            await stage.queue_refund(copy, amount)
+
+        paying = asyncio.create_task(copy.pay_out("ETH"))
+        await is_signing.wait()
+        paying.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await paying
+
+    assert network.calls.count("sign") == 1
+
+
+async def test_a_payout_said_to_be_below_the_fee_waits_and_holds_nothing_back(stage: Stage) -> None:
+    network = InterferingNetwork(stage.networks["ETH"])
+
+    async with stage.copy(ETH=network) as copy:
+        odd = await stage.queue_payout(copy, **{**SOL_TO_ETH, "payout_address": OTHER_ETH})
+        good = await stage.queue_payout(copy, **{**SOL_TO_ETH, "payout_address": THIRD_ETH})
+        fail_the_next_signing(network, AmountBelowFeeError("the fee takes all of it"))
+        await copy.pay_out("ETH")
+        assert (await stage.status(odd), stage.paid_out(odd), stage.paid_out(good)) == ("paying_out", [], ["0.00485"])
+
+        await stage.finish(copy)
+
+    assert (await stage.status(odd), stage.paid_out(odd)) == ("completed", ["0.00485"])

@@ -95,18 +95,25 @@ class Payments:
 
             try:
                 tx = await self._context.answer(self._context.network.sign(Transfer(payment.from_index, payment.to_address, payment.amount)))
-            except AmountBelowFeeError as error:
-                logger.warning("The %s payment %s is smaller than its fee, so nothing is sent for it: %s", self._context.asset, payment.id, error)
-                await self._give_up_below_fee(payment)
+            except (AmountBelowFeeError, RejectedError) as error:
+                await self._leave_unsigned(payment, error)
                 continue
-            except RejectedError as error:
-                logger.warning("The %s payment %s cannot be signed and will be tried again: %s", self._context.asset, payment.id, error)
+            except Exception:
+                logger.exception("The %s payment %s was not signed and will be tried again", self._context.asset, payment.id)
+                busy.add(payment.from_index)
                 continue
 
             busy.add(payment.from_index)
 
             if await self._save_the_only_tx(payment, tx, ledger.last_tx_ids.get(payment.from_index)):
                 await self._broadcast(tx)
+
+    async def _leave_unsigned(self, payment: Payment, error: AmountBelowFeeError | RejectedError) -> None:
+        if payment.kind is PaymentKind.REFUND and isinstance(error, AmountBelowFeeError):
+            logger.warning("The %s payment %s is smaller than its fee, so nothing is sent for it: %s", self._context.asset, payment.id, error)
+            await self._give_up_below_fee(payment)
+        else:
+            logger.warning("The %s payment %s cannot be signed and will be tried again: %s", self._context.asset, payment.id, error)
 
     async def _save_the_only_tx(self, payment: Payment, tx: SignedTx, last_tx_id: int | None) -> bool:
         async with self._context.database.connection() as connection, connection.transaction():
