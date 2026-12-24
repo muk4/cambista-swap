@@ -95,3 +95,13 @@ async def test_a_transfer_that_was_executed_with_an_error_moves_nothing(network:
     network.mine(6)
 
     assert await balances(network) == ["2", "0", "0"]
+
+
+async def test_a_read_that_stops_short_says_so_and_the_next_one_goes_on(network: MemoryNetwork) -> None:
+    paid = [network.pay("user", Decimal(1)) for _ in range(3)]
+    network.read_limit = 2
+    first = await network.find_deposits(["user"], None)
+    second = await network.find_deposits(["user"], first.cursor)
+
+    assert ([deposit.tx_hash for deposit in first.deposits], first.is_complete) == (paid[:2], False)
+    assert ([deposit.tx_hash for deposit in second.deposits], second.is_complete) == (paid[2:], True)

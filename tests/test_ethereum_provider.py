@@ -235,7 +235,7 @@ async def test_a_deposit_whose_receipt_is_from_another_block_is_not_taken_yet(pr
         await network.find_deposits([SOMEBODY], "99:")
 
     provider.answers["eth_getTransactionReceipt"] = {**receipt, "blockHash": "0x1"}
-    found, _ = await network.find_deposits([SOMEBODY], "99:")
+    found = (await network.find_deposits([SOMEBODY], "99:")).deposits
     assert found == [Deposit(SOMEBODY, "0x7", Decimal("5e-18"))]
 
 
@@ -300,7 +300,7 @@ def test_a_call_gives_up_before_the_loop_does() -> None:
 
 
 async def test_a_read_without_new_blocks_asks_only_for_the_newest_one(provider: ScriptedProvider, network: EthereumNetwork) -> None:
-    _, cursor = await network.find_deposits([SOMEBODY], None)
+    cursor = (await network.find_deposits([SOMEBODY], None)).cursor
     provider.asked.clear()
     await network.find_deposits([SOMEBODY], cursor)
     assert provider.asked == Counter({"eth_blockNumber": 1})

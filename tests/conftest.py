@@ -6,9 +6,12 @@ from urllib.parse import urlsplit
 import asyncpg
 import pytest
 from containers import container, run_docker, wait_until
+from interfering_network import CRASH_POINTS, InterferingNetwork, crash
 from local_networks import local_networks, started
 from stage import Stage, staged
 from tcp_switch import TcpSwitch
+
+from cambista.config import OFFER
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
@@ -107,10 +110,24 @@ async def networks(local_starts: LocalNetworks) -> AsyncIterator[dict[str, Contr
         yield networks
 
 
+@pytest.fixture(params=[asset.code for asset in OFFER.assets])
+def network(networks: dict[str, ControlledNetwork], request: pytest.FixtureRequest) -> ControlledNetwork:
+    return networks[request.param]
+
+
 @pytest.fixture
 async def stage(database_url: str, networks: dict[str, ControlledNetwork]) -> AsyncIterator[Stage]:
     async with staged(database_url, networks) as ready:
         yield ready
+
+
+@pytest.fixture(params=CRASH_POINTS, ids="-".join)
+async def crashing_network(stage: Stage, request: pytest.FixtureRequest) -> InterferingNetwork:
+    moment, call = request.param
+    network = InterferingNetwork(stage.networks["ETH"])
+    getattr(network, moment)[call] = crash
+
+    return network
 
 
 @pytest.fixture

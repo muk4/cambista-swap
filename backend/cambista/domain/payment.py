@@ -2,6 +2,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
+from cambista.domain.swap import SwapStatus
+
 if TYPE_CHECKING:
     from decimal import Decimal
     from uuid import UUID
@@ -20,6 +22,9 @@ class PaymentStatus(StrEnum):
     FAILED = "failed"
 
 
+PAYING_STATUS = {PaymentKind.PAYOUT: SwapStatus.PAYING_OUT, PaymentKind.REFUND: SwapStatus.REFUNDING}
+
+
 @dataclass(frozen=True)
 class Payment:
     id: int
@@ -29,3 +34,7 @@ class Payment:
     to_address: str
     amount: Decimal
     attempts: int
+    is_main: bool
+
+    def is_due(self, status: SwapStatus) -> bool:
+        return status is PAYING_STATUS[self.kind] if self.is_main else status is not SwapStatus.FAILED

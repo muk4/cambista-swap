@@ -4,7 +4,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from cambista.chains.base import Transfer, TxKind
-from cambista.config import OFFER
 
 if TYPE_CHECKING:
     from controlled_network import ControlledNetwork
@@ -13,11 +12,6 @@ pytestmark = [pytest.mark.anyio, pytest.mark.both_modes]
 
 AMOUNT = Decimal("0.01")
 MOST_BLOCKS = 100
-
-
-@pytest.fixture(params=[asset.code for asset in OFFER.assets])
-def network(networks: dict[str, ControlledNetwork], request: pytest.FixtureRequest) -> ControlledNetwork:
-    return networks[request.param]
 
 
 async def changes_once_confirmed(network: ControlledNetwork, transfer: Transfer, addresses: list[str]) -> tuple[Decimal, list[Decimal]]:

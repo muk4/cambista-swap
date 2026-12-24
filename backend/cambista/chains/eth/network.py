@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Collection
     from decimal import Decimal
 
-    from cambista.chains.base import Cursor, Deposit, SignedTx, Transfer
+    from cambista.chains.base import Cursor, Deposit, Reading, SignedTx, Transfer
     from cambista.chains.eth.keys import EthereumKeys
     from cambista.chains.eth.provider import EthereumProvider
     from cambista.config import EthereumConfig
@@ -55,10 +55,8 @@ class EthereumNetwork:
     async def balance(self, address: str) -> Decimal:
         return from_wei(await self._provider.in_time(self._settled_balance(address)))
 
-    async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> tuple[list[Deposit], Cursor]:
-        reading = await self._deposits.read(addresses, cursor)
-
-        return reading.deposits, reading.cursor
+    async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> Reading:
+        return await self._deposits.read(addresses, cursor)
 
     async def deposit_state(self, deposit: Deposit) -> TxState:
         return await self._provider.in_time(self._known_state(deposit.tx_hash))

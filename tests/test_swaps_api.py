@@ -67,6 +67,7 @@ async def test_a_new_swap_waits_for_a_deposit_to_its_own_address(database_url: s
         "deposit_address": "memory-eth-1",
         "payout_address": PAYOUT_SOL,
         "seconds_left": body["seconds_left"],
+        "refund_until": None,
         "refund": None,
         "confirmations": None,
         "contact_email": None,

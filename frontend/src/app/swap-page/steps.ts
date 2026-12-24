@@ -22,7 +22,8 @@ const payoutStep = 2;
           [class.done]="$index < done()"
           [class.failed]="$index === done() && swap().status === 'failed'"
           [class.refunded]="$last && swap().status === 'refunded'"
-          [attr.aria-current]="$index === done() ? 'step' : null"
+          [class.expired]="$last && swap().status === 'expired'"
+          [attr.aria-current]="$index === done() || ($last && swap().status === 'expired') ? 'step' : null"
         >{{ step }}</li>
       }
     </ol>
@@ -36,6 +37,10 @@ export class Steps {
 
   protected readonly names = computed(() => {
     const page = this.texts.current().swapPage;
+
+    if (this.swap().status === "expired") {
+      return page.expiredSteps;
+    }
 
     return this.swap().refund ? page.refundSteps : page.steps;
   });

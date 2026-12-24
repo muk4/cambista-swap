@@ -8,12 +8,14 @@ from cambista.domain.swap import Swap, SwapReason, SwapStatus, agreed_fee
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+    from datetime import datetime
     from decimal import Decimal
 
     from cambista.domain.offer import Offer
 
 NEXT_STATUSES = {
-    SwapStatus.WAITING_DEPOSIT: {SwapStatus.CONFIRMING, SwapStatus.REFUNDING},
+    SwapStatus.WAITING_DEPOSIT: {SwapStatus.CONFIRMING, SwapStatus.EXPIRED, SwapStatus.REFUNDING},
+    SwapStatus.EXPIRED: {SwapStatus.REFUNDING},
     SwapStatus.CONFIRMING: {SwapStatus.PAYING_OUT},
     SwapStatus.PAYING_OUT: {SwapStatus.COMPLETED, SwapStatus.FAILED},
     SwapStatus.REFUNDING: {SwapStatus.REFUNDED, SwapStatus.FAILED},
@@ -52,21 +54,55 @@ def _all_confirmed(offer: Offer, event_type: EventType, asset: str) -> NewEvent:
     return NewEvent(event_type, {"count": required, "required": required})
 
 
+def _deposit_detected(swap: Swap, received: Decimal) -> NewEvent:
+    return NewEvent(EventType.DEPOSIT_DETECTED, {"amount": plain(received), "asset": swap.deposit_asset})
+
+
+def _payment_failed(of: ConfirmedTransfer) -> NewEvent:
+    return NewEvent(EventType.ERROR, {"reason": SwapReason.PAYMENT_FAILED, "of": of})
+
+
+def _start_refund(offer: Offer, swap: Swap, reason: SwapReason, cause: EventType) -> Step:
+    refunding = replace(move(swap, SwapStatus.REFUNDING), reason=reason, watch_until=None)
+
+    return Step(refunding, (NewEvent(cause), _first_deposit_confirmations(offer, swap)))
+
+
 def detect_deposit(offer: Offer, swap: Swap, received: Decimal) -> Step:
-    detected = NewEvent(EventType.DEPOSIT_DETECTED, {"amount": plain(received), "asset": swap.deposit_asset})
+    detected = _deposit_detected(swap, received)
 
-    if _is_within_tolerance(offer, swap, received):
+    if swap.status is SwapStatus.EXPIRED:
+        refunding = _start_refund(offer, swap, SwapReason.LATE_DEPOSIT, EventType.LATE_DEPOSIT)
+    elif _is_within_tolerance(offer, swap, received):
         return Step(move(swap, SwapStatus.CONFIRMING), (detected, _first_deposit_confirmations(offer, swap)))
-
-    refunding = refund_wrong_amount(offer, swap)
+    else:
+        refunding = refund_wrong_amount(offer, swap)
 
     return Step(refunding.swap, (detected, *refunding.events))
 
 
 def refund_wrong_amount(offer: Offer, swap: Swap) -> Step:
-    refunding = replace(move(swap, SwapStatus.REFUNDING), reason=SwapReason.WRONG_AMOUNT)
+    return _start_refund(offer, swap, SwapReason.WRONG_AMOUNT, EventType.AMOUNT_OUTSIDE_TOLERANCE)
 
-    return Step(refunding, (NewEvent(EventType.AMOUNT_OUTSIDE_TOLERANCE), _first_deposit_confirmations(offer, swap)))
+
+def expire(swap: Swap, watch_until: datetime) -> Step:
+    return Step(replace(move(swap, SwapStatus.EXPIRED), watch_until=watch_until), (NewEvent(EventType.SWAP_EXPIRED),))
+
+
+def detect_further_deposit(swap: Swap, received: Decimal) -> Step:
+    return Step(swap, (_deposit_detected(swap, received),))
+
+
+def confirm_further_refund(offer: Offer, swap: Swap) -> Step:
+    return Step(swap, (_all_confirmed(offer, EventType.REFUND_CONFIRMED, swap.deposit_asset),))
+
+
+def leave_further_deposit(swap: Swap) -> Step:
+    return Step(swap, (NewEvent(EventType.ERROR, {"reason": SwapReason.BELOW_FEE}),))
+
+
+def give_up_further_refund(swap: Swap) -> Step:
+    return Step(swap, (_payment_failed(ConfirmedTransfer.REFUND),))
 
 
 def confirm_deposit(offer: Offer, prices_usd: Mapping[str, Decimal], swap: Swap, received: Decimal) -> Step:
@@ -106,4 +142,4 @@ def fail_refund_below_fee(swap: Swap) -> Step:
 def fail_payment(swap: Swap, of: ConfirmedTransfer) -> Step:
     failed = replace(move(swap, SwapStatus.FAILED), reason=SwapReason.PAYMENT_FAILED)
 
-    return Step(failed, (NewEvent(EventType.ERROR, {"reason": SwapReason.PAYMENT_FAILED, "of": of}),))
+    return Step(failed, (_payment_failed(of),))

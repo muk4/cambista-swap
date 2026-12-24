@@ -2,7 +2,6 @@ from dataclasses import replace
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-import asyncpg
 import pytest
 from database_session import session
 from interfering_network import InterferingNetwork
@@ -144,7 +143,7 @@ async def test_a_swap_saved_by_an_older_copy_that_knows_no_fee_is_paid_out(stage
     assert await stage.column("SELECT status FROM swaps") == ["completed"]
 
 
-async def test_a_further_deposit_is_recorded_and_changes_nothing(stage: Stage) -> None:
+async def test_a_further_deposit_is_recorded_and_never_paid_out(stage: Stage) -> None:
     swap = await stage.create()
     stage.deposit(swap)
 
@@ -156,7 +155,8 @@ async def test_a_further_deposit_is_recorded_and_changes_nothing(stage: Stage) -
     assert await stage.status(swap) == "completed"
     assert stage.paid_out(swap) == ["0.194"]
     assert await stage.column("SELECT is_main FROM deposits ORDER BY id") == [True, False]
-    assert [line for line in await stage.log(swap) if line.startswith("deposit_detected")] == ["deposit_detected 0.01 ETH"]
+    assert [line for line in await stage.log(swap) if line.startswith("deposit_detected")] == ["deposit_detected 0.01 ETH"] * 2
+    assert stage.refunded(swap) == ["0.0099"]
 
 
 async def test_neither_an_empty_transfer_nor_a_passed_deadline_stops_a_correct_deposit(stage: Stage) -> None:
@@ -251,11 +251,9 @@ async def test_a_crash_while_a_deposit_is_being_saved_loses_nothing(stage: Stage
     stage.deposit(swap)
 
     async with stage.copy() as copy:
-        async with stage.crash_on_writing(table):
-            with pytest.raises(asyncpg.RaiseError):
-                await copy.find_deposits()
+        await stage.assert_a_read_crashes_on(copy, table)
 
-        saved = "SELECT count(*) FROM deposits UNION ALL SELECT count(*) FROM chain_state WHERE cursor IS NOT NULL"
+        saved = "SELECT count(*) FROM deposits UNION ALL SELECT count(*) FROM chain_state WHERE watch_cursor IS NOT NULL"
         assert (await stage.status(swap), await stage.column(saved)) == ("waiting_deposit", [0, 0])
 
         await stage.finish(copy)
@@ -270,7 +268,7 @@ async def test_a_restarted_network_that_forgot_its_history_still_finds_new_depos
         await copy.find_deposits()
 
         async with session(stage.database_url) as owner:
-            await owner.execute("UPDATE chain_state SET cursor = 'another-network:99' WHERE asset = 'ETH'")
+            await owner.execute("UPDATE chain_state SET watch_cursor = 'another-network:99' WHERE asset = 'ETH'")
 
         swap = await stage.create()
         stage.deposit(swap)

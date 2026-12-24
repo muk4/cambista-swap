@@ -90,9 +90,11 @@ async def test_an_hour_without_a_block_fails_the_swap_and_nothing_more_is_sent(s
     assert (len(network.sent), network.calls.count("sign")) == (sent, 1)
 
 
-async def test_a_stuck_transaction_holds_the_queue_until_the_owner_replaces_it(stage: Stage) -> None:
+@pytest.mark.parametrize("kind", [TxKind.PENDING, TxKind.UNKNOWN])
+async def test_a_stuck_transaction_holds_the_queue_until_the_owner_replaces_it(stage: Stage, kind: TxKind) -> None:
     async with stage.copy() as copy:
         tx_hash = await get_stuck(stage, copy, PAYOUT)
+        force(stage, tx_hash, kind)
         waiting = await stage.queue_payout(copy, **TO_OTHER_ETH)
         await let_time_pass(stage, copy, 5 * HOUR)
         assert (await stage.status(waiting), len(await stage.tx_hashes()), await health(stage.client)) == ("paying_out", 1, STUCK)
@@ -103,6 +105,21 @@ async def test_a_stuck_transaction_holds_the_queue_until_the_owner_replaces_it(s
         await stage.finish(copy)
 
     assert await stage.status(waiting) == "completed"
+
+
+@pytest.mark.parametrize("kind", [TxKind.PENDING, TxKind.UNKNOWN])
+async def test_a_transaction_that_may_still_get_into_a_block_holds_the_queue_before_it_is_given_up(stage: Stage, kind: TxKind) -> None:
+    async with stage.copy() as copy:
+        swap, tx_hash = await send(stage, copy, PAYOUT)
+        force(stage, tx_hash, kind)
+        waiting = await stage.queue_payout(copy, **TO_OTHER_ETH)
+        await let_time_pass(stage, copy, 5 * MINUTE)
+        assert (await stage.status(swap), await stage.status(waiting), len(await stage.tx_hashes())) == ("paying_out", "paying_out", 1)
+
+        stage.networks["ETH"].forced_states.clear()
+        await stage.finish(copy)
+
+    assert (await stage.status(swap), await stage.status(waiting)) == ("completed", "completed")
 
 
 async def test_the_queue_waits_when_the_network_does_not_say_what_happened_to_a_stuck_transaction(stage: Stage) -> None:
@@ -253,6 +270,23 @@ async def test_a_transaction_the_network_keeps_refusing_fails_the_swap_and_is_no
     assert (len(network.sent), await health(stage.client)) == (sent, STUCK)
 
 
+@pytest.mark.parametrize("direction", [PAYOUT, REFUND], ids=str)
+async def test_a_payment_in_a_block_that_a_lagging_node_does_not_show_is_not_given_up_for_being_known(stage: Stage, direction: Direction) -> None:
+    async with stage.copy() as copy:
+        swap = await direction.queue(stage, copy)
+        stage.networks["ETH"].fall_behind()
+        await copy.pay_out("ETH")
+        stage.networks["ETH"].mine(6)
+        await refuse_for(stage, copy, 5 * PAYMENT_LIMITS.refusals)
+        assert (await stage.status(swap), await stage.column(PAYMENTS)) == (direction.open_status, ["sent unknown"])
+
+        stage.networks["ETH"].catch_up()
+        await copy.pay_out("ETH")
+
+    assert await stage.status(swap) == direction.happy_end
+    assert len(stage.networks["ETH"].received(REFUND_ETH)) == 1
+
+
 async def test_a_transaction_accepted_in_between_is_not_given_up_for_refusals(stage: Stage) -> None:
     async with breaking(stage) as (network, copy):
         swap, tx_hash = await send(stage, copy, PAYOUT)
@@ -263,6 +297,30 @@ async def test_a_transaction_accepted_in_between_is_not_given_up_for_refusals(st
             await refuse_for(stage, copy, PAYMENT_LIMITS.refusals - 1)
             del network.before["broadcast"]
             stage.networks["ETH"].forget(tx_hash)
+            await refuse_for(stage, copy, 1)
+
+    assert await stage.status(swap) == "paying_out"
+
+
+@pytest.mark.parametrize("seen", ["at the first question", "after the refusal"])
+async def test_a_transaction_seen_waiting_starts_the_count_of_refusals_again(stage: Stage, seen: str) -> None:
+    async with breaking(stage) as (network, copy):
+        swap, tx_hash = await send(stage, copy, PAYOUT)
+
+        async def refuse_and_let_it_be_seen() -> None:
+            force(stage, tx_hash, TxKind.PENDING)
+            raise REFUSED
+
+        for _ in range(2):
+            force(stage, tx_hash, TxKind.UNKNOWN)
+            network.before["broadcast"] = failing(REFUSED)
+            await refuse_for(stage, copy, PAYMENT_LIMITS.refusals - 1)
+
+            if seen == "after the refusal":
+                network.before["broadcast"] = refuse_and_let_it_be_seen
+            else:
+                force(stage, tx_hash, TxKind.PENDING)
+
             await refuse_for(stage, copy, 1)
 
     assert await stage.status(swap) == "paying_out"

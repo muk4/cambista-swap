@@ -5,7 +5,7 @@ from decimal import Decimal, localcontext
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
-from cambista.chains.base import AmountBelowFeeError, Deposit, RejectedError, SignedTx, TxKind, TxState
+from cambista.chains.base import AmountBelowFeeError, Deposit, Reading, RejectedError, SignedTx, TxKind, TxState
 from cambista.domain.amounts import EXACT
 from cambista.domain.fees import after_network_fee
 
@@ -52,6 +52,7 @@ class MemoryNetwork:
         self.funds = funds
         self.forced_states: dict[str, TxState] = {}
         self.refused_addresses: set[str] = set()
+        self.read_limit: int | None = None
 
     async def check_testnet(self) -> None:
         return
@@ -70,17 +71,18 @@ class MemoryNetwork:
 
         return self._left_after(confirmed, address)
 
-    async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> tuple[list[Deposit], Cursor]:
+    async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> Reading:
         network_id, _, number = (cursor or "").partition(":")
         start = int(number) if network_id == self._id else 0
-        view = self._view()
+        head = self._view().last_number
+        end = head if self.read_limit is None else min(head, start + self.read_limit)
         found = [
             Deposit(transaction.to_address, tx_hash, transaction.amount)
             for tx_hash, transaction in self._transactions.items()
-            if start < transaction.number <= view.last_number and transaction.to_address in addresses
+            if start < transaction.number <= end and transaction.to_address in addresses
         ]
 
-        return found, f"{self._id}:{max(start, view.last_number)}"
+        return Reading(found, f"{self._id}:{max(start, end)}", is_complete=end == head)
 
     async def deposit_state(self, deposit: Deposit) -> TxState:
         return self._state(deposit.tx_hash)
@@ -104,8 +106,7 @@ class MemoryNetwork:
 
     async def broadcast(self, tx: SignedTx) -> None:
         if tx.tx_hash in self._transactions:
-            message = f"{tx.tx_hash} is already known"
-            raise RejectedError(message)
+            return
 
         content = json.loads(tx.raw_tx)
         self._add(tx.tx_hash, content["to"], Decimal(content["amount"]), content["from"], Decimal(content["fee"]))

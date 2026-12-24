@@ -240,15 +240,6 @@ describe("swap page refreshing", () => {
     expect(swap.texts("app-event-log header > *")).toEqual(["Events", "live"]);
   });
 
-  it("gives no instruction yet while the swap is expired", async () => {
-    const swap = await openSwap("en-US");
-
-    await swap.answer(swapBody({ status: "expired" }));
-
-    expect(swap.page.querySelector("h1")).toBeNull();
-    expect(swap.page.querySelector("app-steps [aria-current=step]")).toBeNull();
-  });
-
   it("keeps what it has and tries again when the server does not answer", async () => {
     const swap = await openSwap("en-US");
 
