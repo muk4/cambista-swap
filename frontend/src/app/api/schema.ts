@@ -842,5 +842,6 @@ export const offer = {
     }
   },
   "ethereumChainId": 11155111,
-  "tolerancePercent": "2"
+  "tolerancePercent": "2",
+  "isBotCheckOn": false
 } as const;

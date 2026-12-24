@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 
 import asyncpg
 import pytest
+from bot_check_switch import switch_bot_check
 from containers import container, run_docker, wait_until
 from interfering_network import CRASH_POINTS, InterferingNetwork, crash
 from local_networks import local_networks, started
@@ -82,6 +83,11 @@ def postgres_url() -> Iterator[str]:
         wait_until("Postgres", lambda: run_docker(*probe).returncode == 0)
 
         yield f"postgresql://postgres:{POSTGRES_PASSWORD}@{address}/postgres"
+
+
+@pytest.fixture(autouse=True)
+def bot_check_turned_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    switch_bot_check(monkeypatch, is_on=True)
 
 
 @pytest.fixture

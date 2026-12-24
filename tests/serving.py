@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 from httpx import ASGITransport, AsyncClient
 
+from cambista import main
 from cambista.bot_check.memory import MemoryBotCheck
 from cambista.db.database import MIGRATIONS_DIRECTORY
 from cambista.main import Outside, create_app, memory_networks
@@ -13,6 +14,8 @@ from cambista.prices.memory import MemoryPrices
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable
     from pathlib import Path
+
+    import pytest
 
     from cambista.config import Config
     from cambista.prices.base import PriceSource
@@ -40,6 +43,21 @@ async def serving(
         yield client
 
     assert stop_requests == [], "The server asked to be stopped"
+
+
+def offline_prices(_url: str, _timeout_seconds: float) -> MemoryPrices:
+    return MemoryPrices(PRICES)
+
+
+@asynccontextmanager
+async def serving_from_environment(monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[AsyncClient]:
+    monkeypatch.setattr(main, "KrakenPrices", offline_prices)
+    app = main.create_app_from_environment()
+
+    async with app.router.lifespan_context(app), AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        await wait_until_healthy(client)
+
+        yield client
 
 
 async def health(client: AsyncClient) -> tuple[int, str]:

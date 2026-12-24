@@ -1,3 +1,5 @@
+import { offer } from "./api/schema";
+
 declare const BACKEND_URL: string;
 declare const TURNSTILE_SITE_KEY: string;
 
@@ -14,6 +16,7 @@ export const config = {
   expiryWarningSeconds: 600,
   copiedNoticeMs: 4000,
   addressMaxLength: 128,
+  isBotCheckOn: offer.isBotCheckOn,
   turnstileTimeoutMs: 30_000,
   turnstileSiteKey: TURNSTILE_SITE_KEY,
   turnstileScriptUrl: "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit",

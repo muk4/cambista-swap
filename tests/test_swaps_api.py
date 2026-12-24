@@ -8,8 +8,8 @@ import asyncpg
 import httpx
 import pytest
 from database_session import first_column, session
-from httpx import ASGITransport, AsyncClient
-from serving import outside_world, serving, wait_until_healthy
+from httpx import AsyncClient
+from serving import outside_world, serving, serving_from_environment
 from swapping import (
     DOUBLE_ETH,
     ETH_TO_SOL,
@@ -33,13 +33,7 @@ from cambista.config import Config
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, AsyncIterator
 
-    from cambista.prices.memory import MemoryPrices
-
 pytestmark = pytest.mark.anyio
-
-
-def offline_prices(_url: str, _timeout_seconds: float) -> MemoryPrices:
-    return moving_prices()
 
 
 async def swaps_and_events(database_url: str) -> list[object]:
@@ -272,11 +266,7 @@ async def test_the_started_server_has_in_memory_networks_only_when_switched_on(
     if switch is not None:
         monkeypatch.setenv("MEMORY_NETWORKS", switch)
 
-    monkeypatch.setattr(main, "KrakenPrices", offline_prices)
-    app = main.create_app_from_environment()
-
-    async with app.router.lifespan_context(app), AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        await wait_until_healthy(client)
+    async with serving_from_environment(monkeypatch) as client:
         response = await create(client)
 
     assert response.status_code == status

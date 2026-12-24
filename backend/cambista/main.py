@@ -21,6 +21,7 @@ from cambista.api.rate_limit import RateLimitMiddleware, RequestLimit
 from cambista.api.swaps import swaps_router
 from cambista.api.unhandled_errors import UnhandledErrorMiddleware
 from cambista.api.wallets import wallets_router
+from cambista.bot_check.skipped import SkippedBotCheck
 from cambista.bot_check.turnstile import TurnstileCheck
 from cambista.chains.eth.keys import EthereumKeys
 from cambista.chains.eth.network import EthereumNetwork
@@ -133,6 +134,15 @@ def outside_networks(config: Config) -> dict[str, ChainAdapter]:
         return {**memory_networks()}
 
     return {"ETH": ethereum_network(config), "SOL": solana_network(config)} if config.alchemy_api_key else {}
+
+
+def outside_bot_check(config: Config) -> BotCheck:
+    if config.is_bot_check_on:
+        return TurnstileCheck(config.turnstile_url, config.turnstile_secret_key, config.bot_check_timeout_seconds)
+
+    logger.warning("The bot check is off, so swaps and faucet claims are not checked for bots")
+
+    return SkippedBotCheck()
 
 
 async def find_and_collect(deposits: Deposits, collections: Collections) -> None:
@@ -274,7 +284,7 @@ def create_app_from_environment() -> FastAPI:
     config = load_config(os.environ)
 
     prices = KrakenPrices(config.price_url, config.price_timeout_seconds)
-    bot_check = TurnstileCheck(config.turnstile_url, config.turnstile_secret_key, config.bot_check_timeout_seconds)
+    bot_check = outside_bot_check(config)
     networks = outside_networks(config)
     close = tuple(network.close for network in networks.values() if isinstance(network, EthereumNetwork | SolanaNetwork))
 

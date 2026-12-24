@@ -154,6 +154,7 @@ class Config:
     loop_silence_seconds: float = 300
     stale_prices_seconds: float = 3600
     contact_email: str = ""
+    is_bot_check_on: bool = False
     turnstile_url: str = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
     turnstile_secret_key: str = field(default="", repr=False)
     ethereum: EthereumConfig = ETHEREUM
