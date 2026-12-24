@@ -173,7 +173,11 @@ def add_rate_limit(app: FastAPI, config: Config, clock: Callable[[], datetime]) 
     app.add_middleware(RateLimitMiddleware, requests=requests, client_address=client_address)
 
 
-def add_memory_deposits(app: FastAPI, config: Config, outside: Outside) -> None:
+def add_swap_routes(app: FastAPI, config: Config, outside: Outside, database: Database, wallets: Wallets) -> None:
+    swaps = Swaps(database, config, wallets, outside.bot_check, outside.clock)
+    app.include_router(quote_router(Quotes(database, config.offer, wallets, outside.clock), config.offer))
+    app.include_router(swaps_router(swaps, config.offer, config.contact_email, config.max_request_body_bytes))
+
     if payers := {asset: network.pay for asset, network in in_memory_networks(outside).items()}:
         app.include_router(memory_deposits_router(payers, config.offer.amount_format, config.max_request_body_bytes))
 
@@ -189,7 +193,6 @@ def create_app(
     checks = NetworkChecks(outside.networks, config.network_timeout_seconds, config.network_loop_seconds, stop_process)
     loops = Loops(background_loops(database, config, outside, checks), migrations.wait_until_done, config.loop_restart_delay_seconds)
     wallets = Wallets(config, outside.networks, outside.clock)
-    swaps = Swaps(database, config, wallets, outside.bot_check, outside.clock)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
@@ -213,9 +216,7 @@ def create_app(
     app.add_middleware(CORSMiddleware, allow_origins=[config.frontend_origin], allow_methods=["GET", "POST"])
     add_error_handlers(app)
     app.include_router(health_router(Health(database, migrations, config.health_timeout_seconds)))
-    app.include_router(quote_router(Quotes(database, config.offer, wallets, outside.clock), config.offer))
-    app.include_router(swaps_router(swaps, config.offer, config.contact_email, config.max_request_body_bytes))
-    add_memory_deposits(app, config, outside)
+    add_swap_routes(app, config, outside, database, wallets)
 
     return app
 
