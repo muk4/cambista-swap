@@ -636,3 +636,33 @@ async def test_balances_from_before_the_last_read_are_not_believed(provider: Scr
 
     with pytest.raises(ProviderUnavailableError, match="behind"):
         await network.find_deposits([DEPOSIT_ADDRESS], cursor)
+
+
+async def test_a_failed_transfer_is_told_by_the_history_without_reading_it(provider: ScriptedProvider, network: SolanaNetwork) -> None:
+    provider.answers |= {
+        "getMultipleAccounts": watched(SLOT, 10),
+        "getSignaturesForAddress": [row(SIGNATURE, SLOT - 1), row(OTHER_SIGNATURE, SLOT - 2, {"InstructionError": [2, {"Custom": 1}]})],
+        "getTransaction": arrival(10, balance=10),
+    }
+    reading = await network.find_deposits([DEPOSIT_ADDRESS], None)
+
+    assert [deposit.tx_hash for deposit in reading.deposits] == [SIGNATURE]
+    assert provider.asked["getTransaction"] == 1
+
+
+async def test_a_part_of_a_history_never_ends_in_the_middle_of_a_slot(provider: ScriptedProvider) -> None:
+    signatures = [str(SIGNER.sign_message(bytes([number]))) for number in range(5)]
+    slots = [SLOT - 5, SLOT - 3, SLOT - 3, SLOT - 3, SLOT - 1]
+    deposits = reader(provider, transactions_at_once=2)
+    provider.answers |= {
+        "getMultipleAccounts": watched(SLOT, 50),
+        "getSignaturesForAddress": [row(signature, slot) for signature, slot in reversed([*zip(signatures, slots, strict=True)])],
+        "getTransaction": arrival(10, balance=50),
+    }
+    first = await deposits.read([DEPOSIT_ADDRESS], None)
+    second = await deposits.read([DEPOSIT_ADDRESS], first.cursor)
+    third = await deposits.read([DEPOSIT_ADDRESS], second.cursor)
+    parts = [[deposit.tx_hash for deposit in reading.deposits] for reading in (first, second, third)]
+
+    assert parts == [signatures[:1], signatures[1:4], signatures[4:]]
+    assert [first.is_complete, second.is_complete, third.is_complete] == [False, False, True]
