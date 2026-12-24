@@ -70,6 +70,8 @@ def postgres_url() -> Iterator[str]:
         "--env",
         f"POSTGRES_PASSWORD={POSTGRES_PASSWORD}",
         POSTGRES_IMAGE,
+        "-c",
+        "fsync=off",
     )
 
     try:
