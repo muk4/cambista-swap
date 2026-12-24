@@ -16,6 +16,9 @@ if TYPE_CHECKING:
 
 POSTGRES_IMAGE = "postgres:17-alpine"
 POSTGRES_PASSWORD = uuid.uuid4().hex
+POSTGRES_DATA = "/var/lib/postgresql/data"
+POSTGRES_DATA_LIMIT = "512m"
+POSTGRES_LIFETIME_SECONDS = 3600
 READY_TIMEOUT_SECONDS = 60
 
 
@@ -68,9 +71,16 @@ def postgres_url() -> Iterator[str]:
         "127.0.0.1::5432",
         "--env",
         f"POSTGRES_PASSWORD={POSTGRES_PASSWORD}",
+        "--tmpfs",
+        f"{POSTGRES_DATA}:size={POSTGRES_DATA_LIMIT}",
+        "--entrypoint",
+        "timeout",
         POSTGRES_IMAGE,
-        "-c",
-        "fsync=off",
+        "-s",
+        "INT",
+        str(POSTGRES_LIFETIME_SECONDS),
+        "docker-entrypoint.sh",
+        "postgres",
     )
 
     try:
