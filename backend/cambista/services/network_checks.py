@@ -55,6 +55,7 @@ class NetworkChecks:
             logger.warning("The %s network does not answer, so its loops wait until it does: %r", asset, error)
         else:
             self._passed[asset].set()
+            logger.info("%s is on", asset)
 
     def _report_wrong(self, retries: asyncio.Task[None]) -> None:
         if not retries.cancelled() and (error := retries.exception()) is not None:

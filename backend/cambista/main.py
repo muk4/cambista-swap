@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 import signal
 from contextlib import asynccontextmanager
@@ -30,6 +31,7 @@ from cambista.chains.sol.provider import SolanaProvider
 from cambista.chains.sol_address import is_sol_address
 from cambista.config import ETHEREUM, MEMORY_NETWORK_FEES, MEMORY_WALLET_FUNDS, OFFER, Config, EthereumConfig, load_config, required
 from cambista.db.database import MIGRATIONS_DIRECTORY, Database
+from cambista.own_log import show_own_log
 from cambista.prices.kraken import KrakenPrices
 from cambista.services.deposits import Deposits
 from cambista.services.health import Health
@@ -57,6 +59,9 @@ ADDRESS_CHECKS = {"ETH": is_eth_address, "SOL": is_sol_address}
 
 def stop_this_process() -> None:
     signal.raise_signal(signal.SIGTERM)
+
+
+logger = logging.getLogger(__name__)
 
 
 def utc_now() -> datetime:
@@ -216,11 +221,15 @@ def create_app(
 
 
 def create_app_from_environment() -> FastAPI:
+    show_own_log()
     config = load_config(os.environ)
 
     prices = KrakenPrices(config.price_url, config.price_timeout_seconds)
     bot_check = TurnstileCheck(config.turnstile_url, config.turnstile_secret_key, config.bot_check_timeout_seconds)
     networks = outside_networks(config)
     close = tuple(network.close for network in networks.values() if isinstance(network, EthereumNetwork | SolanaNetwork))
+
+    if not close:
+        logger.info("No real network is configured")
 
     return create_app(config, Outside(prices, bot_check, networks, close=close))

@@ -10,7 +10,7 @@ from local_ethereum import DEPOSIT_SEED, PAYOUT_SEED
 from cambista.config import Config
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Mapping
+    from collections.abc import AsyncGenerator, Callable, Mapping
 
 API_KEY = "not-a-real-key-Zx81"
 DEVNET_GENESIS_HASH = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"
@@ -60,6 +60,12 @@ class Failure:
     @property
     def content(self) -> dict[str, object]:
         return {"code": self.code, "message": self.message, "data": self.data}
+
+
+def in_turn(*answers: object) -> Callable[..., object]:
+    left = list(answers)
+
+    return lambda *_: left.pop(0) if len(left) > 1 else left[0]
 
 
 def config_on(provider: ScriptedProvider, seconds: float = PLENTY_SECONDS, check_seconds: float = PLENTY_SECONDS) -> Config:

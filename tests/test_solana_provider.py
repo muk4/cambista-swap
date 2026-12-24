@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 from local_ethereum import DEPOSIT_SEED, PAYOUT_SEED
 from provider_calls import every_call
-from scripted_provider import API_KEY, DEVNET_GENESIS_HASH, SILENCE, Failure, ScriptedProvider, config_on, scripted_provider
+from scripted_provider import API_KEY, DEVNET_GENESIS_HASH, SILENCE, Failure, ScriptedProvider, config_on, in_turn, scripted_provider
 from solders.message import Message
 from solders.transaction import Transaction
 from swapping import PAYOUT_SOL
@@ -196,12 +196,6 @@ async def test_trouble_of_the_node_while_sending_or_checking_is_no_refusal(
     for call in ("broadcast", "sign"):
         with pytest.raises(ProviderUnavailableError):
             await CALLS[call](network)
-
-
-def in_turn(*answers: object) -> Callable[..., object]:
-    left = list(answers)
-
-    return lambda *_: left.pop(0) if len(left) > 1 else left[0]
 
 
 def answers_by_receiver(theirs: object, ours: object) -> Callable[..., object]:
