@@ -2,7 +2,7 @@ from decimal import Decimal
 
 import pytest
 
-from cambista.chains.base import AmountBelowFeeError, RejectedError, Transfer
+from cambista.chains.base import AmountBelowFeeError, RejectedError, Transfer, TxKind, TxState
 from cambista.chains.memory import MemoryNetwork
 
 pytestmark = pytest.mark.anyio
@@ -59,3 +59,39 @@ async def test_the_smallest_amount_above_the_fee_is_signed(network: MemoryNetwor
     network.pay(network.deposit_address(1), Decimal("0.000100000000000001"))
 
     assert list((await refund(network, "0.000100000000000001")).values()) == [Decimal("0.000000000000000001")]
+
+
+async def balances(network: MemoryNetwork) -> list[str]:
+    return [format(await network.balance(address), "f") for address in (network.payout_address(), network.deposit_address(1), "user")]
+
+
+async def test_a_confirmed_refund_leaves_the_deposit_address_with_its_fee_and_never_the_payout_wallet(network: MemoryNetwork) -> None:
+    network.funds = Decimal(2)
+    network.pay(network.deposit_address(1), Decimal("0.5"))
+    network.mine(6)
+    await refund(network, "0.3")
+    network.mine(5)
+    assert await balances(network) == ["2", "0.5", "0"]
+
+    network.mine()
+    assert await balances(network) == ["2", "0.2000", "0.2999"]
+
+
+async def test_a_confirmed_payout_costs_the_payout_wallet_its_amount_and_the_fee(network: MemoryNetwork) -> None:
+    network.funds = Decimal(2)
+    await network.broadcast(await network.sign(Transfer(None, "user", Decimal("0.5"))))
+    network.mine(5)
+    assert await balances(network) == ["2", "0", "0"]
+
+    network.mine()
+    assert await balances(network) == ["1.4999", "0", "0.5"]
+
+
+async def test_a_transfer_that_was_executed_with_an_error_moves_nothing(network: MemoryNetwork) -> None:
+    network.funds = Decimal(2)
+    tx = await network.sign(Transfer(None, "user", Decimal("0.5")))
+    await network.broadcast(tx)
+    network.forced_states[tx.tx_hash] = TxState(TxKind.REVERTED, 6)
+    network.mine(6)
+
+    assert await balances(network) == ["2", "0", "0"]

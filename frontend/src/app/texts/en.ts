@@ -30,6 +30,9 @@ export const en = {
     create: "Create swap",
     botCheck: "We could not check that you are not a bot. Refresh the page.",
     providerDown: (chain: string): string => `The ${chain} network is temporarily down. Choose another pair.`,
+    swapLimit: "Too many swaps at once. Try again in a moment.",
+    notEnoughFunds: (asset: string, most: string): string => `We do not have enough ${asset}. You can swap at most ${most} right now.`,
+    outOfFunds: (asset: string): string => `We are out of ${asset} for now. Choose another pair.`,
   },
   swapPage: {
     to: "to",

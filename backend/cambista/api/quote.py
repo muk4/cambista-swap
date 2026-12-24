@@ -15,6 +15,11 @@ if TYPE_CHECKING:
     from cambista.services.quotes import Quotes
 
 
+class ShortageBody(BaseModel):
+    asset: str
+    maximum: str | None
+
+
 class QuoteBody(BaseModel):
     deposit_amount: str
     payout_amount: str
@@ -24,6 +29,7 @@ class QuoteBody(BaseModel):
     maximum: str
     minimum_usd: str
     maximum_usd: str
+    shortage: ShortageBody | None
 
 
 def quote_router(quotes: Quotes, offer: Offer) -> APIRouter:
@@ -32,6 +38,9 @@ def quote_router(quotes: Quotes, offer: Offer) -> APIRouter:
     shape = amount_shape(offer.amount_format)
 
     def body(quote: Quote) -> QuoteBody:
+        shortage = quote.shortage
+        shown_maximum = None if shortage is None or shortage.maximum is None else plain(shortage.maximum)
+
         return QuoteBody(
             deposit_amount=plain(quote.deposit_amount),
             payout_amount=plain(quote.payout_amount),
@@ -40,7 +49,8 @@ def quote_router(quotes: Quotes, offer: Offer) -> APIRouter:
             minimum=plain(quote.limits.minimum),
             maximum=plain(quote.limits.maximum),
             minimum_usd=plain(offer.minimum_usd),
-            maximum_usd=plain(offer.maximum_usd),
+            maximum_usd=plain(quote.maximum_usd),
+            shortage=None if shortage is None else ShortageBody(asset=shortage.asset, maximum=shown_maximum),
         )
 
     @router.get("/quote", responses=error_responses(ErrorCode.VALIDATION))
