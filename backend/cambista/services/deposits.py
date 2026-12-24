@@ -179,6 +179,9 @@ class Deposits:
         if reading.is_current is False:
             await self._outages.note_silence(self._context.asset)
 
+        for error in reading.failures:
+            await self._context.note_unhandled(error)
+
         return reading
 
     async def _accept(self, connection: PoolConnectionProxy, swap_id: UUID, deposits: Sequence[Deposit]) -> None:
@@ -244,8 +247,9 @@ class Deposits:
         for asked in deposits:
             try:
                 states[asked.id] = await self._context.answer(self._context.network.deposit_state(asked.deposit))
-            except Exception:
+            except Exception as error:
                 logger.exception("The %s deposit %s was not checked and will be tried again", self._context.asset, asked.id)
+                await self._context.note_unhandled(error)
 
         return states
 

@@ -1,6 +1,7 @@
 from typing import TYPE_CHECKING
 
 from cambista.domain.health import HealthCode
+from cambista.services.network_context import may_pass_by_itself
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -16,6 +17,8 @@ class UnhandledErrorMiddleware:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         try:
             await self._app(scope, receive, send)
-        except Exception:
-            await self._note(HealthCode.UNHANDLED_ERROR)
+        except Exception as error:
+            if not may_pass_by_itself(error):
+                await self._note(HealthCode.UNHANDLED_ERROR)
+
             raise

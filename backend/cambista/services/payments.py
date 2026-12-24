@@ -196,6 +196,7 @@ class Payments:
                 if not await self._is_network_up():
                     logger.warning("The %s network does not answer, so signing waits until it does: %r", self._context.asset, error)
                     await self._note_unanswered(payment)
+                    await self._context.note_unhandled(error)
                     return
 
                 await self._leave_broken(payment, error)
@@ -218,7 +219,7 @@ class Payments:
                 await self._broadcast(tx)
 
     def _forget_payments_other_than(self, ledger: Ledger) -> None:
-        waiting = {sent.payment.id for sent in ledger.sent} | {payment.id for payment in ledger.ready}
+        waiting = {sent.payment.id for sent in (*ledger.sent, *ledger.given_up)} | {payment.id for payment in ledger.ready}
         self._unanswered_since = {payment_id: since for payment_id, since in self._unanswered_since.items() if payment_id in waiting}
 
     async def _note_failure(self, payment: Payment, error: Exception) -> None:
@@ -239,6 +240,7 @@ class Payments:
             await self._context.answer(self._context.network.check_testnet())
         except Exception as error:  # noqa: BLE001 - any failure to answer means the network is down
             logger.info("The %s network did not pass its check: %r", self._context.asset, error)
+            await self._context.note_unhandled(error)
 
             return False
 
