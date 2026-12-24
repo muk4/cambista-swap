@@ -28,7 +28,7 @@ from cambista.chains.base import TxKind, TxState
 from cambista.config import Config
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Awaitable, Callable
+    from collections.abc import Awaitable, Callable
 
     from stage import Copy, Stage
 
@@ -39,17 +39,6 @@ DEADLINE = Config.deposit_window_seconds
 PAID = ["deposit_confirmed 6 6", "rate_set 0.194 SOL", "payout_sent", "confirmations 0 payout 1", "payout_confirmed 1 1", "swap_completed"]
 REFUNDED = ["deposit_confirmed 6 6", "refund_sent", "confirmations 0 refund 6", "refund_confirmed 6 6"]
 MAIN = "SELECT is_main FROM deposits ORDER BY id"
-
-
-@pytest.fixture
-async def copy(stage: Stage, eth: InterferingNetwork) -> AsyncIterator[Copy]:
-    async with stage.copy(ETH=eth) as running:
-        yield running
-
-
-@pytest.fixture
-async def swap(stage: Stage) -> dict[str, str]:
-    return await stage.create()
 
 
 async def replaced(stage: Stage, copy: Copy, amounts: tuple[str, str] = ("0.01", "0.01")) -> tuple[dict[str, str], str, str]:

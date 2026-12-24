@@ -14,7 +14,7 @@ from cambista.chains.base import TxKind
 from cambista.config import DEPOSIT_LIMITS, OFFER, Config
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Collection
+    from collections.abc import Collection
 
     from stage import Copy, Stage
 
@@ -56,17 +56,6 @@ def eth(stage: Stage) -> NotedAddresses:
     return NotedAddresses(stage.networks["ETH"])
 
 
-@pytest.fixture
-async def copy(stage: Stage, eth: NotedAddresses) -> AsyncIterator[Copy]:
-    async with stage.copy(ETH=eth) as running:
-        yield running
-
-
-@pytest.fixture
-async def swap(stage: Stage) -> dict[str, str]:
-    return await stage.create()
-
-
 def flood(stage: Stage, swap: dict[str, str], deposits: int, amount: str = DUST) -> list[str]:
     return [stage.deposit(swap, amount) for _ in range(deposits)]
 
@@ -78,6 +67,25 @@ async def note_a_flood_as_an_older_copy(stage: Stage, swap: dict[str, str], depo
         await stage.note_deposit_as_an_older_copy(swap, tx_hash, amount, is_main=False)
 
     return tx_hashes
+
+
+async def make_main_as_an_older_copy(stage: Stage, tx_hash: str) -> None:
+    async with session(stage.database_url) as older_copy:
+        await older_copy.execute("UPDATE deposits SET is_main = false")
+        await older_copy.execute("UPDATE deposits SET is_main = true WHERE tx_hash = $1", tx_hash)
+
+
+async def lose_the_first_of_a_flood(stage: Stage, copy: Copy, swap: dict[str, str], deposits: int) -> list[str]:
+    await vanished(stage, copy, swap)
+
+    return await note_a_flood_as_an_older_copy(stage, swap, deposits, "0.01")
+
+
+async def flooded_after_the_end(stage: Stage, copy: Copy) -> dict[str, str]:
+    swap = await finished(stage, copy)
+    flood(stage, swap, RETURNED + 3, "0.3")
+
+    return swap
 
 
 async def let_a_day_pass(stage: Stage) -> None:
@@ -240,8 +248,7 @@ async def test_when_the_main_deposit_is_gone_after_a_flood_the_swap_ends_with_th
 async def test_a_deposit_over_the_limit_neither_takes_the_place_of_a_lost_main_one_nor_keeps_the_swap_from_ending(
     stage: Stage, copy: Copy, swap: dict[str, str]
 ) -> None:
-    await vanished(stage, copy, swap)
-    noted = await note_a_flood_as_an_older_copy(stage, swap, RETURNED + 1, "0.01")
+    noted = await lose_the_first_of_a_flood(stage, copy, swap, RETURNED + 1)
 
     for tx_hash in noted[:RETURNED]:
         force(stage, tx_hash, TxKind.UNKNOWN)
@@ -288,12 +295,9 @@ async def test_a_refund_over_the_limit_that_an_older_copy_queued_is_never_signed
 
 
 async def test_a_main_deposit_that_an_older_copy_chose_from_a_flood_is_still_paid_out(stage: Stage, copy: Copy, swap: dict[str, str]) -> None:
-    await vanished(stage, copy, swap)
-    noted = await note_a_flood_as_an_older_copy(stage, swap, 50, "0.01")
+    noted = await lose_the_first_of_a_flood(stage, copy, swap, 50)
 
-    async with session(stage.database_url) as older_copy:
-        await older_copy.execute("UPDATE deposits SET is_main = false")
-        await older_copy.execute("UPDATE deposits SET is_main = true WHERE tx_hash = $1", noted[-1])
+    await make_main_as_an_older_copy(stage, noted[-1])
 
     await stage.finish(copy, passes=RETURNED + 5)
 
@@ -307,9 +311,7 @@ async def test_a_new_main_deposit_changes_nothing_about_which_deposits_go_back(
     noted = [await detected(stage, copy, swap), *await note_a_flood_as_an_older_copy(stage, swap, 50, "0.01")]
     lost_one = noted[first_choice]
 
-    async with session(stage.database_url) as older_copy:
-        await older_copy.execute("UPDATE deposits SET is_main = false")
-        await older_copy.execute("UPDATE deposits SET is_main = true WHERE tx_hash = $1", lost_one)
+    await make_main_as_an_older_copy(stage, lost_one)
 
     stage.networks["ETH"].forget(lost_one)
     await copy.find_deposits()
@@ -364,8 +366,7 @@ async def test_when_a_tiny_deposit_takes_the_place_of_a_lost_one_after_a_flood_t
 @pytest.mark.parametrize("table", ["chain_state", "swaps", "deposits", "events", "payments", "payment_txs"])
 async def test_a_crash_while_saving_a_flood_changes_nothing(stage: Stage, table: str) -> None:
     async with stage.copy() as copy:
-        swap = await finished(stage, copy)
-        flood(stage, swap, RETURNED + 3, "0.3")
+        swap = await flooded_after_the_end(stage, copy)
         await stage.work_through_crashes(copy, table)
         await stage.finish(copy, passes=RETURNED + 5)
 
@@ -374,8 +375,7 @@ async def test_a_crash_while_saving_a_flood_changes_nothing(stage: Stage, table:
 
 async def test_a_crash_around_any_network_call_changes_nothing(stage: Stage, crashing_network: InterferingNetwork) -> None:
     async with stage.copy() as copy:
-        swap = await finished(stage, copy)
-        flood(stage, swap, RETURNED + 3, "0.3")
+        swap = await flooded_after_the_end(stage, copy)
         await stage.crash_and_restart(crashing_network)
         await stage.finish(copy, passes=RETURNED + 5)
 
