@@ -10,6 +10,8 @@ function describeError({ of = "", reason = "", hours = "" }: SwapEvent["data"], 
   switch (reason) {
     case "below_fee":
       return log.belowFee;
+    case "deposit_limit":
+      return log.depositLimit;
     case "no_confirmations":
       return log.noConfirmations(hours);
     default:

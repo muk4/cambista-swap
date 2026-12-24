@@ -64,10 +64,23 @@ p {
   color: var(--bad-ink);
 }
 
-.failed a {
+.failed a,
+.further-deposits a {
   display: inline-block;
   margin-top: 1rem;
-  color: var(--bad-ink);
   font-weight: 600;
   text-underline-offset: 0.25rem;
+}
+
+.failed a {
+  color: var(--bad-ink);
+}
+
+.further-deposits {
+  margin-top: 1.5rem;
+}
+
+.further-deposits p,
+.further-deposits a {
+  color: var(--caution);
 }
