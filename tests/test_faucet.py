@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.anyio
 
-HELD_SECONDS = 3600
+NEVER_SECONDS = 3600
 DAY = FAUCET_LIMITS.claim_window_seconds
 MARGIN_SECONDS = Config(database_url="").settled_payout_margin_seconds
 ADDRESSES = {"ETH": OTHER_ETH, "SOL": "5F86TNSTre3CYwZd1wELsGQGhqG2HkN3d8zxhbyBSnzm"}
@@ -36,7 +36,7 @@ IP_HEADER = "CF-Connecting-IP"
 AMOUNTS = {"ETH": "0.00625", "SOL": "0.125"}
 SERVER = Config(
     database_url="",
-    workers_start_delay_seconds=HELD_SECONDS,
+    workers_start_delay_seconds=NEVER_SECONDS,
     client_address_header=IP_HEADER,
     faucet=replace(FAUCET_LIMITS, answer_wait_seconds=0),
 )
@@ -69,8 +69,6 @@ async def faucet(stage: Stage, config: Config = SERVER, /, **networks: ChainAdap
     outside = replace(outside_world(), networks={**stage.networks, **networks}, clock=stage.clock)
 
     async with swapping(stage.database_url, outside=outside, config=config) as client:
-        stage.clock.advance(config.workers_start_delay_seconds)
-
         yield Claims(client, stage)
 
 
@@ -527,26 +525,6 @@ async def test_two_copies_that_sign_a_claim_at_once_send_it_once(stage: Stage) -
 
     assert received(stage) == [AMOUNTS["ETH"]]
     assert len(await stage.tx_hashes()) == 1
-
-
-async def test_a_claim_made_while_an_older_copy_may_still_run_is_kept_out_of_its_queue(stage: Stage) -> None:
-    delay = 180
-    outside = replace(outside_world(), networks={**stage.networks}, clock=stage.clock)
-
-    async with swapping(stage.database_url, outside=outside, config=replace(SERVER, workers_start_delay_seconds=delay)) as client:
-        claims = Claims(client, stage)
-        assert await claims.status_of() == 201
-
-        assert await stage.column(STATUSES) == ["retry_wait"]
-        stage.clock.advance(delay - 1)
-        await send(stage)
-        assert await stage.tx_hashes() == []
-
-        stage.clock.advance(1)
-        await send(stage)
-
-    assert received(stage) == [AMOUNTS["ETH"]]
-    assert await stage.column("SELECT attempts FROM payments") == [0]
 
 
 async def test_a_claim_sends_no_event_to_any_swap(stage: Stage) -> None:

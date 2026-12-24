@@ -49,9 +49,6 @@ class Faucet:
     clock: Callable[[], datetime]
     note: Callable[[str], Awaitable[None]]
 
-    def __post_init__(self) -> None:
-        self._older_copy_gone_at = self.clock() + timedelta(seconds=self.config.workers_start_delay_seconds)
-
     async def amounts(self) -> dict[str, Decimal]:
         async with self.database.connection() as connection:
             prices_usd = await read_prices(connection)
@@ -104,8 +101,7 @@ class Faucet:
             if free_funds(self.config.offer, commitments, wallet) < amount:
                 raise FaucetEmptyError
 
-            held_until = self._older_copy_gone_at if now < self._older_copy_gone_at else None
-            payment_id = await insert_faucet_payment(connection, asset.code, claim.address, amount, held_until)
+            payment_id = await insert_faucet_payment(connection, asset.code, claim.address, amount)
 
             if not await insert_claim(connection, replace(claim, address=asset.same_address(claim.address)), payment_id, now):
                 raise FaucetLimitError

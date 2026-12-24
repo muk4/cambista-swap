@@ -134,13 +134,8 @@ async def insert_collection(connection: PoolConnectionProxy, swap_id: UUID, asse
     return await _queue_payment(connection, PaymentKind.SWEEP, swap_id, None, asset, to_address, amount)
 
 
-async def insert_faucet_payment(connection: PoolConnectionProxy, asset: str, to_address: str, amount: Decimal, held_until: datetime | None) -> int:
-    payment_id = await _queue_payment(connection, PaymentKind.FAUCET, None, None, asset, to_address, amount)
-
-    if held_until is not None:
-        await save_retry(connection, payment_id, 0, held_until)
-
-    return payment_id
+async def insert_faucet_payment(connection: PoolConnectionProxy, asset: str, to_address: str, amount: Decimal) -> int:
+    return await _queue_payment(connection, PaymentKind.FAUCET, None, None, asset, to_address, amount)
 
 
 async def read_signing(connection: PoolConnectionProxy, payment_id: int) -> Signing:
