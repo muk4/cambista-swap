@@ -1,6 +1,6 @@
 import uuid
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from functools import partial
 from itertools import product
@@ -13,6 +13,7 @@ from cambista.domain.fees import RateType
 from cambista.domain.flow import (
     ForbiddenTransitionError,
     Step,
+    accept_main_deposit,
     complete_refund,
     complete_swap,
     confirm_deposit,
@@ -23,6 +24,7 @@ from cambista.domain.flow import (
     expire,
     fail_payment,
     fail_refund_below_fee,
+    fail_unconfirmed_deposit,
     leave_further_deposit,
     move,
     refund_wrong_amount,
@@ -36,11 +38,14 @@ UNEVEN_PRICES = {"ETH": Decimal("1612.37"), "SOL": Decimal("79.13")}
 ALLOWED = {
     (SwapStatus.WAITING_DEPOSIT, SwapStatus.CONFIRMING),
     (SwapStatus.CONFIRMING, SwapStatus.PAYING_OUT),
+    (SwapStatus.CONFIRMING, SwapStatus.REFUNDING),
+    (SwapStatus.CONFIRMING, SwapStatus.FAILED),
     (SwapStatus.PAYING_OUT, SwapStatus.COMPLETED),
     (SwapStatus.PAYING_OUT, SwapStatus.FAILED),
     (SwapStatus.WAITING_DEPOSIT, SwapStatus.REFUNDING),
     (SwapStatus.WAITING_DEPOSIT, SwapStatus.EXPIRED),
     (SwapStatus.EXPIRED, SwapStatus.REFUNDING),
+    (SwapStatus.REFUNDING, SwapStatus.CONFIRMING),
     (SwapStatus.REFUNDING, SwapStatus.REFUNDED),
     (SwapStatus.REFUNDING, SwapStatus.FAILED),
 }
@@ -109,6 +114,33 @@ def test_a_deposit_to_an_expired_swap_starts_a_refund_whatever_its_amount(receiv
         NewEvent(EventType.LATE_DEPOSIT),
         NewEvent(EventType.CONFIRMATIONS, {"of": "deposit", "count": "0", "required": "6"}),
     )
+
+
+@pytest.mark.parametrize("swap", [a_swap(SwapStatus.CONFIRMING), replace(a_swap(SwapStatus.REFUNDING), reason=SwapReason.WRONG_AMOUNT)])
+@pytest.mark.parametrize(("received", "is_right"), [("0.0098", True), ("0.0102", True), ("0.009799999999999999", False), ("0.5", False)])
+def test_the_amount_of_a_deposit_that_takes_the_place_of_a_lost_one_is_checked_again(swap: Swap, received: str, *, is_right: bool) -> None:
+    step = accept_main_deposit(OFFER, swap, Decimal(received))
+    expected = (SwapStatus.CONFIRMING, None) if is_right else (SwapStatus.REFUNDING, SwapReason.WRONG_AMOUNT)
+
+    assert (step.swap.status, step.swap.reason) == expected
+    assert step.events == (REFUND_EVENTS[1:] if is_right else REFUND_EVENTS)
+
+
+@pytest.mark.parametrize("received", ["0.01", "0.5"])
+def test_a_swap_that_had_expired_stays_a_late_refund_whatever_takes_the_place_of_its_deposit(received: str) -> None:
+    late = replace(a_swap(SwapStatus.REFUNDING), reason=SwapReason.LATE_DEPOSIT)
+    step = accept_main_deposit(OFFER, late, Decimal(received))
+
+    assert (step.swap, step.events) == (late, (NewEvent(EventType.LATE_DEPOSIT), REFUND_EVENTS[1]))
+
+
+@pytest.mark.parametrize("status", [SwapStatus.CONFIRMING, SwapStatus.REFUNDING])
+@pytest.mark.parametrize(("waited", "hours"), [(timedelta(days=1), "24"), (timedelta(minutes=90), "1.5")])
+def test_a_deposit_without_confirmations_fails_the_swap_and_says_after_how_long(status: SwapStatus, waited: timedelta, hours: str) -> None:
+    step = fail_unconfirmed_deposit(replace(a_swap(status), reason=SwapReason.WRONG_AMOUNT), waited)
+
+    assert (step.swap.status, step.swap.reason) == (SwapStatus.FAILED, SwapReason.NO_CONFIRMATIONS)
+    assert step.events == (NewEvent(EventType.ERROR, {"reason": "no_confirmations", "hours": hours}),)
 
 
 def test_an_expired_swap_keeps_the_time_until_which_it_is_watched() -> None:

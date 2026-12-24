@@ -1,65 +1,107 @@
 import logging
+from collections import defaultdict
+from dataclasses import dataclass, replace
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from cambista.chains.base import TxKind, TxState
 from cambista.db.chain_state import lock_chain_state, save_cursor
 from cambista.db.deposits import (
     UNSETTLED_STATUSES,
+    hand_over_the_main_place,
     insert_deposit,
-    is_awaiting_its_refund,
     read_deposits_to_confirm,
     read_main_deposit,
-    save_deposit_state,
+    read_unpaid_deposits,
+    save_deposit_answer,
 )
 from cambista.db.events import add_event
 from cambista.db.payments import insert_payout, insert_refund
 from cambista.db.prices import read_prices
 from cambista.db.steps import save_step
 from cambista.db.swaps import lock_swap, read_overdue_swaps, read_watched_addresses, set_missing_watch_deadlines
+from cambista.domain.confirm_window import ConfirmWindow, without_silence
 from cambista.domain.events import ConfirmedTransfer, confirmations_event
 from cambista.domain.flow import (
+    accept_main_deposit,
     confirm_deposit,
     confirm_deposit_to_refund,
     detect_deposit,
     detect_further_deposit,
     expire,
+    fail_unconfirmed_deposit,
     refund_wrong_amount,
 )
 from cambista.domain.swap import FURTHER_REFUND_STATUSES, SwapStatus
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
-    from datetime import datetime, timedelta
+    from collections.abc import Collection, Mapping, Sequence
+    from datetime import datetime
     from uuid import UUID
 
     from asyncpg.pool import PoolConnectionProxy
 
     from cambista.chains.base import Deposit
     from cambista.db.deposits import SavedDeposit
+    from cambista.domain.deposit_limits import DepositLimits
     from cambista.domain.swap import Swap
     from cambista.services.network_context import NetworkContext
 
 logger = logging.getLogger(__name__)
 
+GONE_KINDS = {TxKind.UNKNOWN, TxKind.DEAD}
+FOUND_KINDS = {TxKind.PENDING, TxKind.CONFIRMED}
+
+
+@dataclass(frozen=True)
+class FinishedRead:
+    started_at: datetime
+    is_complete: bool
+
+
+@dataclass(frozen=True)
+class Answers:
+    unpaid: Sequence[SavedDeposit]
+    states: Mapping[int, TxState]
+    read: FinishedRead
+
+    @property
+    def are_all_in(self) -> bool:
+        return self.read.is_complete and all(deposit.id in self.states for deposit in self.unpaid)
+
+    def successor(self, main: SavedDeposit) -> SavedDeposit | None:
+        if self.states[main.id].kind not in GONE_KINDS:
+            return None
+
+        kinds = {deposit.id: self.states[deposit.id].kind for deposit in self.unpaid if deposit.id in self.states}
+        later = [deposit for deposit in self.unpaid if deposit.id > main.id and kinds.get(deposit.id) in FOUND_KINDS]
+        returned = [deposit for deposit in self.unpaid if deposit.id < main.id and kinds.get(deposit.id) is TxKind.CONFIRMED]
+
+        return next(iter([*later, *returned]), None)
+
 
 class Deposits:
-    def __init__(self, context: NetworkContext, watch_window: timedelta) -> None:
+    def __init__(self, context: NetworkContext, watch_window: timedelta, limits: DepositLimits) -> None:
         self._context = context
         self._watch_window = watch_window
+        self._limits = limits
 
     async def run_once(self) -> None:
-        await self._find()
+        read = await self._find()
+        lost_before = read.started_at - timedelta(seconds=self._limits.lost_check_seconds)
+        deposits_of: defaultdict[UUID, list[SavedDeposit]] = defaultdict(list)
 
         async with self._context.database.connection() as connection:
-            waiting = await read_deposits_to_confirm(connection, self._context.asset)
+            for deposit in await read_deposits_to_confirm(connection, self._context.asset, read.started_at, lost_before):
+                deposits_of[deposit.swap_id].append(deposit)
 
-        for deposit in waiting:
+        for swap_id, deposits in deposits_of.items():
             try:
-                await self._check(deposit)
+                await self._check(deposits, read)
             except Exception:
-                logger.exception("The %s deposit of swap %s was not checked and will be tried again", self._context.asset, deposit.swap_id)
+                logger.exception("The %s deposits of swap %s were not checked and will be tried again", self._context.asset, swap_id)
 
-    async def _find(self) -> None:
+    async def _find(self) -> FinishedRead:
         read_started = self._context.clock()
 
         async with self._context.database.connection() as connection, connection.transaction():
@@ -85,6 +127,8 @@ class Deposits:
             if reading.is_complete:
                 await self._close_overdue(connection, watched.values(), read_started)
 
+        return FinishedRead(read_started, reading.is_complete)
+
     async def _accept(self, connection: PoolConnectionProxy, swap_id: UUID, deposit: Deposit) -> None:
         swap = await lock_swap(connection, swap_id)
         is_first = await read_main_deposit(connection, swap_id) is None
@@ -105,56 +149,98 @@ class Deposits:
                 now = self._context.clock()
                 await save_step(connection, expire(swap, now + self._watch_window), now)
 
-    async def _check(self, asked: SavedDeposit) -> None:
-        state = await self._context.answer(self._context.network.deposit_state(asked.deposit))
+    async def _check(self, asked: Sequence[SavedDeposit], read: FinishedRead) -> None:
+        states = await self._ask(asked)
 
         async with self._context.database.connection() as connection, connection.transaction():
-            swap = await lock_swap(connection, asked.swap_id)
+            swap = await lock_swap(connection, asked[0].swap_id)
+            answers = Answers(await read_unpaid_deposits(connection, swap.id), states, read)
+            main = next((deposit for deposit in answers.unpaid if deposit.is_main), None)
 
-            if asked.is_main:
-                await self._count_confirmations(connection, swap, asked.id, state)
-            else:
-                await self._refund_further(connection, swap, asked, state)
+            if main is not None:
+                if swap.status not in UNSETTLED_STATUSES or main.id not in states:
+                    return
 
-    async def _count_confirmations(self, connection: PoolConnectionProxy, swap: Swap, asked_id: int, state: TxState) -> None:
-        main_deposit = await read_main_deposit(connection, swap.id)
+                swap, main = await self._replace_if_gone(connection, swap, main, answers.successor(main))
+                swap = await self._follow_main(connection, swap, main, answers)
 
-        if swap.status not in UNSETTLED_STATUSES or main_deposit is None or main_deposit.id != asked_id:
-            return
+            for deposit in answers.unpaid:
+                if deposit.id in states and (main is None or deposit.id != main.id):
+                    await self._refund_further(connection, swap, deposit, answers)
 
-        if main_deposit.state.kind is TxKind.CONFIRMED:
-            return
+    async def _ask(self, deposits: Sequence[SavedDeposit]) -> dict[int, TxState]:
+        states: dict[int, TxState] = {}
 
+        for asked in deposits:
+            try:
+                states[asked.id] = await self._context.answer(self._context.network.deposit_state(asked.deposit))
+            except Exception:
+                logger.exception("The %s deposit %s was not checked and will be tried again", self._context.asset, asked.id)
+
+        return states
+
+    async def _replace_if_gone(
+        self, connection: PoolConnectionProxy, swap: Swap, main: SavedDeposit, successor: SavedDeposit | None
+    ) -> tuple[Swap, SavedDeposit]:
         if swap.status is SwapStatus.WAITING_DEPOSIT:
             step = refund_wrong_amount(self._context.offer, swap)
             await save_step(connection, step, self._context.clock())
             swap = step.swap
 
-        counted = max(state.confirmations, main_deposit.state.confirmations)
-        await save_deposit_state(connection, main_deposit.id, TxState(state.kind, counted))
+        if successor is None:
+            return swap, main
+
+        logger.info("The %s deposit %s is gone, so %s takes its place", self._context.asset, main.id, successor.id)
+        await hand_over_the_main_place(connection, swap.id, successor.id)
+        step = accept_main_deposit(self._context.offer, swap, successor.deposit.amount)
+        await save_step(connection, step, self._context.clock())
+
+        return step.swap, replace(successor, is_main=True, state=TxState(TxKind.PENDING))
+
+    async def _follow_main(self, connection: PoolConnectionProxy, swap: Swap, main: SavedDeposit, answers: Answers) -> Swap:
+        state = answers.states[main.id]
+        counted = max(state.confirmations, main.state.confirmations)
+        window = self._window(main, answers.read)
+        await save_deposit_answer(connection, main.id, TxState(state.kind, counted), window)
 
         if state.kind is TxKind.CONFIRMED:
-            await self._settle(connection, swap, main_deposit)
-        elif counted > main_deposit.state.confirmations:
+            return await self._settle(connection, swap, main)
+
+        if counted > main.state.confirmations:
             event = confirmations_event(ConfirmedTransfer.DEPOSIT, counted, self._context.required_confirmations)
             await add_event(connection, swap.id, event, self._context.clock())
 
-    async def _refund_further(self, connection: PoolConnectionProxy, swap: Swap, asked: SavedDeposit, state: TxState) -> None:
-        if swap.status not in FURTHER_REFUND_STATUSES or not await is_awaiting_its_refund(connection, asked.id):
-            return
+        if not answers.are_all_in or answers.read.started_at < window.deadline:
+            return swap
 
-        await save_deposit_state(connection, asked.id, state)
+        logger.warning("The %s deposit %s was not confirmed in time, so its swap failed", self._context.asset, main.id)
+        step = fail_unconfirmed_deposit(swap, timedelta(seconds=self._limits.confirm_seconds))
+        await save_step(connection, step, self._context.clock())
 
-        if state.kind is TxKind.CONFIRMED:
-            await insert_refund(connection, swap, asked.id, asked.deposit.amount)
+        return step.swap
 
-    async def _settle(self, connection: PoolConnectionProxy, swap: Swap, main_deposit: SavedDeposit) -> None:
-        received = main_deposit.deposit.amount
+    async def _refund_further(self, connection: PoolConnectionProxy, swap: Swap, deposit: SavedDeposit, answers: Answers) -> None:
+        state = answers.states[deposit.id]
+        await save_deposit_answer(connection, deposit.id, state, self._window(deposit, answers.read))
+
+        if state.kind is TxKind.CONFIRMED and swap.status in FURTHER_REFUND_STATUSES:
+            await insert_refund(connection, swap, deposit.id, deposit.deposit.amount)
+
+    async def _settle(self, connection: PoolConnectionProxy, swap: Swap, main: SavedDeposit) -> Swap:
+        received = main.deposit.amount
 
         if swap.status is SwapStatus.REFUNDING:
-            await save_step(connection, confirm_deposit_to_refund(self._context.offer, swap), self._context.clock())
-            await insert_refund(connection, swap, main_deposit.id, received)
+            step = confirm_deposit_to_refund(self._context.offer, swap)
+            await save_step(connection, step, self._context.clock())
+            await insert_refund(connection, swap, main.id, received)
         else:
             step = confirm_deposit(self._context.offer, await read_prices(connection), swap, received)
             await save_step(connection, step, self._context.clock())
-            await insert_payout(connection, step.swap, main_deposit.id)
+            await insert_payout(connection, step.swap, main.id)
+
+        return step.swap
+
+    def _window(self, deposit: SavedDeposit, read: FinishedRead) -> ConfirmWindow:
+        from_detection = ConfirmWindow(deposit.detected_at + timedelta(seconds=self._limits.confirm_seconds), deposit.detected_at)
+
+        return without_silence(deposit.window or from_detection, read.started_at, self._limits.counted_silence_seconds)

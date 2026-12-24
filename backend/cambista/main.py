@@ -73,7 +73,7 @@ def network_work(database: Database, config: Config, outside: Outside) -> dict[s
 
     for asset, network in outside.networks.items():
         context = NetworkContext(asset, network, config.network_timeout_seconds, database, config.offer, outside.clock)
-        work[f"{asset} deposit loop"] = Deposits(context, timedelta(seconds=config.watch_window_seconds)).run_once
+        work[f"{asset} deposit loop"] = Deposits(context, timedelta(seconds=config.watch_window_seconds), config.deposit_limits).run_once
         work[f"{asset} payment loop"] = Payments(context, config.payment_limits).run_once
 
     return work
