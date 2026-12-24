@@ -1,7 +1,3 @@
-input[readonly] {
-  color: var(--muted-ink);
-}
-
 .asset {
   display: flex;
   box-sizing: border-box;
