@@ -33,6 +33,7 @@ export interface Answer {
   limits: Limits | null;
   quote: Quote | null;
   shortage: Shortage | null;
+  downNetwork: AssetCode | null;
 }
 
 function paramsFor({ deposit, payout, rateType, amount }: Question): HttpParams {
@@ -52,7 +53,7 @@ function limitsFrom(fields: Partial<LimitFields>): Limits | null {
 function quoted(question: Question, body: QuoteBody): Answer {
   const quote = { depositAmount: body.deposit_amount, payoutAmount: body.payout_amount };
 
-  return { question, limits: limitsFrom(body), quote, shortage: body.shortage ?? null };
+  return { question, limits: limitsFrom(body), quote, shortage: body.shortage ?? null, downNetwork: (body.down_network ?? null) as AssetCode | null };
 }
 
 function refused(question: Question, error: unknown): Observable<Answer> {
@@ -62,7 +63,7 @@ function refused(question: Question, error: unknown): Observable<Answer> {
     return throwError(() => error);
   }
 
-  return of({ question, limits: limitsFrom(body.params), quote: null, shortage: null });
+  return of({ question, limits: limitsFrom(body.params), quote: null, shortage: null, downNetwork: null });
 }
 
 @Injectable({ providedIn: "root" })

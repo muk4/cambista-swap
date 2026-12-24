@@ -3,7 +3,7 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from cambista.db.chain_state import lock_chain_states
+from cambista.db.chain_state import lock_chain_states, read_down_networks
 from cambista.db.commitments import count_active_swaps, read_commitments
 from cambista.db.deposits import read_main_deposit
 from cambista.db.events import add_event, read_events
@@ -16,7 +16,7 @@ from cambista.domain.fees import RateType
 from cambista.domain.funds import Funds
 from cambista.domain.payment import PaymentKind
 from cambista.domain.quote import make_quote
-from cambista.domain.refusal import BotCheckError, InvalidInputError, NoLiquidityError, SwapLimitError, SwapNotFoundError
+from cambista.domain.refusal import BotCheckError, InvalidInputError, NoLiquidityError, ProviderDownError, SwapLimitError, SwapNotFoundError
 from cambista.domain.swap import Swap, SwapStatus, estimated_payout
 
 if TYPE_CHECKING:
@@ -78,8 +78,13 @@ class Swaps:
     async def create(self, request: SwapRequest, bot_token: str) -> SwapView:
         async with self._database.connection() as connection:
             prices_usd = await read_prices(connection)
+            down = request.quote.first_of(await read_down_networks(connection))
 
         make_quote(self._config.offer, prices_usd, request.quote)
+
+        if down is not None:
+            raise ProviderDownError(down)
+
         self._check_addresses(request)
 
         if not await self._bot_check.passes(bot_token):
@@ -88,7 +93,7 @@ class Swaps:
         wallet = await self._wallets.ask(request.quote.payout_asset)
 
         async with self._database.connection() as connection, connection.transaction():
-            await lock_chain_states(connection, (request.quote.deposit_asset, request.quote.payout_asset))
+            await lock_chain_states(connection, request.quote.pair)
             quote = await self._quote_within_limits(connection, prices_usd, request.quote, wallet)
             swap = await self._save(connection, request, quote)
 

@@ -41,17 +41,14 @@ class LoopWatch:
         if not may_pass_by_itself(error):
             await self._journal.note(HealthCode.UNHANDLED_ERROR, pulse.network)
 
-    async def stopped(self, name: str) -> None:
-        await self._journal.note(HealthCode.LOOP_STOPPED, self._pulses[name].network)
+    async def stopped(self, network: str) -> None:
+        await self._journal.note(HealthCode.LOOP_STOPPED, network)
 
-    async def note_silent(self) -> None:
+    async def note_stopped(self) -> None:
         now = asyncio.get_running_loop().time()
 
         for pulse in list(self._pulses.values()):
             limit = now - pulse.allowed_seconds
 
-            if pulse.succeeded_at >= limit:
-                continue
-
-            is_waiting_for_the_network = pulse.finished_at >= limit and pulse.is_unanswered and pulse.network
-            await self._journal.note(HealthCode.PROVIDER_DOWN if is_waiting_for_the_network else HealthCode.LOOP_STOPPED, pulse.network)
+            if pulse.finished_at < limit or (pulse.succeeded_at < limit and not pulse.is_unanswered):
+                await self._journal.note(HealthCode.LOOP_STOPPED, pulse.network)

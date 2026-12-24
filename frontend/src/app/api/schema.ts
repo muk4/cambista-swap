@@ -196,6 +196,8 @@ export interface components {
             /** Maximum Usd */
             maximum_usd: string;
             shortage: components["schemas"]["ShortageBody"] | null;
+            /** Down Network */
+            down_network: string | null;
         };
         /**
          * RateType

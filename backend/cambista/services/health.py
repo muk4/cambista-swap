@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
+from cambista.db.chain_state import read_down_networks
 from cambista.db.database import DATABASE_ERRORS, Database
 from cambista.db.health_events import read_health_events
 from cambista.db.payments import read_stuck_networks
@@ -51,6 +52,7 @@ class _Stored:
     events: set[Problem]
     prices_usd: Mapping[str, Decimal]
     are_prices_stale: bool
+    down_networks: set[str]
 
 
 class Health:
@@ -111,6 +113,7 @@ class Health:
                 events=await read_health_events(connection, since),
                 prices_usd=await read_prices(connection),
                 are_prices_stale=await are_prices_older(connection, offered, self._config.stale_prices_seconds),
+                down_networks=await read_down_networks(connection),
             )
 
     async def _read_balances(self, wallets: list[ServiceWallet]) -> list[Wallet | None]:
@@ -122,11 +125,14 @@ class Health:
         if stored.are_prices_stale:
             await self._monitored.journal.note(HealthCode.RATES_STALE)
 
+        for network in stored.down_networks:
+            await self._monitored.journal.note(HealthCode.PROVIDER_DOWN, network)
+
         for wallet in wallets:
             if self._monitored.wallets.is_unreadable(wallet, self._config.unreadable_balance_seconds):
                 await self._monitored.journal.note(HealthCode.BALANCE_UNKNOWN, wallet.asset)
 
-        await self._monitored.loops.note_silent()
+        await self._monitored.loops.note_stopped()
 
     def _forget(self, probe: asyncio.Task[_Stored]) -> None:
         self._probes.discard(probe)

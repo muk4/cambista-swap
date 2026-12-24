@@ -59,7 +59,11 @@ class Watched:
 
 @asynccontextmanager
 async def watched(
-    database_url: str, config: Config = SERVER, bot_check: BotCheck | None = None, silent: tuple[str, ...] = ()
+    database_url: str,
+    config: Config = SERVER,
+    bot_check: BotCheck | None = None,
+    silent: tuple[str, ...] = (),
+    unchecked: tuple[str, ...] = (),
 ) -> AsyncGenerator[Watched]:
     networks = memory_networks()
     lines = {asset: InterferingNetwork(network) for asset, network in networks.items()}
@@ -67,6 +71,10 @@ async def watched(
 
     for asset in silent:
         lines[asset].before["balance"] = provider_down
+
+    for asset in unchecked:
+        lines[asset].before["check_testnet"] = provider_down
+
     prices = MemoryPrices(PRICES)
     outside = Outside(prices, bot_check or MemoryBotCheck(GOOD_TOKEN), lines, clock)
 

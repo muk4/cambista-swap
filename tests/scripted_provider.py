@@ -17,6 +17,7 @@ DEVNET_GENESIS_HASH = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"
 
 SILENCE = object()
 LOST_CONNECTION = "a lost connection"
+BROKEN_ANSWER = "a connection lost in the middle of an answer"
 PLENTY_SECONDS = 30
 
 
@@ -32,7 +33,7 @@ class ScriptedProvider:
     questions: list[tuple[str, list[object]]] = field(default_factory=list[tuple[str, list[object]]])
     closing: asyncio.Event = field(default_factory=asyncio.Event)
 
-    async def answer(self, request: web.Request) -> web.Response:
+    async def answer(self, request: web.Request) -> web.StreamResponse:
         question = await request.json()
         method = question["method"]
         self.asked[method] += 1
@@ -48,6 +49,14 @@ class ScriptedProvider:
 
         if found == LOST_CONNECTION and request.transport is not None:
             request.transport.close()
+
+        if found == BROKEN_ANSWER and request.transport is not None:
+            unfinished = web.StreamResponse(headers={"Content-Type": "application/json", "Content-Length": "1000"})
+            await unfinished.prepare(request)
+            await unfinished.write(b'{"jsonrpc"')
+            request.transport.close()
+
+            return unfinished
 
         if self.raw_answer is not None:
             return web.Response(text=self.raw_answer, status=self.status, content_type="application/json")
@@ -80,6 +89,7 @@ TRY_LATER = [
     Failure(-32603, "internal server error", status=500),
     Failure(-32000, "Request timed out. Client should retry."),
     LOST_CONNECTION,
+    BROKEN_ANSWER,
 ]
 
 

@@ -75,6 +75,7 @@ class SolanaConfig:
     first_read_slots: int = 6000
     full_read_slots: int = 18_000
     newest_slot_seconds: float = 120
+    idle_seconds: float = 60
     accounts_at_once: int = 100
     histories_at_once: int = 5
     signatures_at_once: int = 1000
@@ -121,6 +122,7 @@ class Config:
     watch_window_seconds: float = 21600
     network_loop_seconds: float = 5
     network_timeout_seconds: float = 10
+    outage_seconds: float = 60
     shown_balance_max_age_seconds: float = 60
     shown_balance_wait_seconds: float = 1
     settled_payout_margin_seconds: float = 600

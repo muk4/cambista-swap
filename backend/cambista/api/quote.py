@@ -30,6 +30,7 @@ class QuoteBody(BaseModel):
     minimum_usd: str
     maximum_usd: str
     shortage: ShortageBody | None
+    down_network: str | None
 
 
 def quote_router(quotes: Quotes, offer: Offer) -> APIRouter:
@@ -49,6 +50,7 @@ def quote_router(quotes: Quotes, offer: Offer) -> APIRouter:
             minimum_usd=plain(offer.minimum_usd),
             maximum_usd=plain(quote.maximum_usd),
             shortage=None if shortage is None else ShortageBody(asset=shortage.asset, maximum=plain_or_none(shortage.maximum)),
+            down_network=quote.down_network,
         )
 
     @router.get("/quote", responses=error_responses(ErrorCode.VALIDATION))

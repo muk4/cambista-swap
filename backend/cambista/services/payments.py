@@ -4,7 +4,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from cambista.chains.base import OPEN_KINDS, AmountBelowFeeError, RejectedError, Transfer, TxKind, TxState
-from cambista.db.chain_state import lock_chain_state
+from cambista.db.chain_state import lock_chain_state, read_down_networks
 from cambista.db.events import add_event
 from cambista.db.payments import (
     UnsavableTxError,
@@ -71,6 +71,7 @@ class Payments:
 
     async def run_once(self) -> None:
         async with self._context.database.connection() as connection, connection.transaction(isolation="repeatable_read", readonly=True):
+            is_down = await self._is_down(connection)
             ledger = await read_ledger(connection, self._context.asset, self._context.clock(), self._further_deposits)
 
         busy: set[int | None] = set()
@@ -90,7 +91,11 @@ class Payments:
                     if _may_wait_for_a_block(state):
                         busy.add(sent.payment.from_index)
 
-        await self._send_ready(ledger, busy)
+        if not is_down:
+            await self._send_ready(ledger, busy)
+
+    async def _is_down(self, connection: PoolConnectionProxy) -> bool:
+        return self._context.asset in await read_down_networks(connection)
 
     async def _follow(self, sent: SentPayment) -> TxState:
         state, is_open = await self._ask(sent, was_refused=False)
@@ -147,6 +152,9 @@ class Payments:
         return False
 
     async def _is_time_up(self, connection: PoolConnectionProxy, payment: Payment, state: TxState, asked_at: datetime, *, is_refused: bool) -> bool:
+        if await self._is_down(connection):
+            return False
+
         saved = await read_confirm_window(connection, payment.id)
         window = after_answer(self._limits, saved, asked_at, is_in_block=state.confirmations > 0)
 

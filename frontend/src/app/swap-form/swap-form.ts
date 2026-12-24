@@ -107,6 +107,12 @@ export class SwapForm {
 
     return answer.shortage.maximum === null || this.fitting() ? answer.shortage : null;
   });
+  protected readonly downNetwork = computed(() => {
+    const answer = this.answer();
+    const isForThisPair = answer && pairOf(answer.question.deposit, answer.question.payout) === pairOf(this.deposit(), this.payout());
+
+    return isForThisPair ? answer.downNetwork : null;
+  });
   protected readonly isRejected = computed(() => {
     const isNotAnAmount = this.amountText() !== "" && this.amount() === undefined;
 

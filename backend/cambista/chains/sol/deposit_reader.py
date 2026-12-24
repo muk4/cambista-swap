@@ -38,9 +38,10 @@ class DepositReader:
         self._config = config
         self._last_read: dict[str, int] = {}
         self._reads = 0
+        self._answered_at: float | None = None
 
     async def read(self, addresses: WatchedAddresses, cursor: Cursor | None) -> Reading:
-        if cursor is not None and not addresses:
+        if cursor is not None and not addresses and self._has_just_answered():
             return Reading([], SavedProgress(SavedProgress.read(cursor).slot).cursor, is_complete=True)
 
         deadline = asyncio.get_running_loop().time() + self._config.call_seconds
@@ -53,6 +54,7 @@ class DepositReader:
             message = "The provider did not answer in time"
             raise ProviderUnavailableError(message) from None
 
+        self._answered_at = time.monotonic() if is_recent else None
         payments = await addresses.payments()
         whole = RequestAllowance(self._config.requests_for_read)
         for_one = self._config.requests_for_address
@@ -69,7 +71,10 @@ class DepositReader:
         )
         deposits = [deposit for reader in due for deposit in reader.deposits]
 
-        return Reading(deposits, reached.cursor, is_complete=is_recent and all(reader.is_done for reader in due))
+        return Reading(deposits, reached.cursor, is_complete=is_recent and all(reader.is_done for reader in due), is_current=is_recent)
+
+    def _has_just_answered(self) -> bool:
+        return self._answered_at is not None and time.monotonic() - self._answered_at < self._config.idle_seconds
 
     async def _first_start(self) -> SavedProgress:
         slot = await self._provider.ask(NUMBER, "getSlot", FINALIZED)
@@ -80,7 +85,7 @@ class DepositReader:
         balances: dict[str, Mark] = {}
         oldest = time.time()
 
-        for some in batched(addresses, self._config.accounts_at_once - 1, strict=False):
+        for some in [*batched(addresses, self._config.accounts_at_once - 1, strict=False)] or [()]:
             read_through = max([start.slot, *(start.addresses[address].reached.slot for address in some if address in start.addresses)])
             seen = await self._provider.seen(ACCOUNTS, "getMultipleAccounts", [CLOCK, *some], BALANCES_AND_TIME, since_slot=read_through)
 

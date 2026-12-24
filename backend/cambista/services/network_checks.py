@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 from cambista.chains.base import WrongNetworkError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Awaitable, Callable, Mapping
 
     from cambista.chains.base import ChainAdapter
 
@@ -13,10 +13,18 @@ logger = logging.getLogger(__name__)
 
 
 class NetworkChecks:
-    def __init__(self, networks: Mapping[str, ChainAdapter], timeout_seconds: float, retry_seconds: float, on_wrong: Callable[[], None]) -> None:
+    def __init__(
+        self,
+        networks: Mapping[str, ChainAdapter],
+        timeout_seconds: float,
+        retry_seconds: float,
+        on_silence: Callable[[str], Awaitable[None]],
+        on_wrong: Callable[[], None],
+    ) -> None:
         self._networks = networks
         self._timeout_seconds = timeout_seconds
         self._retry_seconds = retry_seconds
+        self._on_silence = on_silence
         self._on_wrong = on_wrong
         self._passed = {asset: asyncio.Event() for asset in networks}
         self._retries: list[asyncio.Task[None]] = []
@@ -44,6 +52,15 @@ class NetworkChecks:
         while not self._passed[asset].is_set():
             await asyncio.sleep(self._retry_seconds)
             await self._check(asset)
+
+            if not self._passed[asset].is_set():
+                await self._note_silence(asset)
+
+    async def _note_silence(self, asset: str) -> None:
+        try:
+            await self._on_silence(asset)
+        except Exception as error:  # noqa: BLE001 - the network is asked again also when the database does not work yet
+            logger.warning("It was not saved that the %s network does not answer: %r", asset, error)
 
     async def _check(self, asset: str) -> None:
         try:

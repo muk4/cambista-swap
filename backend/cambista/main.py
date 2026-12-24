@@ -42,6 +42,7 @@ from cambista.services.loop_watch import LoopWatch
 from cambista.services.migrations import Migrations
 from cambista.services.network_checks import NetworkChecks
 from cambista.services.network_context import NetworkContext
+from cambista.services.outages import Outages
 from cambista.services.payments import Payments
 from cambista.services.prices import Prices
 from cambista.services.quotes import Quotes
@@ -135,10 +136,12 @@ def network_work(
 ) -> dict[str, Callable[[], Awaitable[None]]]:
     work: dict[str, Callable[[], Awaitable[None]]] = {}
     journal = journal or HealthJournal(database, config, outside.clock)
+    outages = Outages(database, outside.clock, config.outage_seconds)
+    watch_window = timedelta(seconds=config.watch_window_seconds)
 
     for asset, network in outside.networks.items():
         context = NetworkContext(asset, network, config.network_timeout_seconds, database, config.offer, outside.clock, journal)
-        work[f"{asset} deposit loop"] = Deposits(context, timedelta(seconds=config.watch_window_seconds), config.deposit_limits).run_once
+        work[f"{asset} deposit loop"] = Deposits(context, watch_window, config.deposit_limits, outages).run_once
         work[f"{asset} payment loop"] = Payments(context, config.payment_limits, config.deposit_limits.further_deposits).run_once
 
     return work
@@ -205,7 +208,8 @@ def create_app(
 ) -> FastAPI:
     database = Database(config, migrations_directory)
     migrations = Migrations(database, config.migration_retry_seconds, stop_process)
-    checks = NetworkChecks(outside.networks, config.network_timeout_seconds, config.network_loop_seconds, stop_process)
+    note_silence = Outages(database, outside.clock, config.outage_seconds).note_silence
+    checks = NetworkChecks(outside.networks, config.network_timeout_seconds, config.network_loop_seconds, note_silence, stop_process)
     journal = HealthJournal(database, config, outside.clock)
     watch = LoopWatch(journal, config.loop_silence_seconds)
     background = background_loops(database, config, outside, checks, journal)

@@ -56,6 +56,7 @@ class Reading:
     deposits: list[Deposit]
     cursor: Cursor
     is_complete: bool
+    is_current: bool | None = None
 
 
 @dataclass(frozen=True)

@@ -84,7 +84,7 @@ class MemoryNetwork:
             if start < transaction.number <= end and transaction.to_address in addresses
         ]
 
-        return Reading(found, f"{self._id}:{max(start, end)}", is_complete=end == head)
+        return Reading(found, f"{self._id}:{max(start, end)}", is_complete=end == head, is_current=True)
 
     async def deposit_state(self, deposit: Deposit) -> TxState:
         return self._state(deposit.tx_hash)

@@ -39,9 +39,8 @@ class Loops:
         now = asyncio.get_running_loop().time()
 
         for loop in self._loops:
-            self._watch.expect(loop.name, loop.network, loop.start_delay_seconds, loop.interval_seconds)
             run = partial(self._run, loop, now + loop.start_delay_seconds)
-            stopped = partial(self._watch.stopped, loop.name)
+            stopped = partial(self._watch.stopped, loop.network)
             self._tasks[loop.name] = asyncio.create_task(keep_running(loop.name, run, self._restart_delay_seconds, stopped))
 
     async def stop(self, wait_seconds: float) -> None:
@@ -62,7 +61,9 @@ class Loops:
         if loop.wait_until_allowed is not None:
             await loop.wait_until_allowed()
 
-        await asyncio.sleep(max(0, start_at - asyncio.get_running_loop().time()))
+        delay_seconds = max(0, start_at - asyncio.get_running_loop().time())
+        self._watch.expect(loop.name, loop.network, delay_seconds, loop.interval_seconds)
+        await asyncio.sleep(delay_seconds)
         await repeat_forever(loop.name, partial(self._pass, loop), loop.interval_seconds)
 
     async def _pass(self, loop: Loop) -> None:

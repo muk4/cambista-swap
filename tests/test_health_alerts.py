@@ -256,14 +256,43 @@ async def test_an_exception_in_a_background_loop_is_told_with_its_network(databa
 
 
 @pytest.mark.parametrize("error", [ProviderUnavailableError("try later"), TimeoutError(), ConnectionError()], ids=["provider", "time", "line"])
-async def test_a_loop_that_gets_no_answer_is_told_only_after_a_while(database_url: str, error: Exception) -> None:
-    async with watched(database_url, replace(LOOPING, loop_silence_seconds=1)) as service:
+async def test_a_network_that_does_not_answer_is_told_once_it_counts_as_down(database_url: str, error: Exception) -> None:
+    async with watched(database_url, LOOPING) as service:
         service.lines["ETH"].before["find_deposits"] = breaking_with(error)
-        calls = len(service.lines["ETH"].calls)
-        await eventually(lambda: asyncio.sleep(0, len(service.lines["ETH"].calls) > calls + 5))
+        await passes(service, "ETH", 5)
+        await asyncio.sleep(LOOPING.loop_silence_seconds * 2)
         assert await service.health() == OK
 
+        service.clock.advance(LOOPING.outage_seconds + 1)
         await is_told(service, "PROVIDER_DOWN ETH")
+
+        service.lines["ETH"].before.clear()
+        await passes(service, "ETH", 2)
+        service.clock.advance(HOUR + 1)
+
+        assert await service.health() == OK
+
+
+async def passes(service: Watched, asset: str, count: int) -> None:
+    calls = service.lines[asset].calls
+    before = calls.count("find_deposits")
+    await eventually(lambda: asyncio.sleep(0, calls.count("find_deposits") >= before + count))
+
+
+async def test_a_loop_whose_database_work_fails_for_long_has_stopped(database_url: str) -> None:
+    async with watched(database_url, LOOPING) as service:
+        service.lines["ETH"].before["find_deposits"] = breaking_with(OSError("the line to the database broke"))
+        await passes(service, "ETH", 3)
+
+        await is_told(service, "LOOP_STOPPED ETH")
+
+
+async def test_a_network_that_never_passes_its_check_is_down_and_not_a_stopped_loop(database_url: str) -> None:
+    async with watched(database_url, replace(LOOPING, outage_seconds=0), unchecked=("SOL",)) as service:
+        await asyncio.sleep(LOOPING.loop_silence_seconds * 2)
+        service.clock.advance(1)
+
+        await is_told(service, "PROVIDER_DOWN SOL")
 
 
 NEVER = 3600
