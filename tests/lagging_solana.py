@@ -5,6 +5,7 @@ from typing import Any, TypeGuard, override
 from solders.transaction import Transaction
 
 from cambista.chains.base import ProviderUnavailableError
+from cambista.chains.sol.deposit_reader import CLOCK
 from cambista.chains.sol.provider import FINALIZED, FailedSimulationError, SolanaProvider
 
 HISTORY_SETTINGS = {**FINALIZED, "limit": 1000}
@@ -80,11 +81,17 @@ class MempoolProvider(SolanaProvider):
             return await self._balance_at(slot, question[0], value)
 
         if method == "getMultipleAccounts":
-            balances = [account["lamports"] if account else 0 for account in value]
-
-            return [{"lamports": await self._balance_at(slot, address, balance)} for address, balance in zip(question[0], balances, strict=True)]
+            return [await self._account_at(slot, address, account) for address, account in zip(question[0], value, strict=True)]
 
         return value
+
+    async def _account_at(self, slot: int, address: str, account: dict[str, Any] | None) -> dict[str, Any] | None:
+        if address == CLOCK:
+            return account
+
+        now = account or {"lamports": 0, "data": ["", "base64"]}
+
+        return {**now, "lamports": await self._balance_at(slot, address, now["lamports"])}
 
     async def _balance_at(self, slot: int, address: str, balance: int) -> int:
         rows = await super()._answer("getSignaturesForAddress", (address, HISTORY_SETTINGS))

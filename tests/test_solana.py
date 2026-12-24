@@ -7,7 +7,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 from interfering_network import InterferingNetwork
-from local_solana import RESERVED_ADDRESS, SIGNATURE_FEE, LocalSolana, local_solana
+from local_solana import SIGNATURE_FEE, LocalSolana, local_solana
+from solana_control import FINALIZED
 from solders.hash import Hash
 from solders.keypair import Keypair
 from solders.message import MessageV0, MessageV1, TransactionConfig
@@ -28,6 +29,7 @@ from cambista.chains.base import (
     TxState,
     WrongNetworkError,
 )
+from cambista.chains.sol.deposit_reader import CLOCK
 from cambista.chains.sol.keys import SolanaKeys
 from cambista.chains.sol.lamports import from_lamports, to_lamports
 from cambista.chains.sol.network import SolanaNetwork
@@ -49,7 +51,26 @@ pytestmark = [pytest.mark.anyio, pytest.mark.local_only]
 
 AMOUNT = Decimal("0.01")
 ONE_LAMPORT = Decimal("0.000000001")
-BLOCKHASH_LIFE_SECONDS = 90
+BLOCKHASH_LIFE_SECONDS = 180
+REFUSING_RECEIVERS = {
+    "system program": "11111111111111111111111111111111",
+    "compute budget program": "ComputeBudget111111111111111111111111111111",
+    "vote program": "Vote111111111111111111111111111111111111111",
+    "stake program": "Stake11111111111111111111111111111111111111",
+    "config program": "Config1111111111111111111111111111111111111",
+    "upgradeable loader": "BPFLoaderUpgradeab1e11111111111111111111111",
+    "native loader": "NativeLoader1111111111111111111111111111111",
+    "signature check": "Ed25519SigVerify111111111111111111111111111",
+    "clock": CLOCK,
+    "instructions": "Sysvar1nstructions1111111111111111111111111",
+    "sysvar owner": "Sysvar1111111111111111111111111111111111111",
+}
+STRANGE_RECEIVERS = {
+    "token program": str(TOKEN_PROGRAM_ID),
+    "wrapped SOL": "So11111111111111111111111111111111111111112",
+    "incinerator": "1nc1nerator11111111111111111111111111111111",
+    "off the curve": str(Pubkey.find_program_address([b"cambista"], TOKEN_PROGRAM_ID)[0]),
+}
 
 
 @pytest.fixture
@@ -155,9 +176,10 @@ async def test_a_wallet_without_money_for_the_amount_and_the_fee_signs_nothing(n
             await network.sign(Transfer(None, network.deposit_address(1), AMOUNT))
 
 
-async def test_an_address_that_can_hold_no_money_is_refused_before_anything_is_signed(network: LocalSolana) -> None:
+@pytest.mark.parametrize("address", REFUSING_RECEIVERS.values(), ids=REFUSING_RECEIVERS)
+async def test_an_address_that_can_hold_no_money_is_refused_before_anything_is_signed(network: LocalSolana, address: str) -> None:
     with pytest.raises(RejectedError, match="ReadonlyLamportChange"):
-        await network.sign(Transfer(None, RESERVED_ADDRESS, AMOUNT))
+        await network.sign(Transfer(None, address, AMOUNT))
 
 
 async def test_a_refund_empties_the_address_and_takes_along_what_could_not_stay(network: LocalSolana) -> None:
@@ -459,3 +481,20 @@ async def test_an_expired_payout_fails_the_swap_and_is_never_signed_or_paid_agai
         assert impatient.received(swap["payout_address"]) == {}
 
     assert await stage.tx_hashes() == [tx_hash]
+
+
+@pytest.mark.parametrize("address", STRANGE_RECEIVERS.values(), ids=STRANGE_RECEIVERS)
+async def test_a_strange_address_that_can_hold_money_is_paid(network: LocalSolana, address: str) -> None:
+    tx = await network.sign(Transfer(None, address, AMOUNT))
+    await network.broadcast(tx)
+    network.mine()
+
+    assert (await network.tx_state(tx)).kind is TxKind.CONFIRMED
+
+
+async def test_a_read_of_a_working_validator_is_complete_and_recent(network: LocalSolana) -> None:
+    reading = await network.find_deposits([network.deposit_address(1)], None)
+    clock = network.control.ask("getAccountInfo", CLOCK, {**FINALIZED, "encoding": "jsonParsed"})["value"]["data"]["parsed"]["info"]
+
+    assert reading.is_complete
+    assert abs(time.time() - clock["unixTimestamp"]) < SOLANA.newest_slot_seconds / 2

@@ -13,6 +13,8 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping
 
 API_KEY = "not-a-real-key-Zx81"
+NEVER = object()
+NEVER_SECONDS = 4
 DEVNET_GENESIS_HASH = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"
 
 
@@ -37,7 +39,11 @@ class ScriptedProvider:
             return web.Response(text=self.raw_answer, status=self.status, content_type="application/json")
 
         found = self.answers[method]
-        found = found() if callable(found) else found
+        found = found(question["params"]) if callable(found) else found
+
+        if found is NEVER:
+            await asyncio.sleep(NEVER_SECONDS)
+
         answer = {"error": found.content} if isinstance(found, Failure) else {"result": found}
 
         return web.json_response({"jsonrpc": "2.0", "id": question["id"], **answer}, status=self.status)
@@ -54,13 +60,13 @@ class Failure:
         return {"code": self.code, "message": self.message, "data": self.data}
 
 
-def config_on(provider: ScriptedProvider, seconds: float) -> Config:
+def config_on(provider: ScriptedProvider, seconds: float, check_seconds: float = 2) -> Config:
     config = Config(database_url="", alchemy_api_key=API_KEY, payout_seed=PAYOUT_SEED, deposit_seed=DEPOSIT_SEED)
 
     return replace(
         config,
         ethereum=replace(config.ethereum, provider_url=provider.url, call_seconds=seconds),
-        solana=replace(config.solana, provider_url=provider.url, call_seconds=seconds),
+        solana=replace(config.solana, provider_url=provider.url, call_seconds=seconds, check_seconds=check_seconds),
     )
 
 

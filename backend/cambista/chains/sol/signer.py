@@ -1,6 +1,6 @@
 import asyncio
 from base64 import b64encode
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import ROUND_UP, Decimal
 from statistics import median_low
 from typing import TYPE_CHECKING
@@ -12,10 +12,10 @@ from solders.pubkey import Pubkey
 from solders.system_program import TransferParams, transfer
 from solders.transaction import Transaction
 
-from cambista.chains.base import ProviderUnavailableError, RejectedError, SignedTx
+from cambista.chains.base import ProviderUnavailableError, RejectedError, SignedTx, answer_within
 from cambista.chains.sol.answers import BLOCKHASH, MESSAGE_FEE, RECENT_FEES, SIMULATION
 from cambista.chains.sol.lamports import from_lamports
-from cambista.chains.sol.provider import FINALIZED
+from cambista.chains.sol.provider import FINALIZED, NodeBehindError
 from cambista.chains.sol.refusal import is_refusal
 
 if TYPE_CHECKING:
@@ -25,6 +25,8 @@ if TYPE_CHECKING:
     from cambista.config import SolanaConfig
 
 MICRO_LAMPORTS = 1_000_000
+UNKNOWN_BLOCKHASH = "BlockhashNotFound"
+CLEAR_TROUBLE = (RejectedError, NodeBehindError)
 
 
 @dataclass(frozen=True)
@@ -75,18 +77,18 @@ class SolanaSigner:
 
         return Fee(raised, (raised - base.value) * MICRO_LAMPORTS // self._config.compute_units)
 
-    async def check(self, payment: Payment, lifetime: Lifetime) -> None:
-        unsigned = b64encode(bytes(Transaction.new_unsigned(self._message(payment, lifetime)))).decode()
-        question = {**FINALIZED, "encoding": "base64", "sigVerify": False}
-        problem = (await self._provider.seen(SIMULATION, "simulateTransaction", unsigned, question, since_slot=lifetime.slot)).value.err
+    async def check(self, payment: Payment, own_address: str, lifetime: Lifetime) -> None:
+        trouble = await self._trouble(payment, lifetime)
 
-        if is_refusal(problem):
-            message = f"A transfer of {from_lamports(payment.lamports)} SOL to {payment.to_address} would fail: {problem}"
-            raise RejectedError(message)
+        if trouble is not None and not isinstance(trouble, CLEAR_TROUBLE):
+            own = replace(payment, to_address=own_address)
+            trouble, own_trouble = await asyncio.gather(self._trouble(payment, lifetime), self._trouble(own, lifetime))
 
-        if problem is not None:
-            message = f"The provider could not simulate the transfer: {problem}"
-            raise ProviderUnavailableError(message)
+            if isinstance(trouble, ProviderUnavailableError) and (own_trouble is None or isinstance(own_trouble, RejectedError)):
+                trouble = self._blamed_on_the_receiver(payment, trouble)
+
+        if trouble is not None:
+            raise trouble
 
     def sign(self, keypair: Keypair, payment: Payment, lifetime: Lifetime) -> SignedTx:
         blockhash = Hash.from_string(lifetime.blockhash)
@@ -100,6 +102,34 @@ class SolanaSigner:
         }
 
         return SignedTx(signature, bytes(signed), chain_data, from_lamports(payment.lamports))
+
+    def _blamed_on_the_receiver(self, payment: Payment, trouble: ProviderUnavailableError) -> ProviderUnavailableError | RejectedError:
+        if isinstance(trouble, NodeBehindError):
+            return trouble
+
+        return RejectedError(f"Only a transfer to {payment.to_address} cannot be checked: {trouble}")
+
+    async def _trouble(self, payment: Payment, lifetime: Lifetime) -> ProviderUnavailableError | RejectedError | None:
+        try:
+            problem = await answer_within(self._config.check_seconds, self._simulated(payment, lifetime))
+        except ProviderUnavailableError as error:
+            return error
+
+        if problem is None:
+            return None
+
+        if is_refusal(problem):
+            return RejectedError(f"A transfer of {from_lamports(payment.lamports)} SOL to {payment.to_address} would fail: {problem}")
+
+        kind = NodeBehindError if problem == UNKNOWN_BLOCKHASH else ProviderUnavailableError
+
+        return kind(f"The provider could not simulate the transfer: {problem}")
+
+    async def _simulated(self, payment: Payment, lifetime: Lifetime) -> object:
+        unsigned = b64encode(bytes(Transaction.new_unsigned(self._message(payment, lifetime)))).decode()
+        question = {**FINALIZED, "encoding": "base64", "sigVerify": False}
+
+        return (await self._provider.seen(SIMULATION, "simulateTransaction", unsigned, question, since_slot=lifetime.slot)).value.err
 
     def _message(self, payment: Payment, lifetime: Lifetime) -> Message:
         sender = Pubkey.from_string(payment.sender)

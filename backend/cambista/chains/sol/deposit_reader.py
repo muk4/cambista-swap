@@ -2,7 +2,9 @@ import asyncio
 import json
 import logging
 import sys
+import time
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from itertools import batched
 from typing import TYPE_CHECKING
 
@@ -16,6 +18,7 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
 
     from cambista.chains.base import Cursor
+    from cambista.chains.sol.answers import Account
     from cambista.chains.sol.history import Effect, Entry, SolanaHistory
     from cambista.chains.sol.provider import SolanaProvider
     from cambista.config import SolanaConfig
@@ -24,7 +27,9 @@ logger = logging.getLogger(__name__)
 
 UNSETTLED = -1
 STILL_OPEN = sys.maxsize
-ONLY_BALANCES = {**FINALIZED, "encoding": "base64", "dataSlice": {"offset": 0, "length": 0}}
+CLOCK = "SysvarC1ock11111111111111111111111111111111"
+UNIX_TIME = {"offset": 32, "length": 8}
+BALANCES_AND_TIME = {**FINALIZED, "encoding": "base64", "dataSlice": UNIX_TIME}
 
 
 @dataclass(frozen=True)
@@ -66,7 +71,8 @@ class _Unread:
 
 
 class _Progress:
-    def __init__(self, start: _Saved, now: dict[str, _Account]) -> None:
+    def __init__(self, start: _Saved, now: dict[str, _Account], *, is_recent: bool) -> None:
+        self._is_recent = is_recent
         self._reached = dict(now)
         self._is_behind: set[str] = set()
         self._slot = min((account.slot for account in now.values()), default=start.slot)
@@ -83,7 +89,7 @@ class _Progress:
 
     @property
     def reading(self) -> Reading:
-        return Reading(self.found, _Saved(self._slot, self._reached).cursor, is_complete=not self._is_behind)
+        return Reading(self.found, _Saved(self._slot, self._reached).cursor, is_complete=self._is_recent and not self._is_behind)
 
     def expect(self, due: list[_Unread]) -> None:
         self._is_behind = {account.address for account in due}
@@ -120,7 +126,8 @@ class DepositReader:
         try:
             async with asyncio.timeout(self._config.call_seconds):
                 start = await self._first_start() if cursor is None else _Saved.read(cursor)
-                progress = _Progress(start, await self._balances(addresses, start))
+                balances, is_recent = await self._balances(addresses, start)
+                progress = _Progress(start, balances, is_recent=is_recent)
                 due = self._due(progress.unread)
                 progress.expect(due)
 
@@ -142,17 +149,33 @@ class DepositReader:
 
         return _Saved(max(0, slot - self._config.first_read_slots))
 
-    async def _balances(self, addresses: Collection[str], start: _Saved) -> dict[str, _Account]:
+    async def _balances(self, addresses: Collection[str], start: _Saved) -> tuple[dict[str, _Account], bool]:
         balances: dict[str, _Account] = {}
+        oldest = time.time()
 
-        for some in batched(addresses, self._config.accounts_at_once, strict=False):
+        for some in batched(addresses, self._config.accounts_at_once - 1, strict=False):
             read_through = max([start.slot, *(start.accounts[address].slot for address in some if address in start.accounts)])
-            seen = await self._provider.seen(ACCOUNTS, "getMultipleAccounts", some, ONLY_BALANCES, since_slot=read_through)
+            seen = await self._provider.seen(ACCOUNTS, "getMultipleAccounts", [CLOCK, *some], BALANCES_AND_TIME, since_slot=read_through)
 
-            for address, account in zip(some, seen.value, strict=True):
+            [clock, *accounts] = seen.value
+            oldest = min(oldest, self._unix_time(clock))
+
+            for address, account in zip(some, accounts, strict=True):
                 balances[address] = _Account(0 if account is None else account.lamports, seen.context.slot)
 
-        return balances
+        is_recent = time.time() - oldest <= self._config.newest_slot_seconds
+
+        if not is_recent:
+            logger.warning("The Solana provider stands still at %s, so its reads are not complete", datetime.fromtimestamp(oldest, UTC))
+
+        return balances, is_recent
+
+    def _unix_time(self, clock: Account | None) -> int:
+        if clock is None or len(clock.data[0]) != UNIX_TIME["length"]:
+            message = "The provider did not tell the time of its newest slot"
+            raise ProviderUnavailableError(message)
+
+        return int.from_bytes(clock.data[0], "little", signed=True)
 
     def _due(self, unread: list[_Unread]) -> list[_Unread]:
         return sorted(filter(self._is_due, unread), key=lambda account: account.known.slot)

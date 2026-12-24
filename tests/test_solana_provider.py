@@ -1,15 +1,17 @@
 import asyncio
 import json
-from base64 import b64decode
+import time
+from base64 import b64decode, b64encode
 from collections import Counter
 from dataclasses import replace
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from local_ethereum import DEPOSIT_SEED, PAYOUT_SEED
 from provider_calls import every_call
-from scripted_provider import API_KEY, DEVNET_GENESIS_HASH, Failure, ScriptedProvider, config_on, scripted_provider
+from scripted_provider import API_KEY, DEVNET_GENESIS_HASH, NEVER, Failure, ScriptedProvider, config_on, scripted_provider
+from solders.message import Message
 from solders.transaction import Transaction
 from swapping import PAYOUT_SOL
 
@@ -33,7 +35,7 @@ from cambista.config import SOLANA
 from cambista.main import solana_network
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Callable
 
     from cambista.chains.sol.network import SolanaNetwork
 
@@ -101,6 +103,18 @@ def arrival(lamports: int, balance: int, address: str = DEPOSIT_ADDRESS) -> dict
     }
 
 
+def account(lamports: int, data: bytes = b"") -> dict[str, object]:
+    return {"lamports": lamports, "data": [b64encode(data).decode(), "base64"]}
+
+
+def clock(age_seconds: float = 0) -> dict[str, object]:
+    return account(1, int(time.time() - age_seconds).to_bytes(8, "little", signed=True))
+
+
+def watched(slot: int, *balances: int, age_seconds: float = 0) -> dict[str, object]:
+    return at(slot, [clock(age_seconds), *(account(balance) if balance else None for balance in balances)])
+
+
 def refused(problem: object) -> Failure:
     return Failure(-32002, "Transaction simulation failed", {"err": problem, "logs": []})
 
@@ -109,7 +123,7 @@ ANSWERS: dict[str, object] = {
     "getSlot": SLOT,
     "getEpochInfo": epoch(LAST_HEIGHT),
     "getBalance": at(SLOT, 1_000_000_000),
-    "getMultipleAccounts": at(SLOT, [None]),
+    "getMultipleAccounts": watched(SLOT, 0),
     "getSignatureStatuses": at(SLOT, [None]),
     "getSignaturesForAddress": [],
     "getLatestBlockhash": at(SLOT, BLOCKHASH),
@@ -121,7 +135,7 @@ ANSWERS: dict[str, object] = {
 }
 
 
-def network_on(provider: ScriptedProvider, seconds: float = 0.3) -> SolanaNetwork:
+def network_on(provider: ScriptedProvider, seconds: float = 5) -> SolanaNetwork:
     return solana_network(config_on(provider, seconds))
 
 
@@ -185,21 +199,91 @@ async def test_trouble_of_the_node_while_sending_or_checking_is_no_refusal(
             await CALLS[call](network)
 
 
+def in_turn(*answers: object) -> Callable[[list[object]], object]:
+    left = list(answers)
+
+    return lambda _: left.pop(0) if len(left) > 1 else left[0]
+
+
+def answers_by_receiver(theirs: object, ours: object) -> Callable[[list[object]], object]:
+    def answer(question: list[object]) -> object:
+        [content, *_] = question
+        receiver = str(Transaction.from_bytes(b64decode(str(content))).message.account_keys[1])
+
+        return theirs if receiver == PAYOUT_SOL else ours
+
+    return answer
+
+
+@pytest.mark.parametrize(
+    ("simulations", "error"),
+    [
+        ((at(SLOT, {"err": "SomethingNew"}), at(SLOT, {"err": None})), RejectedError),
+        ((at(SLOT, {"err": "SomethingNew"}), at(SLOT, {"err": {"InsufficientFundsForRent": {"account_index": 1}}})), RejectedError),
+        ((at(SLOT, {"err": "SomethingNew"}), at(SLOT, {"err": "SomethingNew"})), ProviderUnavailableError),
+        ((Failure(-32603, "Internal error"), at(SLOT, {"err": None})), RejectedError),
+        ((Failure(-32603, "Internal error"), Failure(-32603, "Internal error")), ProviderUnavailableError),
+        ((None, at(SLOT, {"err": None})), RejectedError),
+        ((at(SLOT, {"err": "BlockhashNotFound"}), at(SLOT, {"err": None})), ProviderUnavailableError),
+        ((at(SLOT - 1, {"err": None}), at(SLOT, {"err": None})), ProviderUnavailableError),
+        ((Failure(-32005, "Node is behind by 42 slots"), at(SLOT, {"err": None})), ProviderUnavailableError),
+        ((Failure(-32016, "Minimum context slot has not been reached"), at(SLOT, {"err": None})), ProviderUnavailableError),
+    ],
+    ids=str,
+)
+@pytest.mark.parametrize("from_index", [None, 1], ids=["payout", "refund"])
+async def test_an_address_that_breaks_the_check_is_at_fault_only_when_our_own_passes_it(
+    provider: ScriptedProvider, network: SolanaNetwork, from_index: int | None, simulations: tuple[object, object], error: type[Exception]
+) -> None:
+    provider.answers["simulateTransaction"] = answers_by_receiver(*simulations)
+
+    with pytest.raises(error):
+        await network.sign(Transfer(from_index, PAYOUT_SOL, AMOUNT))
+
+
+async def test_an_address_whose_check_never_ends_uses_up_an_attempt(provider: ScriptedProvider) -> None:
+    network = solana_network(config_on(provider, seconds=5, check_seconds=1))
+    provider.answers["simulateTransaction"] = answers_by_receiver(NEVER, at(SLOT, {"err": None}))
+
+    with pytest.raises(RejectedError, match=PAYOUT_SOL):
+        await network.sign(Transfer(None, PAYOUT_SOL, AMOUNT))
+
+    await network.close()
+
+
+async def test_one_unknown_answer_to_the_check_is_asked_again(provider: ScriptedProvider, network: SolanaNetwork) -> None:
+    provider.answers["simulateTransaction"] = in_turn(Failure(-32603, "Internal error"), at(SLOT, {"err": None}))
+
+    assert (await network.sign(Transfer(None, PAYOUT_SOL, AMOUNT))).amount == AMOUNT
+    assert provider.asked["simulateTransaction"] == 3
+
+
+async def test_the_fee_does_not_depend_on_the_address_somebody_gave(provider: ScriptedProvider, network: SolanaNetwork) -> None:
+    await network.sign(Transfer(1, PAYOUT_SOL, AMOUNT))
+    [asked] = [question[0] for method, question in provider.questions if method == "getFeeForMessage"]
+    keys = Message.from_bytes(b64decode(str(asked))).account_keys
+
+    assert {DEPOSIT_ADDRESS, SENDER} <= {str(key) for key in keys}
+    assert PAYOUT_SOL not in {str(key) for key in keys}
+
+
 async def test_a_transaction_the_network_already_has_is_no_refusal(provider: ScriptedProvider, network: SolanaNetwork) -> None:
     provider.answers["sendTransaction"] = refused("AlreadyProcessed")
 
     await network.broadcast(TX)
 
 
-async def test_a_lost_answer_to_a_sent_transaction_does_not_say_that_nothing_was_sent(provider: ScriptedProvider, network: SolanaNetwork) -> None:
-    provider.delay_seconds = 1
+async def test_a_lost_answer_to_a_sent_transaction_does_not_say_that_nothing_was_sent(provider: ScriptedProvider) -> None:
+    network = network_on(provider, seconds=1)
+    provider.delay_seconds = 3
 
-    with pytest.raises(ProviderUnavailableError, match=r"^The provider did not answer in 0\.3 seconds$"):
+    with pytest.raises(ProviderUnavailableError, match=r"^The provider did not answer in 1 seconds$"):
         await network.broadcast(TX)
 
     provider.delay_seconds = 0
     provider.answers["getSignatureStatuses"] = status()
     assert await network.tx_state(TX) == TxState(TxKind.CONFIRMED, 1)
+    await network.close()
 
 
 async def test_a_transaction_is_sent_only_through_a_node_that_knows_the_slot_it_was_signed_at(
@@ -258,15 +342,13 @@ async def test_a_transaction_is_not_dead_when_one_check_is_missing(
 
 
 async def test_a_transaction_that_appears_at_the_second_look_is_not_dead(provider: ScriptedProvider, network: SolanaNetwork) -> None:
-    statuses = iter([at(SLOT, [None]), status()])
-    provider.answers |= {"getEpochInfo": epoch(DEAD_HEIGHT), "getSignatureStatuses": lambda: next(statuses)}
+    provider.answers |= {"getEpochInfo": epoch(DEAD_HEIGHT), "getSignatureStatuses": in_turn(at(SLOT, [None]), status())}
 
     assert await network.tx_state(TX) == TxState(TxKind.UNKNOWN)
 
 
 async def test_a_second_look_at_a_node_that_is_behind_says_nothing(provider: ScriptedProvider, network: SolanaNetwork) -> None:
-    statuses = iter([at(SLOT, [None]), at(SLOT - 1, [None])])
-    provider.answers |= {"getEpochInfo": epoch(DEAD_HEIGHT), "getSignatureStatuses": lambda: next(statuses)}
+    provider.answers |= {"getEpochInfo": epoch(DEAD_HEIGHT), "getSignatureStatuses": in_turn(at(SLOT, [None]), at(SLOT - 1, [None]))}
 
     with pytest.raises(ProviderUnavailableError, match="behind"):
         await network.tx_state(TX)
@@ -371,17 +453,15 @@ async def test_another_cluster_is_a_wrong_network(provider: ScriptedProvider, ne
         await network.check_testnet()
 
 
-async def test_calls_that_ran_out_of_time_do_not_stop_the_later_ones(provider: ScriptedProvider, network: SolanaNetwork) -> None:
-    provider.delay_seconds = 1
+async def test_calls_that_ran_out_of_time_do_not_stop_the_later_ones(provider: ScriptedProvider) -> None:
+    network = network_on(provider, seconds=1)
+    provider.delay_seconds = 3
     given_up = await asyncio.gather(*(network.check_testnet() for _ in range(200)), return_exceptions=True)
     assert {type(error) for error in given_up} == {ProviderUnavailableError}
 
     provider.delay_seconds = 0
     await network.check_testnet()
-
-
-def watched(slot: int, *balances: int) -> dict[str, object]:
-    return at(slot, [{"lamports": balance} if balance else None for balance in balances])
+    await network.close()
 
 
 async def requests_for_a_read(provider: ScriptedProvider, network: SolanaNetwork, cursor: str) -> tuple[Counter[str], str]:
@@ -445,10 +525,9 @@ async def test_a_history_that_does_not_explain_the_balance_is_read_again(provide
     found, cursor = reading.deposits, reading.cursor
     assert (found, json.loads(cursor)["accounts"]) == ([Deposit(DEPOSIT_ADDRESS, SIGNATURE, Decimal("1E-8"))], {DEPOSIT_ADDRESS: [0, SLOT]})
 
-    contents = iter([arrival(10, balance=10), arrival(20, balance=30)])
     provider.answers |= {
         "getSignaturesForAddress": [row(OTHER_SIGNATURE, SLOT + 4), row(SIGNATURE, SLOT + 1)],
-        "getTransaction": lambda: next(contents),
+        "getTransaction": in_turn(arrival(10, balance=10), arrival(20, balance=30)),
     }
     reading = await network.find_deposits([DEPOSIT_ADDRESS], cursor)
     found, cursor = reading.deposits, reading.cursor
@@ -468,10 +547,9 @@ async def test_a_transaction_without_its_content_is_waited_for(provider: Scripte
 
 
 async def test_one_unreadable_history_does_not_hold_back_the_deposits_of_the_others(provider: ScriptedProvider) -> None:
-    histories = iter([Failure(-32000, "Request timed out."), [row(SIGNATURE, SLOT - 1)]])
     provider.answers |= {
         "getMultipleAccounts": watched(SLOT, 5, 10),
-        "getSignaturesForAddress": lambda: next(histories),
+        "getSignaturesForAddress": in_turn(Failure(-32000, "Request timed out."), [row(SIGNATURE, SLOT - 1)]),
         "getTransaction": arrival(10, balance=10, address=SENDER),
     }
     reading = await reader(provider, histories_at_once=1).read([DEPOSIT_ADDRESS, SENDER], None)
@@ -494,3 +572,43 @@ async def test_a_read_is_complete_when_every_balance_is_explained(provider: Scri
     provider.answers["getMultipleAccounts"] = watched(SLOT + 1, 0, 10)
     assert (await deposits.read([DEPOSIT_ADDRESS, SENDER], reading.cursor)).is_complete
     assert (await deposits.read([], reading.cursor)) == Reading([], reading.cursor, is_complete=True)
+
+
+@pytest.mark.parametrize(
+    ("age_seconds", "is_complete"), [(0, True), (SOLANA.newest_slot_seconds - 20, True), (SOLANA.newest_slot_seconds + 20, False)]
+)
+async def test_a_node_that_stands_still_gives_its_deposits_but_no_complete_read(
+    provider: ScriptedProvider, network: SolanaNetwork, age_seconds: float, *, is_complete: bool
+) -> None:
+    provider.answers |= {
+        "getMultipleAccounts": watched(SLOT, 10, age_seconds=age_seconds),
+        "getSignaturesForAddress": [row(SIGNATURE, SLOT - 1)],
+        "getTransaction": arrival(10, balance=10),
+    }
+    first = await network.find_deposits([DEPOSIT_ADDRESS], None)
+    assert ([deposit.tx_hash for deposit in first.deposits], first.is_complete) == ([SIGNATURE], is_complete)
+
+    provider.asked.clear()
+    assert (await network.find_deposits([DEPOSIT_ADDRESS], first.cursor)).is_complete == is_complete
+    assert provider.asked == Counter({"getMultipleAccounts": 1})
+
+
+@pytest.mark.parametrize("told", [None, account(1), account(1, b"1234")], ids=["none", "empty", "short"])
+async def test_a_read_without_a_readable_clock_is_no_answer(provider: ScriptedProvider, network: SolanaNetwork, told: object) -> None:
+    provider.answers["getMultipleAccounts"] = at(SLOT, [told, None])
+
+    with pytest.raises(ProviderUnavailableError):
+        await network.find_deposits([DEPOSIT_ADDRESS], None)
+
+
+async def test_more_addresses_than_fit_in_one_question_are_all_read(provider: ScriptedProvider) -> None:
+    def all_empty(question: list[object]) -> object:
+        return watched(SLOT, *[0] * (len(cast("list[str]", question[0])) - 1))
+
+    addresses = [SolanaKeys("DEPOSIT_SEED", DEPOSIT_SEED).address(index) for index in range(5)]
+    provider.answers["getMultipleAccounts"] = all_empty
+    reading = await reader(provider, accounts_at_once=3).read(addresses, None)
+
+    assert provider.asked["getMultipleAccounts"] == 3
+    assert all(len(cast("list[str]", question[0])) <= 3 for method, question in provider.questions if method == "getMultipleAccounts")
+    assert set(json.loads(reading.cursor)["accounts"]) == set(addresses)

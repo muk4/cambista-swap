@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
 TALKATIVE_LOGGERS = ("httpx2", "httpcore2", "solana")
 FAILED_SIMULATION = -32002
+BEHIND = {-32005, -32016}
 FAILURE = TypeAdapter(Simulation)
 FINALIZED = {"commitment": "finalized"}
 
@@ -25,6 +26,10 @@ class FailedSimulationError(ProviderUnavailableError):
     def __init__(self, problem: object) -> None:
         super().__init__(f"The simulation failed: {problem}")
         self.problem = problem
+
+
+class NodeBehindError(ProviderUnavailableError):
+    pass
 
 
 class SolanaProvider:
@@ -51,7 +56,7 @@ class SolanaProvider:
 
         if answer.context.slot < since_slot:
             message = f"The provider is behind: {method} was answered at slot {answer.context.slot}, before slot {since_slot}"
-            raise ProviderUnavailableError(message)
+            raise NodeBehindError(message)
 
         return answer
 
@@ -88,4 +93,6 @@ class SolanaProvider:
 
         reason = error.message.replace(self._secret, "...") if self._secret else error.message
 
-        return ProviderUnavailableError(f"{method} was not answered, code {error.code}: {reason}")
+        kind = NodeBehindError if error.code in BEHIND else ProviderUnavailableError
+
+        return kind(f"{method} was not answered, code {error.code}: {reason}")

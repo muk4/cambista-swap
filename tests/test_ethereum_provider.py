@@ -33,7 +33,7 @@ ANSWERS: dict[str, object] = {
 }
 
 
-def network_on(provider: ScriptedProvider, seconds: float = 0.3) -> EthereumNetwork:
+def network_on(provider: ScriptedProvider, seconds: float = 5) -> EthereumNetwork:
     return ethereum_network(config_on(provider, seconds))
 
 

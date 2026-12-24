@@ -68,7 +68,7 @@ async def test_an_outage_is_told_apart_from_a_refusal_and_shows_no_secret(
     provider: ScriptedProvider, outage: str, call: str, asset: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     OUTAGES[outage](provider)
-    network = STARTS[asset](config_on(provider, seconds=0.3))
+    network = STARTS[asset](config_on(provider, seconds=0.3 if provider.delay_seconds else 5))
 
     with caplog.at_level(logging.DEBUG):
         with pytest.raises(ProviderUnavailableError) as caught:
@@ -86,7 +86,7 @@ async def test_an_outage_is_told_apart_from_a_refusal_and_shows_no_secret(
 @pytest.mark.parametrize("call", CALLS["ETH"])
 async def test_an_unreadable_answer_is_no_answer(provider: ScriptedProvider, call: str, answer: object, asset: str) -> None:
     provider.answers = dict.fromkeys(provider.answers, answer)
-    network = STARTS[asset](config_on(provider, seconds=0.3))
+    network = STARTS[asset](config_on(provider, seconds=5))
 
     with pytest.raises(ProviderUnavailableError):
         await CALLS[asset][call](network)

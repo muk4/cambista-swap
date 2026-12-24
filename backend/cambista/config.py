@@ -55,8 +55,10 @@ class SolanaConfig:
     fee_multiplier: Decimal = Decimal("2.5")
     compute_units: int = 1000
     expiry_margin_blocks: int = 100
+    check_seconds: float = 2
     first_read_slots: int = 6000
     full_read_slots: int = 18_000
+    newest_slot_seconds: float = 120
     accounts_at_once: int = 100
     histories_at_once: int = 5
     signatures_at_once: int = 1000

@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, Field, TypeAdapter
+from pydantic import AfterValidator, Base64Bytes, BaseModel, Field, TypeAdapter
 from solders.hash import Hash, ParseHashError
 from solders.signature import Signature
 
@@ -28,6 +28,7 @@ class Seen[Value](BaseModel):
 
 class Account(BaseModel):
     lamports: int
+    data: tuple[Base64Bytes, Literal["base64"]]
 
 
 class Status(BaseModel):

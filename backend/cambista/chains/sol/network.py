@@ -147,7 +147,7 @@ class SolanaNetwork(OwnAddresses["SolanaKeys"]):
         lifetime = await self._signer.lifetime(max(self._last_confirmed_slot, await self._slot_of_the_last(transfer.after)))
         held, fee, smallest = await asyncio.gather(
             self._lamports(sender, lifetime.slot),
-            self._signer.raised_fee(sender, transfer.to_address, lifetime),
+            self._signer.raised_fee(sender, self.payout_address(), lifetime),
             self._provider.ask(NUMBER, "getMinimumBalanceForRentExemption", 0),
         )
 
@@ -166,6 +166,6 @@ class SolanaNetwork(OwnAddresses["SolanaKeys"]):
                 raise AmountBelowFeeError(message)
 
         payment = Payment(sender, transfer.to_address, lamports, fee.unit_price)
-        await self._signer.check(payment, lifetime)
+        await self._signer.check(payment, self.payout_address(), lifetime)
 
         return self._signer.sign(keypair, payment, lifetime)
