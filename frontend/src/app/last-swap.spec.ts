@@ -7,6 +7,7 @@ import { type OpenApp, openApp } from "../testing/open-app";
 import { orderPage } from "../testing/swap-order-page";
 import { ID, openSwap, type SwapPageUnderTest, swapBody } from "../testing/swap-page";
 import { config } from "./config";
+import { LastSwap } from "./last-swap";
 
 const OTHER_ID = "0b5a7c1e-2222-4e4e-8c8c-123456789abc";
 const UNKNOWN = { code: "NOT_FOUND", fields: [], params: {} };
@@ -206,6 +207,19 @@ describe("return to the last swap when the browser does not store", () => {
     const app = await createAndGoHome();
 
     expect(returnLink(app)?.getAttribute("href")).toBe(`/swap/${ID}`);
+  });
+
+  it("gives way to a newer swap once the storage works again", async () => {
+    const refusal = vi.spyOn(Storage.prototype, "setItem").mockImplementation(block);
+
+    await openApp("en-US");
+    const lastSwap = TestBed.inject(LastSwap);
+
+    lastSwap.remember(OTHER_ID);
+    refusal.mockRestore();
+    lastSwap.remember(ID);
+
+    expect(lastSwap.read()).toBe(ID);
   });
 
   it("forgets an unknown swap that was only held in the page", async () => {
