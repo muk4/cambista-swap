@@ -109,7 +109,7 @@ TxState(kind, confirmations)
 | `payment_txs` | every signed transaction | `payment_id`, `tx_hash`, `raw_tx`, `chain_data`, `amount`, `state` |
 | `events` | console entries | `id` (increasing), `swap_id`, `type`, `data`, `created_at` |
 | `faucet_claims` | who took coins and when | `ip`, `address`, `asset`, `payment_id`, `created_at` |
-| `chain_state` | state of each network | `asset`, `cursor`, `down_since` |
+| `chain_state` | state of each network | `asset`, `watch_cursor`, `read_through`, `down_since` |
 
 The database itself guarantees that at most one payout or refund comes out of one deposit, that a payment has at most one transaction, that a swap has at most one payout and one collection of funds, and that the pair `swap_id` and `tx_hash` in `deposits` does not repeat.
 
@@ -186,7 +186,7 @@ Rules that must not be broken:
 ### Deadlines and outages
 
 - We check deadlines only at the end of a read that reached the last block, and compare them with the time that read started. After a break we first catch up on deposits, and only then close swaps.
-- We save `cursor` together with the found deposits, in one database transaction.
+- We save `watch_cursor`, and `read_through`, the start of that read, together with the found deposits, in one database transaction. The older `cursor` is left to a copy from before the watching of finished swaps, so it cannot read past a deposit that the new copy has not seen.
 - `ProviderDown` records `down_since`. When the network comes back, `confirm_deadline` and `next_attempt_at` of that network are moved by the outage time. An outage does not block the application startup.
 
 ### Two copies at once
