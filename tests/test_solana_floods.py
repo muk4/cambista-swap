@@ -282,16 +282,20 @@ async def test_a_refund_that_is_not_in_the_network_costs_one_request_until_it_is
     assert await watching.requests_for("address") == Counter({"getMultipleAccounts": 1})
 
 
-async def test_an_address_costs_nothing_more_once_its_refund_was_seen(watching: Watching) -> None:
+async def test_an_address_costs_nothing_more_once_its_refunds_were_seen(watching: Watching) -> None:
     watching.ledger.move("address", HONEST)
     await watching.read_to_the_end("address")
-    refund = watching.refund("address", HONEST // 2)
-    await watching.read_to_the_end("address")
+    refunds: list[str] = []
+
+    for _ in range(2):
+        refunds.append(watching.refund("address", HONEST // 4))
+        await watching.read_to_the_end("address")
+
     watching.restart()
     watching.ledger.slot += 1
 
     assert await watching.requests_for("address") == Counter({"getMultipleAccounts": 1})
-    assert SavedProgress.read(watching.cursor).addresses["address"].payments == (refund,)
+    assert SavedProgress.read(watching.cursor).addresses["address"].payments == tuple(refunds)
 
 
 async def test_a_refund_found_by_the_other_copy_is_passed_also_when_the_address_is_empty_again(watching: Watching) -> None:

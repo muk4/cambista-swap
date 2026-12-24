@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 from interfering_network import InterferingNetwork
 from local_solana import SIGNATURE_FEE, LocalSolana, local_solana
-from paid_from import unpaid
+from paid_from import PaidFrom, unpaid
 from solana_control import FINALIZED
 from solders.compute_budget import set_compute_unit_limit
 from solders.hash import Hash
@@ -353,9 +353,11 @@ async def test_a_second_deposit_after_a_refund_is_found_whatever_the_balance_did
     paid(network, address)
     cursor = (await network.find_deposits(unpaid(address), None)).cursor
 
-    await sent(network, Transfer(1, new_address(), AMOUNT))
+    refund = await network.sign(Transfer(1, new_address(), AMOUNT))
+    await network.broadcast(refund)
+    network.mine()
     second = paid(network, address, amount)
-    found = (await network.find_deposits(unpaid(address), cursor)).deposits
+    found = (await network.find_deposits(PaidFrom({address: [refund.tx_hash]}), cursor)).deposits
 
     assert found == [Deposit(address, second, amount)]
 
