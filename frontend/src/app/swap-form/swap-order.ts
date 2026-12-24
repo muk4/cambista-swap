@@ -112,17 +112,6 @@ export class SwapOrder {
   }
 
   protected markRefused(fields: string[]): void {
-    this.markFields(fields);
-    this.focusFirstError();
-  }
-
-  private focusFirstError(): void {
-    const find = () => this.host.nativeElement.closest("app-swap-form")?.querySelector<HTMLElement>("[aria-invalid=true]");
-
-    afterNextRender(() => find()?.focus(), { injector: this.injector });
-  }
-
-  private markFields(fields: string[]): void {
     if (fields.includes("amount")) {
       this.amountRefused.emit();
     }
@@ -132,6 +121,13 @@ export class SwapOrder {
       payout: fields.includes("payout_address") ? "invalid" : null,
       refund: fields.includes("refund_address") ? "invalid" : null,
     }));
+    this.focusFirstError();
+  }
+
+  private focusFirstError(): void {
+    const find = () => this.host.nativeElement.closest("app-swap-form")?.querySelector<HTMLElement>("[aria-invalid=true]");
+
+    afterNextRender(() => find()?.focus(), { injector: this.injector });
   }
 
   private addressError(side: Side, asset: AssetCode): string {
