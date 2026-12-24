@@ -325,21 +325,24 @@ async def test_a_lost_deposit_is_asked_about_on_every_pass_for_24_hours_and_then
 
 
 @pytest.mark.parametrize("days", [2, 30])
-async def test_a_lost_deposit_that_comes_back_long_after_the_end_is_still_returned(stage: Stage, days: int) -> None:
-    async with stage.copy() as copy:
-        swap, old = await completed_with_a_lost_deposit(stage, copy)
-        await wait(stage, copy, WINDOW + 1)
+async def test_a_lost_deposit_that_comes_back_long_after_the_end_is_still_returned(stage: Stage, copy: Copy, days: int) -> None:
+    swap, old = await completed_with_a_lost_deposit(stage, copy)
+    await wait(stage, copy, WINDOW + 1)
 
-        for _ in range(days * 24):
-            await wait(stage, copy, HOUR)
+    for _ in range(days):
+        await wait(stage, copy, DAY)
 
-        stage.networks["ETH"].bring_back(old)
-        stage.networks["ETH"].mine(2)
-        await wait(stage, copy, HOUR)
-        assert await stage.column(PAYMENTS) == ["payout confirmed"]
+    stage.networks["ETH"].bring_back(old)
+    stage.networks["ETH"].mine(2)
+    await copy.find_deposits()
+    assert await stage.column("SELECT confirmations FROM deposits ORDER BY id") == [0, 6]
 
-        stage.networks["ETH"].mine(4)
-        await stage.finish(copy)
+    await wait(stage, copy, HOUR)
+    assert await stage.column("SELECT confirmations FROM deposits ORDER BY id") == [2, 6]
+    assert await stage.column(PAYMENTS) == ["payout confirmed"]
+
+    stage.networks["ETH"].mine(4)
+    await stage.finish(copy)
 
     assert (await stage.status(swap), stage.paid_out(swap), stage.refunded(swap)) == ("completed", ["0.194"], ["0.0099"])
 

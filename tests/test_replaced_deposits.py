@@ -47,6 +47,16 @@ async def replaced(stage: Stage, copy: Copy, amounts: tuple[str, str] = ("0.01",
     return swap, await lost(stage, copy, swap, amounts[0]), await detected(stage, copy, swap, amounts[1])
 
 
+async def followed_by_another(stage: Stage, copy: Copy, swap: dict[str, str], blocks: int) -> str:
+    first = await detected(stage, copy, swap)
+    force(stage, first, TxKind.PENDING)
+    stage.deposit(swap)
+    stage.networks["ETH"].mine(blocks)
+    await copy.find_deposits()
+
+    return first
+
+
 async def assert_paid_once_and_the_old_deposit_returned(stage: Stage, swap: dict[str, str]) -> None:
     assert await stage.column("SELECT kind || ' ' || status FROM payments ORDER BY kind") == ["payout confirmed", "refund confirmed"]
     assert (await stage.status(swap), stage.paid_out(swap), stage.refunded(swap)) == ("completed", ["0.194"], ["0.0099"])
@@ -127,6 +137,14 @@ async def test_the_confirmations_are_counted_from_zero_for_the_new_deposit(stage
     assert (await stage.read(swap))["confirmations"] == {"count": 0, "required": 6}
 
     stage.networks["ETH"].mine(2)
+    await copy.find_deposits()
+
+    assert (await stage.log(swap))[-2:] == ["confirmations 0 deposit 6", "confirmations 2 deposit 6"]
+
+
+async def test_a_deposit_that_was_counted_as_a_further_one_tells_its_confirmations_again(stage: Stage, copy: Copy, swap: dict[str, str]) -> None:
+    first = await followed_by_another(stage, copy, swap, 2)
+    force(stage, first, TxKind.UNKNOWN)
     await copy.find_deposits()
 
     assert (await stage.log(swap))[-2:] == ["confirmations 0 deposit 6", "confirmations 2 deposit 6"]
@@ -228,11 +246,7 @@ async def test_a_deposit_that_was_already_there_when_the_first_one_disappeared_t
 
 
 async def test_a_deposit_whose_refund_is_queued_never_becomes_a_payout_as_well(stage: Stage, copy: Copy, swap: dict[str, str]) -> None:
-    first = await detected(stage, copy, swap)
-    force(stage, first, TxKind.PENDING)
-    stage.deposit(swap)
-    stage.networks["ETH"].mine(6)
-    await copy.find_deposits()
+    first = await followed_by_another(stage, copy, swap, 6)
     assert await stage.column(PAYMENTS) == ["refund queued"]
 
     force(stage, first, TxKind.UNKNOWN)
