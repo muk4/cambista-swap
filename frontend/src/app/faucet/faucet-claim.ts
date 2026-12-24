@@ -20,6 +20,7 @@ import { config } from "../config";
 import { ServerNotice } from "../server-notice/server-notice";
 import { ServerStatus } from "../server-status";
 import type { AssetCode } from "../swap-form/quotes";
+import { refusalText } from "../swap-form/refusal";
 import { ExplorerLink } from "../swap-page/explorer-link";
 import { Texts } from "../texts/texts";
 import { afterBotCheck } from "../turnstile/after-bot-check";
@@ -87,18 +88,16 @@ export class FaucetClaim {
   });
   protected readonly message = computed(() => {
     const texts = this.texts.current();
+    const code = this.refusal()?.code;
 
-    switch (this.refusal()?.code) {
+    switch (code) {
       case "FAUCET_EMPTY":
         return texts.faucet.empty;
       case "BOT_CHECK":
-        return texts.swapOrder.botCheck;
-      case "PROVIDER_DOWN":
-        return texts.swapOrder.providerDown(this.networks[this.asset()].chain);
-      case "RATE_LIMITED":
-        return texts.tooManyAttempts;
       case "NO_ANSWER":
-        return this.server.isStarting() ? "" : texts.serverStarting;
+      case "PROVIDER_DOWN":
+      case "RATE_LIMITED":
+        return refusalText({ code, asset: this.asset() }, texts, this.server.isStarting(), this.asset());
       default:
         return "";
     }
