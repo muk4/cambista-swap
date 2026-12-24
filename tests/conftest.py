@@ -154,3 +154,8 @@ async def database_switch(database_url: str) -> AsyncIterator[TcpSwitch]:
     finally:
         async with asyncio.timeout(5):
             await switch.stop()
+
+
+@pytest.fixture
+def network(stage: Stage) -> InterferingNetwork:
+    return InterferingNetwork(stage.networks["ETH"])
