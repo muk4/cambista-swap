@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from cambista.api.client_address import ClientAddress
 from cambista.api.errors import add_error_handlers
+from cambista.api.faucet import faucet_router
 from cambista.api.health import health_router
 from cambista.api.memory_deposits import memory_deposits_router
 from cambista.api.quote import quote_router
@@ -37,6 +38,7 @@ from cambista.own_log import show_own_log
 from cambista.prices.kraken import KrakenPrices
 from cambista.services.collections import Collections
 from cambista.services.deposits import Deposits
+from cambista.services.faucet import Faucet
 from cambista.services.health import Health, Monitored
 from cambista.services.health_journal import HealthJournal
 from cambista.services.loop_watch import LoopWatch
@@ -181,6 +183,16 @@ def background_loops(database: Database, config: Config, outside: Outside, check
     return loops
 
 
+def network_checks(database: Database, config: Config, outside: Outside, stop_process: Callable[[], None]) -> NetworkChecks:
+    note_silence = Outages(database, outside.clock, config.outage_seconds, config.payment_limits.retry_waits_seconds).note_silence
+
+    return NetworkChecks(outside.networks, config.network_timeout_seconds, config.network_loop_seconds, note_silence, stop_process)
+
+
+def client_addresses(config: Config) -> ClientAddress:
+    return ClientAddress(config.client_address_header, config.request_limit_ipv6_prefix_bits)
+
+
 def add_rate_limit(app: FastAPI, config: Config, clock: Callable[[], datetime], note: Callable[[str], Awaitable[None]]) -> None:
     requests = RequestLimit(
         limit=config.request_limit,
@@ -188,8 +200,7 @@ def add_rate_limit(app: FastAPI, config: Config, clock: Callable[[], datetime], 
         max_addresses=config.request_limit_max_addresses,
         clock=clock,
     )
-    client_address = ClientAddress(config.client_address_header, config.request_limit_ipv6_prefix_bits)
-    app.add_middleware(RateLimitMiddleware, requests=requests, client_address=client_address, note=note)
+    app.add_middleware(RateLimitMiddleware, requests=requests, client_address=client_addresses(config), note=note)
 
 
 def add_guards(app: FastAPI, config: Config, clock: Callable[[], datetime], journal: HealthJournal) -> None:
@@ -199,8 +210,9 @@ def add_guards(app: FastAPI, config: Config, clock: Callable[[], datetime], jour
     add_error_handlers(app, journal.note)
 
 
-def add_swap_routes(app: FastAPI, config: Config, outside: Outside, database: Database, wallets: Wallets) -> None:
+def add_routes(app: FastAPI, config: Config, outside: Outside, database: Database, wallets: Wallets) -> None:
     swaps = Swaps(database, config, wallets, outside.bot_check, outside.clock)
+    app.include_router(wallets_router(WalletStates(database, config, wallets, outside.clock), config.offer))
     app.include_router(quote_router(Quotes(database, config.offer, wallets, outside.clock), config.offer))
     app.include_router(swaps_router(swaps, config.offer, config.contact_email, config.max_request_body_bytes))
 
@@ -216,14 +228,17 @@ def create_app(
 ) -> FastAPI:
     database = Database(config, migrations_directory)
     migrations = Migrations(database, config.migration_retry_seconds, stop_process)
-    note_silence = Outages(database, outside.clock, config.outage_seconds, config.payment_limits.retry_waits_seconds).note_silence
-    checks = NetworkChecks(outside.networks, config.network_timeout_seconds, config.network_loop_seconds, note_silence, stop_process)
+    checks = network_checks(database, config, outside, stop_process)
     journal = HealthJournal(database, config, outside.clock)
     watch = LoopWatch(journal, config.loop_silence_seconds)
-    background = background_loops(database, config, outside, checks, journal)
-    loops = Loops(background, migrations.wait_until_done, config.loop_restart_delay_seconds, watch)
     wallets = Wallets(config, outside.networks, outside.clock)
-    health = Health(database, migrations, config, Monitored(wallets, journal, watch, outside.clock, checks.has_passed))
+    faucet = Faucet(database, config, wallets, outside.bot_check, outside.clock, journal.note)
+    work = [
+        *background_loops(database, config, outside, checks, journal),
+        Loop("faucet claim loop", faucet.forget_old_claims, config.faucet.forget_seconds),
+    ]
+    loops = Loops(work, migrations.wait_until_done, config.loop_restart_delay_seconds, watch)
+    monitored = Monitored(wallets, journal, watch, outside.clock, checks.has_passed)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
@@ -244,9 +259,9 @@ def create_app(
 
     app = FastAPI(title="cambista-swap", lifespan=lifespan)
     add_guards(app, config, outside.clock, journal)
-    app.include_router(health_router(health))
-    app.include_router(wallets_router(WalletStates(database, config, wallets, outside.clock), config.offer))
-    add_swap_routes(app, config, outside, database, wallets)
+    app.include_router(health_router(Health(database, migrations, config, monitored)))
+    add_routes(app, config, outside, database, wallets)
+    app.include_router(faucet_router(faucet, config.offer, client_addresses(config), config.max_request_body_bytes))
 
     return app
 

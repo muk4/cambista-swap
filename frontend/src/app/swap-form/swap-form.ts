@@ -7,6 +7,7 @@ import { switchMap, tap } from "rxjs";
 import { readAmount, shortenAmount, withDots } from "../amount";
 import { offer } from "../api/schema";
 import { config } from "../config";
+import { Faucet } from "../faucet/faucet";
 import { ServerNotice } from "../server-notice/server-notice";
 import { Texts } from "../texts/texts";
 import type { Limits } from "./limits";
@@ -38,9 +39,9 @@ function pairOf(deposit: AssetCode, payout: AssetCode): string {
 
 @Component({
   selector: "app-swap-form",
-  imports: [FormsModule, InputText, ReturnLink, SelectButton, ServerNotice, SwapOrder],
+  imports: [Faucet, FormsModule, InputText, ReturnLink, SelectButton, ServerNotice, SwapOrder],
   templateUrl: "./swap-form.html",
-  styleUrls: ["./fields.css", "./swap-form.css"],
+  styleUrls: ["./fields.css", "./field-box.css", "./swap-form.css"],
 })
 export class SwapForm {
   private readonly quotes = inject(Quotes);

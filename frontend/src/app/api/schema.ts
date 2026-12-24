@@ -101,6 +101,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/faucet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Faucet */
+        get: operations["get_faucet_faucet_get"];
+        put?: never;
+        /** Post Faucet */
+        post: operations["post_faucet_faucet_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -126,7 +144,7 @@ export interface components {
          * ErrorCode
          * @enum {string}
          */
-        ErrorCode: "VALIDATION" | "BOT_CHECK" | "PROVIDER_DOWN" | "NO_LIQUIDITY" | "SWAP_LIMIT" | "NOT_FOUND" | "RATE_LIMITED";
+        ErrorCode: "VALIDATION" | "BOT_CHECK" | "PROVIDER_DOWN" | "NO_LIQUIDITY" | "SWAP_LIMIT" | "NOT_FOUND" | "RATE_LIMITED" | "FAUCET_LIMIT" | "FAUCET_EMPTY";
         /** EventBody */
         EventBody: {
             /** Id */
@@ -147,10 +165,44 @@ export interface components {
          * @enum {string}
          */
         EventType: "swap_created" | "waiting_for_deposit" | "deposit_detected" | "confirmations" | "deposit_confirmed" | "rate_set" | "payout_sent" | "payout_retrying" | "payout_confirmed" | "swap_completed" | "amount_outside_tolerance" | "late_deposit" | "refund_sent" | "refund_confirmed" | "swap_expired" | "error";
+        /** FaucetBody */
+        FaucetBody: {
+            /** Amounts */
+            amounts: {
+                [key: string]: string;
+            };
+        };
+        /** GrantBody */
+        GrantBody: {
+            /**
+             * Asset
+             * @enum {string}
+             */
+            asset: "ETH" | "SOL";
+            /** Amount */
+            amount: string;
+            /** Tx Hash */
+            tx_hash: string | null;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** NewClaimBody */
+        NewClaimBody: {
+            /**
+             * Asset
+             * @enum {string}
+             */
+            asset: "ETH" | "SOL";
+            /** Address */
+            address: string;
+            /**
+             * Turnstile Token
+             * @default
+             */
+            turnstile_token: string;
         };
         /** NewSwapBody */
         NewSwapBody: {
@@ -524,6 +576,86 @@ export interface operations {
             };
             /** @description Unprocessable Content */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_faucet_faucet_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FaucetBody"];
+                };
+            };
+        };
+    };
+    post_faucet_faucet_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewClaimBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GrantBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

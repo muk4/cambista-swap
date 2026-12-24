@@ -11,7 +11,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.anyio
 
-KINDS_OF_A_NEWER_VERSION = ["faucet", "example_deposit"]
+KINDS_OF_A_NEWER_VERSION = ["example_deposit"]
 
 
 async def save_as_a_newer_version(stage: Stage, kind: str, status: str, tx_state: str | None = None) -> None:

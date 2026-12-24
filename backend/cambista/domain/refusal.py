@@ -33,5 +33,13 @@ class SwapLimitError(Exception):
     pass
 
 
+class FaucetLimitError(Exception):
+    pass
+
+
+class FaucetEmptyError(Exception):
+    pass
+
+
 class SwapNotFoundError(Exception):
     pass

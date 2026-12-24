@@ -9,6 +9,8 @@ from pydantic import BaseModel
 from cambista.domain.amounts import plain
 from cambista.domain.refusal import (
     BotCheckError,
+    FaucetEmptyError,
+    FaucetLimitError,
     InvalidInputError,
     NoLiquidityError,
     ProviderDownError,
@@ -28,6 +30,8 @@ class ErrorCode(StrEnum):
     SWAP_LIMIT = "SWAP_LIMIT"
     NOT_FOUND = "NOT_FOUND"
     RATE_LIMITED = "RATE_LIMITED"
+    FAUCET_LIMIT = "FAUCET_LIMIT"
+    FAUCET_EMPTY = "FAUCET_EMPTY"
 
 
 STATUSES = {
@@ -38,6 +42,8 @@ STATUSES = {
     ErrorCode.SWAP_LIMIT: status.HTTP_503_SERVICE_UNAVAILABLE,
     ErrorCode.NOT_FOUND: status.HTTP_404_NOT_FOUND,
     ErrorCode.RATE_LIMITED: status.HTTP_429_TOO_MANY_REQUESTS,
+    ErrorCode.FAUCET_LIMIT: status.HTTP_429_TOO_MANY_REQUESTS,
+    ErrorCode.FAUCET_EMPTY: status.HTTP_503_SERVICE_UNAVAILABLE,
 }
 
 
@@ -78,6 +84,10 @@ def _refusal(error: Exception) -> tuple[ErrorCode, list[str], Mapping[str, str]]
             code = ErrorCode.SWAP_LIMIT
         case SwapNotFoundError():
             code = ErrorCode.NOT_FOUND
+        case FaucetLimitError():
+            code = ErrorCode.FAUCET_LIMIT
+        case FaucetEmptyError():
+            code = ErrorCode.FAUCET_EMPTY
         case _:
             raise error
 
@@ -105,5 +115,7 @@ def add_error_handlers(app: FastAPI, note: Callable[[str, str], Awaitable[None]]
         NoLiquidityError,
         SwapLimitError,
         SwapNotFoundError,
+        FaucetLimitError,
+        FaucetEmptyError,
     ):
         app.add_exception_handler(refusal, refuse)
