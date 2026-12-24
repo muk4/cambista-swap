@@ -1,15 +1,16 @@
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from cambista.db.deposits import read_main_deposit
 from cambista.db.events import add_event, read_events
-from cambista.db.payments import read_payout
+from cambista.db.payments import read_main_payment
 from cambista.db.prices import read_prices
 from cambista.db.swaps import insert_swap, next_deposit_index, read_swap
 from cambista.domain.events import opening_events
 from cambista.domain.fees import RateType
+from cambista.domain.payment import PaymentKind
 from cambista.domain.quote import make_quote
 from cambista.domain.refusal import BotCheckError, InvalidInputError, ProviderDownError, SwapNotFoundError
 from cambista.domain.swap import Swap, SwapStatus, estimated_payout
@@ -37,11 +38,18 @@ class Confirmations:
 
 
 @dataclass(frozen=True)
+class Refund:
+    received_amount: Decimal
+    sent_amount: Decimal | None
+
+
+@dataclass(frozen=True)
 class SwapView:
     swap: Swap
     payout_amount: Decimal
     seconds_left: int
     received_amount: Decimal | None = None
+    refund: Refund | None = None
     confirmations: Confirmations | None = None
 
 
@@ -78,23 +86,32 @@ class Swaps:
     async def read(self, swap_id: str) -> SwapView:
         async with self._database.connection() as connection, connection.transaction(isolation="repeatable_read", readonly=True):
             swap = await self._find(connection, swap_id)
-            payout = await read_payout(connection, swap.id)
-            main_deposit = await read_main_deposit(connection, swap.id) if swap.status is SwapStatus.CONFIRMING else None
+            main_deposit = await read_main_deposit(connection, swap.id)
+            payment = await read_main_payment(connection, swap.id)
             payout_amount = swap.payout_amount
 
             if payout_amount is None:
                 payout_amount = estimated_payout(self._config.offer, await read_prices(connection), swap)
 
-        confirmations = None
+        view = SwapView(swap, payout_amount, swap.seconds_left(self._clock()))
 
-        if payout is not None:
-            confirmations = self._confirmations(payout.confirmations, swap.payout_asset)
-        elif main_deposit is not None:
-            confirmations = self._confirmations(main_deposit.confirmations, swap.deposit_asset)
+        if main_deposit is None or swap.status is SwapStatus.WAITING_DEPOSIT:
+            return view
 
-        received_amount = None if payout is None else payout.received_amount
+        received = main_deposit.deposit.amount
 
-        return SwapView(swap, payout_amount, swap.seconds_left(self._clock()), received_amount, confirmations)
+        if payment is None:
+            confirmations = self._confirmations(main_deposit.state.confirmations, swap.deposit_asset)
+            refund = Refund(received, None) if swap.status is SwapStatus.REFUNDING else None
+
+            return replace(view, refund=refund, confirmations=confirmations)
+
+        if payment.kind is PaymentKind.REFUND:
+            confirmations = self._confirmations(payment.confirmations, swap.deposit_asset)
+
+            return replace(view, refund=Refund(received, payment.sent_amount), confirmations=confirmations)
+
+        return replace(view, received_amount=received, confirmations=self._confirmations(payment.confirmations, swap.payout_asset))
 
     async def events(self, swap_id: str, after: int) -> list[Event]:
         async with self._database.connection() as connection:

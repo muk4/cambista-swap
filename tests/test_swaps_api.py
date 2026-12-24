@@ -57,6 +57,7 @@ async def test_a_new_swap_waits_for_a_deposit_to_its_own_address(database_url: s
     assert body == {
         "id": body["id"],
         "status": "waiting_deposit",
+        "reason": None,
         "deposit_asset": "ETH",
         "payout_asset": "SOL",
         "rate_type": "floating",
@@ -66,6 +67,7 @@ async def test_a_new_swap_waits_for_a_deposit_to_its_own_address(database_url: s
         "deposit_address": "memory-eth-1",
         "payout_address": PAYOUT_SOL,
         "seconds_left": body["seconds_left"],
+        "refund": None,
         "confirmations": None,
     }
     assert 7190 <= body["seconds_left"] <= 7200

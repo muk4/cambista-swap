@@ -25,6 +25,9 @@ OFFER = Offer(
 )
 
 
+MEMORY_NETWORK_FEES = {"ETH": Decimal("0.0001"), "SOL": Decimal("0.00001")}
+
+
 @dataclass(frozen=True)
 class Config:
     database_url: str = field(repr=False)

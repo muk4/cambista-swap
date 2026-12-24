@@ -29,6 +29,7 @@ class EventType(StrEnum):
 class ConfirmedTransfer(StrEnum):
     DEPOSIT = "deposit"
     PAYOUT = "payout"
+    REFUND = "refund"
 
 
 @dataclass(frozen=True)

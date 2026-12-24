@@ -15,7 +15,9 @@ p {
   overflow-wrap: anywhere;
 }
 
-.completed {
+.completed,
+.refunded,
+.failed {
   padding: 1.5rem 1.4375rem;
   border: 1px solid var(--good-edge);
   border-radius: 0.5rem;
@@ -25,4 +27,27 @@ p {
 .completed h1,
 .completed p {
   color: var(--good-ink);
+}
+
+.refunded {
+  border-color: var(--caution-edge);
+  background: var(--caution-surface);
+}
+
+.refunded h1 {
+  color: var(--caution-ink);
+}
+
+.refunded p {
+  color: var(--caution);
+}
+
+.failed {
+  border-color: var(--bad-edge);
+  background: var(--bad-surface);
+}
+
+.failed h1,
+.failed p {
+  color: var(--bad-ink);
 }
