@@ -7,6 +7,7 @@ from cambista.chains.base import AmountBelowFeeError, ProviderUnavailableError, 
 from cambista.db.chain_state import lock_chain_state
 from cambista.db.events import add_event
 from cambista.db.payments import (
+    UnsavableTxError,
     forget_refusals,
     insert_tx,
     lock_payment,
@@ -46,6 +47,7 @@ PAYING_STATUS = {PaymentKind.PAYOUT: SwapStatus.PAYING_OUT, PaymentKind.REFUND: 
 SENT_EVENT = {PaymentKind.PAYOUT: EventType.PAYOUT_SENT, PaymentKind.REFUND: EventType.REFUND_SENT}
 CONFIRMED_TRANSFER = {PaymentKind.PAYOUT: ConfirmedTransfer.PAYOUT, PaymentKind.REFUND: ConfirmedTransfer.REFUND}
 COMPLETION = {PaymentKind.PAYOUT: complete_swap, PaymentKind.REFUND: complete_refund}
+NO_ANSWER = (ProviderUnavailableError, TimeoutError, ConnectionError)
 UNSENT_STATUSES = {PaymentStatus.QUEUED, PaymentStatus.RETRY_WAIT}
 
 
@@ -172,9 +174,16 @@ class Payments:
                 await self._leave_broken(payment, error)
                 continue
 
+            try:
+                is_saved = await self._save_the_only_tx(payment, tx, ledger.last_tx_ids.get(payment.from_index))
+            except UnsavableTxError:
+                logger.exception("The transaction of the %s payment %s cannot be saved, so it is not sent", self._context.asset, payment.id)
+                await self._count_failed_signing(payment)
+                continue
+
             busy.add(payment.from_index)
 
-            if await self._save_the_only_tx(payment, tx, ledger.last_tx_ids.get(payment.from_index)):
+            if is_saved:
                 await self._broadcast(tx)
 
     async def _is_network_up(self) -> bool:
@@ -196,8 +205,8 @@ class Payments:
             await self._count_failed_signing(payment)
 
     async def _leave_broken(self, payment: Payment, error: Exception) -> None:
-        if isinstance(error, ProviderUnavailableError):
-            logger.warning("The %s payment %s was not signed and will be tried again: %s", self._context.asset, payment.id, error)
+        if isinstance(error, NO_ANSWER):
+            logger.warning("The %s payment %s was not signed and will be tried again: %r", self._context.asset, payment.id, error)
         else:
             logger.error("The %s payment %s was not signed", self._context.asset, payment.id, exc_info=error)
             await self._count_failed_signing(payment)
@@ -217,7 +226,7 @@ class Payments:
                 next_attempt_at = self._context.clock() + timedelta(seconds=waits[payment.attempts])
                 await save_retry(connection, payment.id, payment.attempts + 1, next_attempt_at)
             else:
-                await self._give_up(connection, payment, swap, "it could not be signed")
+                await self._give_up(connection, payment, swap, "no transaction could be made for it")
 
     async def _give_up(self, connection: PoolConnectionProxy, payment: Payment, swap: Swap, reason: str) -> None:
         logger.error("The %s payment %s failed because %s, so nothing more is sent for it", self._context.asset, payment.id, reason)

@@ -2,6 +2,8 @@ import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+import asyncpg
+
 from cambista.chains.base import SignedTx, TxKind
 from cambista.domain.confirm_window import ConfirmWindow
 from cambista.domain.payment import Payment, PaymentKind, PaymentStatus
@@ -27,6 +29,11 @@ TXS = f"""
     WHERE payments.asset = $1 AND payments.status = $2
 """  # noqa: S608 - fixed parts of the query
 OPEN_KINDS = [TxKind.UNKNOWN, TxKind.PENDING]
+REFUSED_VALUES = (asyncpg.DataError, asyncpg.IntegrityConstraintViolationError, asyncpg.ProgramLimitExceededError, TypeError, ValueError)
+
+
+class UnsavableTxError(Exception):
+    pass
 
 
 @dataclass(frozen=True)
@@ -155,17 +162,20 @@ async def read_tx_confirmations(connection: PoolConnectionProxy, payment_id: int
 
 
 async def insert_tx(connection: PoolConnectionProxy, payment_id: int, tx: SignedTx) -> None:
-    await connection.execute(
-        """
-        INSERT INTO payment_txs (payment_id, tx_hash, raw_tx, chain_data, amount, state, confirmations) VALUES ($1, $2, $3, $4, $5, $6, 0)
-        """,
-        payment_id,
-        tx.tx_hash,
-        tx.raw_tx,
-        json.dumps(dict(tx.chain_data)),
-        tx.amount,
-        TxKind.UNKNOWN,
-    )
+    try:
+        await connection.execute(
+            """
+            INSERT INTO payment_txs (payment_id, tx_hash, raw_tx, chain_data, amount, state, confirmations) VALUES ($1, $2, $3, $4, $5, $6, 0)
+            """,
+            payment_id,
+            tx.tx_hash,
+            tx.raw_tx,
+            json.dumps(dict(tx.chain_data)),
+            tx.amount,
+            TxKind.UNKNOWN,
+        )
+    except REFUSED_VALUES as error:
+        raise UnsavableTxError from error
 
 
 async def save_payment_status(connection: PoolConnectionProxy, payment_id: int, status: PaymentStatus) -> None:

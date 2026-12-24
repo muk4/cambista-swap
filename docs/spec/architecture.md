@@ -91,8 +91,8 @@ TxState(kind, confirmations)
 - `balance` counts only transactions with all the required confirmations, so it changes at the same moment as `tx_state` becomes `confirmed`. The shared adapter tests check this.
 - `find_deposits` returns only transfers executed without an error, because a failed transfer is also in a block.
 - `sign` asks the network whether the transfer will go through, and calculates the fee itself. For a refund and for collecting funds it subtracts the fee from the amount, for a payout it does not. It sets the fee 2-3 times higher than the market fee.
-- `broadcast` only sends. Only `tx_state` tells whether a transaction went through. The adapter counts confirmations in its own way: ETH and BTC in blocks, Solana gives 0, and 1 once the level is `finalized`. The rest of the system and the frontend see only x of N.
-- Errors: `ProviderDown` (the provider does not respond), `Rejected` (no funds or the network refused), `AmountBelowFee`.
+- `broadcast` only sends. Only `tx_state` tells whether a transaction went through. When the network already has the transaction, waiting or in a block, `broadcast` returns normally, and the shared adapter tests check this. An answer that can also mean that it already went through, such as "already known", "nonce too low" or "already processed", is not a refusal either. The adapter counts confirmations in its own way: ETH and BTC in blocks, Solana gives 0, and 1 once the level is `finalized`. The rest of the system and the frontend see only x of N.
+- Errors: `ProviderDown` (the provider does not respond), `Rejected` (only a real refusal: no funds, or the network does not accept the transaction), `AmountBelowFee`.
 
 | Difference | Ethereum | Solana | Bitcoin (stage 2) |
 |---|---|---|---|
@@ -179,13 +179,14 @@ Rules that must not be broken:
 - **One at a time.** The next payment from the same address starts when nothing from the previous one is waiting to get into a block. The nonce is always the next free one according to the network. A stuck ETH or BTC transaction holds back the next ones. As long as the transaction of a `failed` payment is waiting to get into a block, `GET /health` returns `QUEUE_STUCK` with the network. The owner replaces it with the local `tools/unstick` script, which saves nothing to the database.
 - **One payment, one transaction.** We never sign a second one, so the same payment will not go out twice.
 - **Before signing**, `sign` checks that the transfer will go through. When it will not, nothing is created, and the payment waits until `next_attempt_at`: 1, 10 and 60 minutes. Then `failed`.
-- **After signing** we send the same transaction on every loop pass until it is `confirmed`. `reverted`, `dead`, `Rejected` or an hour without confirmation (`confirm_deadline`) give `failed`. An "already known" kind of response is checked with `tx_state`, it is not a failure.
+- **After signing** we send the same transaction on every loop pass until it is `confirmed`. `reverted`, `dead`, `Rejected` or an hour without confirmation (`confirm_deadline`) give `failed`. An "already known" kind of response is not `Rejected`: the network has the transaction, and `tx_state` tells the rest.
 - **After a `failed` payment** the system sends nothing for it (FR-29). Before a manual payout the owner checks in the explorer that the transaction did not go through.
 - **Fund collection** takes the whole balance of the address of a `completed` swap, once `watch_until` has passed and no deposit is waiting for confirmation or refund. It skips addresses where a refund failed.
 
 How the system tells a failure from a delay:
 
-- `ProviderDown` never uses up an attempt. Any other unexpected error from `sign` does, but only when `check_testnet` answers right after it. When it does not, the network is down and the pass ends.
+- `ProviderDown` never uses up an attempt, and neither does a call that ran out of time or lost its connection, because we cannot tell whose fault it is. Such a payment is tried again on every pass, after which the others go on. Any other unexpected error from `sign` uses up an attempt, but only when `check_testnet` answers right after it. When it does not, the network is down and the pass ends.
+- A signed transaction whose values the database refuses to save is never sent and uses up an attempt. A database that fails for another reason uses up none.
 - A transaction that is in a block gets a new hour from every answer that says so, because it only waits for confirmations.
 - `Rejected` gives `failed` when the network has refused the transaction on 120 passes, about 10 minutes, and all that time does not know it. A node that lags behind also refuses and does not know a transaction that went through. One accepted send starts the count again, and a transaction that was ever in a block is not counted.
 - The transaction of a `failed` payment is still asked about, but not sent. When it goes through after all, `payment_txs.state` says `confirmed` and an error is logged, while the payment and the swap stay `failed`.

@@ -1,5 +1,6 @@
+import asyncio
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, override
 
 from interfering_network import InterferingNetwork
@@ -44,6 +45,8 @@ class BreakingNetwork(InterferingNetwork):
     def __init__(self, network: ChainAdapter) -> None:
         super().__init__(network)
         self.broken: dict[str, Exception] = {}
+        self.silent_about: set[str] = set()
+        self.misread: dict[str, dict[str, object]] = {}
         self.sent: list[str] = []
 
     @override
@@ -54,7 +57,10 @@ class BreakingNetwork(InterferingNetwork):
         if transfer.to_address in self.broken:
             raise self.broken[transfer.to_address]
 
-        return await self._network.sign(transfer)
+        if transfer.to_address in self.silent_about:
+            await asyncio.Event().wait()
+
+        return replace(await self._network.sign(transfer), **self.misread.get(transfer.to_address, {}))
 
     @override
     async def broadcast(self, tx: SignedTx) -> None:
@@ -66,6 +72,7 @@ class BreakingNetwork(InterferingNetwork):
 
     def come_back(self) -> None:
         self.before.clear()
+        self.broken.clear()
 
 
 def failing(error: Exception) -> Interference:
