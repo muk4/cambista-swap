@@ -9,6 +9,7 @@ from cambista.db.swaps import lock_swap
 from cambista.domain.collection import CollectionTries
 
 if TYPE_CHECKING:
+    from decimal import Decimal
     from uuid import UUID
 
     from asyncpg.pool import PoolConnectionProxy
@@ -41,8 +42,6 @@ class Collections:
             self._unanswered.append(collectable.swap_id)
             raise
 
-        amount = collectable.amount(balance)
-
         async with self._context.database.connection() as connection, connection.transaction():
             await lock_chain_state(connection, self._context.asset)
             await lock_swap(connection, collectable.swap_id)
@@ -50,26 +49,32 @@ class Collections:
             if await self._next(connection) != collectable:
                 return
 
-            payment_id = None
-
-            if amount is None:
-                logger.warning("%s holds %s %s, so nothing is collected from it", collectable.address, balance, self._context.asset)
-            else:
-                to_address = self._context.network.payout_address()
-                payment_id = await insert_collection(connection, collectable.swap_id, self._context.asset, to_address, amount)
-
-                if (more := amount - collectable.settled) > 0:
-                    logger.warning("%s holds %s %s more than the main deposit, all collected", collectable.address, more, self._context.asset)
-
-                if (left := balance - amount) > 0:
-                    logger.warning(
-                        "%s holds %s %s beside the main deposit, not collected because a deposit of its swap was lost and may come back",
-                        collectable.address,
-                        left,
-                        self._context.asset,
-                    )
-
+            payment_id = await self._queue(connection, collectable, balance)
             await note_collection(connection, collectable.swap_id, payment_id, self._context.clock())
+
+    async def _queue(self, connection: PoolConnectionProxy, collectable: Collectable, balance: Decimal) -> int | None:
+        amount = collectable.amount(balance)
+
+        if amount is None:
+            logger.warning("%s holds %s %s, so nothing is collected from it", collectable.address, balance, self._context.asset)
+
+            return None
+
+        to_address = self._context.network.payout_address()
+        payment_id = await insert_collection(connection, collectable.swap_id, self._context.asset, to_address, amount)
+
+        if (more := amount - collectable.settled) > 0:
+            logger.warning("%s holds %s %s more than the main deposit, all collected", collectable.address, more, self._context.asset)
+
+        if (left := balance - amount) > 0:
+            logger.warning(
+                "%s holds %s %s beside the main deposit, not collected because a deposit of its swap was lost and may come back",
+                collectable.address,
+                left,
+                self._context.asset,
+            )
+
+        return payment_id
 
     async def _next(self, connection: PoolConnectionProxy) -> Collectable | None:
         now = self._context.clock()
