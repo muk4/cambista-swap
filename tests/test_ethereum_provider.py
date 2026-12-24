@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.anyio
 
 AMOUNT = Decimal("0.01")
+SLOT_SECONDS = 12
 NEWEST_BLOCK_SECONDS = ETHEREUM.newest_block_seconds
 UNLISTED = Failure(-32000, "the gas pump is empty")
 NEW_ADDRESS = "0x52908400098527886E0F7030069857D2E4169EE7"
@@ -247,9 +248,17 @@ async def test_a_node_that_stands_still_ends_no_read_also_after_a_restart(provid
 
 
 async def test_skipped_slots_do_not_hold_a_read_open(provider: ScriptedProvider, network: EthereumNetwork) -> None:
-    provider.answers["eth_getBlockByNumber"] = block(NEWEST_BLOCK_SECONDS - 60)
+    provider.answers["eth_getBlockByNumber"] = block(8 * SLOT_SECONDS)
 
     assert (await network.find_deposits([SOMEBODY], None)).is_complete
+
+
+async def test_a_newest_block_of_unknown_age_ends_no_read_until_the_next_one(provider: ScriptedProvider, network: EthereumNetwork) -> None:
+    waiting = await network.find_deposits([SOMEBODY], "100:0x1")
+    assert not waiting.is_complete
+
+    provider.answers["eth_blockNumber"] = "0x65"
+    assert (await network.find_deposits([SOMEBODY], waiting.cursor)).is_complete
 
 
 async def test_a_read_that_runs_out_of_time_keeps_the_blocks_it_has(provider: ScriptedProvider) -> None:
