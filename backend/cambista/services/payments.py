@@ -16,8 +16,8 @@ from cambista.db.payments import (
     read_last_txs,
     read_ledger,
     read_tx_confirmations,
+    save_answered_state,
     save_confirm_window,
-    save_given_up_state,
     save_payment_status,
     save_retry,
     save_tx_state,
@@ -128,7 +128,7 @@ class Payments:
 
     async def _record(self, payment: Payment, state: TxState, asked_at: datetime, *, was_refused: bool) -> bool:
         async with self._context.database.connection() as connection, connection.transaction():
-            swap = await lock_swap(connection, payment.swap_id)
+            swap = await self._lock_swap_of(connection, payment)
 
             if (await lock_payment(connection, payment.id)).status is not PaymentStatus.SENT:
                 return False
@@ -138,16 +138,17 @@ class Payments:
             await save_tx_state(connection, payment.id, TxState(state.kind, counted))
 
             if state.kind is TxKind.CONFIRMED:
+                await save_answered_state(connection, payment.id, TxState(state.kind, counted), self._context.clock())
                 await save_payment_status(connection, payment.id, PaymentStatus.CONFIRMED)
 
-                if not payment.is_collection:
+                if swap and not payment.is_collection:
                     completion = COMPLETION[payment.kind] if payment.is_main else confirm_further_refund
                     await save_step(connection, completion(self._context.offer, swap), self._context.clock())
 
                 return False
 
             if state.kind in OPEN_KINDS:
-                if counted > known and not payment.is_collection:
+                if swap and counted > known and not payment.is_collection:
                     await add_event(connection, swap.id, self._confirmations(payment, counted), self._context.clock())
 
                 is_refused = was_refused and state.kind is TxKind.UNKNOWN and counted == 0
@@ -180,7 +181,7 @@ class Payments:
         state = await self._context.answer(self._context.network.tx_state(sent.tx))
 
         async with self._context.database.connection() as connection, connection.transaction():
-            await save_given_up_state(connection, sent.payment.id, state, self._context.clock())
+            await save_answered_state(connection, sent.payment.id, state, self._context.clock())
 
         if state.kind is TxKind.CONFIRMED:
             logger.error("The %s payment %s went through after it was given up, do not pay it again", self._context.asset, sent.payment.id)
@@ -251,9 +252,9 @@ class Payments:
         waits = self._limits.retry_waits_seconds
 
         async with self._context.database.connection() as connection, connection.transaction():
-            swap = await self._lock_unsent(connection, payment)
+            is_unsent, swap = await self._lock_unsent(connection, payment)
 
-            if swap is None:
+            if not is_unsent:
                 return
 
             await self._note_retry(connection, payment)
@@ -264,33 +265,33 @@ class Payments:
             else:
                 await self._give_up(connection, payment, swap, "no transaction could be made for it")
 
-    async def _give_up(self, connection: PoolConnectionProxy, payment: Payment, swap: Swap, reason: str) -> None:
+    async def _give_up(self, connection: PoolConnectionProxy, payment: Payment, swap: Swap | None, reason: str) -> None:
         logger.error("The %s payment %s failed because %s, so nothing more is sent for it", self._context.asset, payment.id, reason)
         await save_payment_status(connection, payment.id, PaymentStatus.FAILED)
 
-        if not payment.is_collection:
+        if swap and not payment.is_collection:
             step = fail_payment(swap, CONFIRMED_TRANSFER[payment.kind]) if payment.is_main else give_up_further_refund(swap)
             await save_step(connection, step, self._context.clock())
 
     async def _note_retry(self, connection: PoolConnectionProxy, payment: Payment) -> None:
-        if payment.attempts > 0 and not payment.is_collection:
+        if payment.swap_id and payment.attempts > 0 and not payment.is_collection:
             event = retry_event(CONFIRMED_TRANSFER[payment.kind], payment.attempts, len(self._limits.retry_waits_seconds))
             await add_event(connection, payment.swap_id, event, self._context.clock())
 
     async def _save_the_only_tx(self, payment: Payment, tx: SignedTx, last_tx: LastTx | None) -> bool:
         async with self._context.database.connection() as connection, connection.transaction():
             await lock_chain_state(connection, self._context.asset)
-            swap = await self._lock_unsent(connection, payment)
+            is_unsent, swap = await self._lock_unsent(connection, payment)
             last_txs = await read_last_txs(connection, self._context.asset)
 
-            if swap is None or last_txs.get(payment.from_index) != last_tx:
+            if not is_unsent or last_txs.get(payment.from_index) != last_tx:
                 return False
 
             await insert_tx(connection, payment.id, tx)
             await self._note_retry(connection, payment)
             await save_payment_status(connection, payment.id, PaymentStatus.SENT)
 
-            if not payment.is_collection:
+            if swap and not payment.is_collection:
                 for event in (NewEvent(SENT_EVENT[payment.kind]), self._confirmations(payment, 0)):
                     await add_event(connection, swap.id, event, self._context.clock())
 
@@ -298,24 +299,27 @@ class Payments:
 
     async def _give_up_below_fee(self, payment: Payment) -> None:
         async with self._context.database.connection() as connection, connection.transaction():
-            swap = await self._lock_unsent(connection, payment)
+            is_unsent, swap = await self._lock_unsent(connection, payment)
 
-            if swap is not None:
+            if is_unsent and swap:
                 await self._note_retry(connection, payment)
                 await save_payment_status(connection, payment.id, PaymentStatus.FAILED)
                 step = fail_refund_below_fee(swap) if payment.is_main else leave_further_deposit(swap)
                 await save_step(connection, step, self._context.clock())
 
-    async def _lock_unsent(self, connection: PoolConnectionProxy, payment: Payment) -> Swap | None:
-        swap = await lock_swap(connection, payment.swap_id)
+    async def _lock_swap_of(self, connection: PoolConnectionProxy, payment: Payment) -> Swap | None:
+        return None if payment.swap_id is None else await lock_swap(connection, payment.swap_id)
+
+    async def _lock_unsent(self, connection: PoolConnectionProxy, payment: Payment) -> tuple[bool, Swap | None]:
+        swap = await self._lock_swap_of(connection, payment)
         progress = await lock_payment(connection, payment.id)
         is_unsent = progress.status in UNSENT_STATUSES and progress.attempts == payment.attempts
         has_tx = await read_tx_confirmations(connection, payment.id) is not None
 
-        if payment.is_collection and not await is_nothing_owed(connection, swap.id, self._context.clock(), self._further_deposits):
-            return None
+        if swap and payment.is_collection and not await is_nothing_owed(connection, swap.id, self._context.clock(), self._further_deposits):
+            return False, swap
 
-        return swap if payment.is_due(swap.status) and is_unsent and not has_tx else None
+        return payment.is_due(swap and swap.status) and is_unsent and not has_tx, swap
 
     async def _broadcast(self, tx: SignedTx) -> bool:
         try:

@@ -6,6 +6,8 @@ from cambista.domain.funds import Commitments
 from cambista.domain.payment import PaymentKind, PaymentStatus
 from cambista.domain.swap import ACTIVE_STATUSES, SwapReason, SwapStatus
 
+UNSENT_AND_SENT = (PaymentStatus.QUEUED, PaymentStatus.RETRY_WAIT, PaymentStatus.SENT)
+
 if TYPE_CHECKING:
     from datetime import datetime
 
@@ -44,11 +46,23 @@ async def read_commitments(connection: PoolConnectionProxy, payout_asset: str, d
                 OR (swaps.status = $3 AND (swaps.created_at >= $4 OR swaps.id IN (SELECT swap_id FROM settling)))
                 OR given_up.swap_id IS NOT NULL
             )
+        ),
+        faucet AS (
+            SELECT payments.amount AS payout,
+                payments.status = ANY($14) OR coalesce(payments.status = $11 AND payment_txs.state = ANY($12), false) AS is_reserved,
+                coalesce(payment_txs.state = $9 AND payment_txs.answered_at >= $6, false) AS is_settling
+            FROM payments LEFT JOIN payment_txs ON payment_txs.payment_id = payments.id
+            WHERE payments.asset = $1 AND payments.kind = $13
+        ),
+        owed AS (
+            SELECT payout, is_reserved, is_settling, created_at >= $4 AS is_today FROM payouts
+            UNION ALL
+            SELECT payout, is_reserved, is_settling, false FROM faucet
         )
         SELECT coalesce(sum(payout) FILTER (WHERE is_reserved), 0) AS reserved,
             coalesce(sum(payout) FILTER (WHERE is_settling), 0) AS settling,
-            coalesce(sum(payout) FILTER (WHERE created_at >= $4), 0) AS today
-        FROM payouts
+            coalesce(sum(payout) FILTER (WHERE is_today), 0) AS today
+        FROM owed
         """,
         payout_asset,
         ACTIVE_STATUSES,
@@ -62,6 +76,8 @@ async def read_commitments(connection: PoolConnectionProxy, payout_asset: str, d
         PaymentKind.PAYOUT,
         PaymentStatus.FAILED,
         OPEN_KINDS,
+        PaymentKind.FAUCET,
+        UNSENT_AND_SENT,
     )
 
     return Commitments(records[0]["reserved"], records[0]["settling"], records[0]["today"])

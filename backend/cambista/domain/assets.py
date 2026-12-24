@@ -9,3 +9,7 @@ class Asset:
     network: str
     confirmations: int
     explorer: str
+    ignores_address_case: bool = False
+
+    def same_address(self, address: str) -> str:
+        return address.lower() if self.ignores_address_case else address

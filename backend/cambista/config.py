@@ -6,6 +6,7 @@ from cambista.domain.amounts import AmountFormat
 from cambista.domain.assets import Asset
 from cambista.domain.collection import CollectionLimits
 from cambista.domain.deposit_limits import DepositLimits
+from cambista.domain.faucet import FaucetLimits
 from cambista.domain.fees import RateType
 from cambista.domain.offer import Offer
 from cambista.domain.payment_limits import PaymentLimits
@@ -19,7 +20,7 @@ MEMORY_WALLET_FUNDS = Decimal(100)
 
 OFFER = Offer(
     assets=(
-        Asset("ETH", 18, "Ethereum", "Ethereum Sepolia", 6, "https://sepolia.etherscan.io/{path}"),
+        Asset("ETH", 18, "Ethereum", "Ethereum Sepolia", 6, "https://sepolia.etherscan.io/{path}", ignores_address_case=True),
         Asset("SOL", 9, "Solana", "Solana devnet", 1, "https://explorer.solana.com/{path}?cluster=devnet"),
     ),
     fees={RateType.FLOATING: Decimal("0.03"), RateType.FIXED: Decimal("0.04")},
@@ -46,6 +47,8 @@ DEPOSIT_LIMITS = DepositLimits(
 PAYMENT_LIMITS = PaymentLimits(retry_waits_seconds=(60, 600, 3600), confirm_seconds=3600, counted_silence_seconds=60, refusals=120)
 
 COLLECTION_LIMITS = CollectionLimits(tries=3, retry_seconds=86400, given_up_check_seconds=600)
+
+FAUCET_LIMITS = FaucetLimits(usd=Decimal(10), claim_window_seconds=86400, answer_wait_seconds=10, check_seconds=0.5, forget_seconds=600)
 
 
 @dataclass(frozen=True)
@@ -115,6 +118,7 @@ class Config:
     deposit_limits: DepositLimits = DEPOSIT_LIMITS
     payment_limits: PaymentLimits = PAYMENT_LIMITS
     collection_limits: CollectionLimits = COLLECTION_LIMITS
+    faucet: FaucetLimits = FAUCET_LIMITS
     price_url: str = "https://api.kraken.com"
     price_refresh_seconds: float = 60
     price_timeout_seconds: float = 10
