@@ -8,13 +8,13 @@ import asyncpg
 import pytest
 from collecting import end_the_watch
 from database_session import session
-from failing_payments import HOUR, MINUTE, OTHER_ETH
+from failing_payments import HOUR, MINUTE, OTHER_ETH, BreakingNetwork, let_time_pass, wait_out
 from interfering_network import CRASH_POINTS, InterferingNetwork, crash, meeting, provider_down, signing_together
 from serving import eventually, health, outside_world
 from swapping import GOOD_TOKEN, PAYOUT_SOL, SOL_TO_ETH, refusal, swapping, told
 from test_unstick import local, unstuck
 
-from cambista.chains.base import TEST_WALLET_INDEX, RejectedError, Transfer, TxKind, TxState
+from cambista.chains.base import TEST_WALLET_INDEX, ProviderUnavailableError, RejectedError, Transfer, TxKind, TxState
 from cambista.config import EXAMPLE_LIMITS, OFFER, Config
 
 if TYPE_CHECKING:
@@ -36,6 +36,8 @@ MOST_PASSES = 40
 USED_UP = refusal(429, "EXAMPLE_LIMIT")
 KINDS = "SELECT kind FROM payments ORDER BY id"
 EXAMPLE_STATUSES = "SELECT status FROM payments WHERE kind = 'example_deposit' ORDER BY id"
+EXAMPLE_TRIES = "SELECT status || ' ' || attempts FROM payments WHERE kind = 'example_deposit' ORDER BY id"
+NO_ANSWER = [ProviderUnavailableError("no answer"), TimeoutError(), ConnectionError("refused")]
 EXAMPLES = "SELECT id FROM swaps WHERE is_example"
 SENT_EXAMPLES = "SELECT tx_hash FROM payment_txs JOIN payments ON payments.id = payment_id WHERE kind = 'example_deposit'"
 REVERSED = replace(EXAMPLE_LIMITS, deposit_asset="SOL", payout_asset="ETH")
@@ -766,3 +768,65 @@ async def test_an_example_reserves_nothing_in_the_wallet_of_the_deposit(stage: S
         stage.clock.advance(60)
 
         assert (await demo.client.get("/quote", params=params)).json()["maximum"] == quoted["maximum"]
+
+
+@pytest.mark.parametrize("error", NO_ANSWER, ids=repr)
+async def test_a_deposit_that_gets_no_answer_uses_up_its_attempts_and_holds_back_no_other_example(stage: Stage, error: Exception) -> None:
+    eth = stage.networks["ETH"]
+    network = BreakingNetwork(eth)
+
+    async with examples(stage) as demo, stage.copy(ETH=network) as copy:
+        first, second = await demo.create(), await demo.create()
+        network.broken[first["deposit_address"]] = error
+        await copy.pay_out("ETH")
+        await copy.pay_out("ETH")
+
+        assert await stage.column(EXAMPLE_TRIES) == ["retry_wait 1", "sent 0"]
+
+        eth.mine(6)
+        await let_time_pass(stage, copy, 2 * HOUR)
+
+    assert await stage.column(EXAMPLE_TRIES) == ["failed 3", "confirmed 0"]
+    assert (await stage.status(first), await stage.status(second)) == ("failed", "waiting_deposit")
+    assert amounts(eth.received(second["deposit_address"])) == [str(AMOUNT)]
+    assert eth.received(first["deposit_address"]) == {}
+
+
+async def test_an_outage_uses_up_no_attempts_of_an_example_deposit(stage: Stage) -> None:
+    network = BreakingNetwork(stage.networks["ETH"])
+
+    async with examples(stage) as demo, stage.copy(ETH=network) as copy:
+        swap = await demo.create()
+        network.go_down()
+        await let_time_pass(stage, copy, 5 * HOUR, step=5 * MINUTE)
+
+        assert await stage.column(EXAMPLE_TRIES) == ["queued 0"]
+        assert await stage.status(swap) == "waiting_deposit"
+
+        network.come_back()
+        await copy.pay_out("ETH")
+
+    assert amounts(stage.networks["ETH"].received(swap["deposit_address"])) == [str(AMOUNT)]
+
+
+async def test_a_last_try_without_an_answer_does_not_fail_a_deposit_that_another_copy_sent(stage: Stage) -> None:
+    refusing, slow = BreakingNetwork(stage.networks["ETH"]), InterferingNetwork(stage.networks["ETH"])
+
+    async with examples(stage) as demo, stage.copy(ETH=refusing) as other, stage.copy(ETH=slow) as copy:
+        swap = await demo.create()
+        refusing.broken[swap["deposit_address"]] = RejectedError("the node refuses the transaction")
+        await wait_out(stage, other, MINUTE, 10 * MINUTE)
+        stage.clock.advance(HOUR)
+        refusing.broken.clear()
+
+        async def send_elsewhere_and_lose_the_answer() -> None:
+            await other.pay_out("ETH")
+            await provider_down()
+
+        slow.before["sign"] = send_elsewhere_and_lose_the_answer
+        await copy.pay_out("ETH")
+
+    assert slow.calls == ["sign", "check_testnet"]
+    assert await stage.column(EXAMPLE_TRIES) == ["sent 3"]
+    assert await stage.status(swap) == "waiting_deposit"
+    assert len(await stage.tx_hashes()) == 1
