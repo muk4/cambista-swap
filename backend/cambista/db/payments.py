@@ -80,6 +80,12 @@ class Progress:
 
 
 @dataclass(frozen=True)
+class Signing:
+    status: PaymentStatus
+    tx_hash: str | None
+
+
+@dataclass(frozen=True)
 class MainPayment:
     kind: PaymentKind
     sent_amount: Decimal | None
@@ -98,6 +104,10 @@ def _payment(record: Record) -> Payment:
         attempts=record["attempts"],
         is_main=record["is_main"],
     )
+
+
+def _swap_status(record: Record) -> SwapStatus | None:
+    return None if record["swap_status"] is None else SwapStatus(record["swap_status"])
 
 
 def _sent_payment(record: Record) -> SentPayment:
@@ -122,6 +132,20 @@ async def insert_refund(connection: PoolConnectionProxy, swap: Swap, deposit_id:
 
 async def insert_collection(connection: PoolConnectionProxy, swap_id: UUID, asset: str, to_address: str, amount: Decimal) -> int:
     return await _queue_payment(connection, PaymentKind.SWEEP, swap_id, None, asset, to_address, amount)
+
+
+async def insert_faucet_payment(connection: PoolConnectionProxy, asset: str, to_address: str, amount: Decimal) -> int:
+    return await _queue_payment(connection, PaymentKind.FAUCET, None, None, asset, to_address, amount)
+
+
+async def read_signing(connection: PoolConnectionProxy, payment_id: int) -> Signing:
+    query = """
+        SELECT payments.status, payment_txs.tx_hash FROM payments LEFT JOIN payment_txs ON payment_txs.payment_id = payments.id
+        WHERE payments.id = $1
+    """
+    records = await connection.fetch(query, payment_id)
+
+    return Signing(PaymentStatus(records[0]["status"]), records[0]["tx_hash"])
 
 
 async def read_last_txs(connection: PoolConnectionProxy, asset: str, from_indexes: Collection[int | None]) -> dict[int | None, LastTx]:
@@ -181,7 +205,7 @@ async def read_ledger(connection: PoolConnectionProxy, asset: str, now: datetime
         limits.watch_margin,
         list(PaymentKind),
     )
-    ready = [payment for record in records if (payment := _payment(record)).is_due(SwapStatus(record["swap_status"]))]
+    ready = [payment for record in records if (payment := _payment(record)).is_due(_swap_status(record))]
 
     return Ledger(
         sent=list(map(_sent_payment, sent)),
@@ -290,7 +314,7 @@ async def save_tx_state(connection: PoolConnectionProxy, payment_id: int, state:
     )
 
 
-async def save_given_up_state(connection: PoolConnectionProxy, payment_id: int, state: TxState, answered_at: datetime) -> None:
+async def save_answered_state(connection: PoolConnectionProxy, payment_id: int, state: TxState, answered_at: datetime) -> None:
     await save_tx_state(connection, payment_id, state)
     await connection.execute("UPDATE payment_txs SET answered_at = $2 WHERE payment_id = $1", payment_id, answered_at)
 

@@ -101,6 +101,14 @@ def test_a_stop_fits_in_the_time_render_gives_it() -> None:
     assert requests + loops_and_migrations_and_pool < SECONDS_BEFORE_RENDER_KILLS
 
 
+def test_a_claim_stops_waiting_for_its_transaction_before_a_stopping_copy_drops_the_request() -> None:
+    flags = start_flags()
+    requests = int(flags[flags.index("--timeout-graceful-shutdown") + 1])
+    config = Config(database_url="")
+
+    assert config.faucet.answer_wait_seconds + config.database_connect_timeout_seconds <= requests
+
+
 async def test_a_forwarded_address_does_not_escape_the_limit_with_the_settings_of_render(database_url: str, tmp_path: Path) -> None:
     async with on_render(database_url, tmp_path) as client:
         answers = [await client.get("/nothing", headers={"X-Forwarded-For": f"198.51.100.{number}"}) for number in range(121)]

@@ -156,6 +156,7 @@ The values are in configuration, not in code.
 | `POST /swaps/example` | example swap |
 | `GET /swaps/{guid}` | swap state |
 | `GET /swaps/{guid}/events?after={id}` | new events |
+| `GET /faucet` | how much of each coin the faucet gives |
 | `POST /faucet` | test coins |
 | `GET /wallets` | balances and addresses of the service wallets and test wallets |
 | `GET /health` | state of the database, wallets and errors from the last hour, for UptimeRobot |

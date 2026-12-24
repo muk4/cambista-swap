@@ -13,6 +13,7 @@ class PaymentKind(StrEnum):
     PAYOUT = "payout"
     REFUND = "refund"
     SWEEP = "sweep"
+    FAUCET = "faucet"
 
 
 class PaymentStatus(StrEnum):
@@ -30,7 +31,7 @@ PAYING_STATUS = {PaymentKind.PAYOUT: SwapStatus.PAYING_OUT, PaymentKind.REFUND: 
 class Payment:
     id: int
     kind: PaymentKind
-    swap_id: UUID
+    swap_id: UUID | None
     from_index: int | None
     to_address: str
     amount: Decimal
@@ -41,5 +42,8 @@ class Payment:
     def is_collection(self) -> bool:
         return self.kind is PaymentKind.SWEEP
 
-    def is_due(self, status: SwapStatus) -> bool:
+    def is_due(self, status: SwapStatus | None) -> bool:
+        if self.kind is PaymentKind.FAUCET:
+            return True
+
         return status is PAYING_STATUS[self.kind] if self.is_main or self.is_collection else status in FURTHER_REFUND_STATUSES
