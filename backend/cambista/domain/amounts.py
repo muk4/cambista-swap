@@ -30,3 +30,19 @@ def plain(amount: Decimal) -> str:
     text = format(amount, "f")
 
     return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+def to_smallest_units(amount: Decimal, decimals: int) -> int:
+    with localcontext(EXACT):
+        units = amount.scaleb(decimals)
+
+    if units != units.to_integral_value():
+        message = f"{amount} has more than {decimals} decimal places"
+        raise ValueError(message)
+
+    return int(units)
+
+
+def from_smallest_units(units: int, decimals: int) -> Decimal:
+    with localcontext(EXACT):
+        return Decimal(units).scaleb(-decimals)

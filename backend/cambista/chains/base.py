@@ -1,10 +1,13 @@
+import asyncio
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping
+    from collections.abc import Awaitable, Callable, Collection, Mapping
     from decimal import Decimal
+
+    from cambista.seed_keys import SeedKeys
 
 type Cursor = str
 
@@ -28,6 +31,13 @@ class Deposit:
     address: str
     tx_hash: str
     amount: Decimal
+
+
+@dataclass(frozen=True)
+class Reading:
+    deposits: list[Deposit]
+    cursor: Cursor
+    is_complete: bool
 
 
 @dataclass(frozen=True)
@@ -60,6 +70,31 @@ class RejectedError(Exception):
 
 class AmountBelowFeeError(Exception):
     pass
+
+
+async def answer_within[Answer](seconds: float, call: Awaitable[Answer]) -> Answer:
+    try:
+        async with asyncio.timeout(seconds):
+            return await call
+    except TimeoutError:
+        message = f"The provider did not answer in {seconds} seconds"
+        raise ProviderUnavailableError(message) from None
+
+
+class OwnAddresses[OwnKeys: SeedKeys]:
+    def __init__(self, payout_keys: OwnKeys, deposit_keys: OwnKeys, address_check: Callable[[str], bool]) -> None:
+        self._payout_keys = payout_keys
+        self._deposit_keys = deposit_keys
+        self._address_check = address_check
+
+    def is_valid_address(self, address: str) -> bool:
+        return self._address_check(address)
+
+    def deposit_address(self, index: int) -> str:
+        return self._deposit_keys.address(index)
+
+    def payout_address(self) -> str:
+        return self._payout_keys.address(0)
 
 
 class ChainAdapter(Protocol):

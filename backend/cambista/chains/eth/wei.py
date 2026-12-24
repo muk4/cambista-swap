@@ -1,21 +1,16 @@
-from decimal import Decimal, localcontext
+from typing import TYPE_CHECKING
 
-from cambista.domain.amounts import EXACT
+from cambista.domain.amounts import from_smallest_units, to_smallest_units
+
+if TYPE_CHECKING:
+    from decimal import Decimal
 
 WEI_DECIMALS = 18
 
 
 def to_wei(amount: Decimal) -> int:
-    with localcontext(EXACT):
-        wei = amount.scaleb(WEI_DECIMALS)
-
-    if wei != wei.to_integral_value():
-        message = f"{amount} ETH is not a whole number of wei"
-        raise ValueError(message)
-
-    return int(wei)
+    return to_smallest_units(amount, WEI_DECIMALS)
 
 
 def from_wei(wei: int) -> Decimal:
-    with localcontext(EXACT):
-        return Decimal(wei).scaleb(-WEI_DECIMALS)
+    return from_smallest_units(wei, WEI_DECIMALS)

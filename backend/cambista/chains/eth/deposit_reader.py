@@ -2,7 +2,7 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from cambista.chains.base import Deposit, ProviderUnavailableError
+from cambista.chains.base import Deposit, ProviderUnavailableError, Reading
 from cambista.chains.eth.wei import from_wei
 
 if TYPE_CHECKING:
@@ -15,13 +15,6 @@ if TYPE_CHECKING:
 
 SUCCESS = "0x1"
 UNKNOWN_HASH = ""
-
-
-@dataclass(frozen=True)
-class Reading:
-    deposits: list[Deposit]
-    cursor: Cursor
-    is_complete: bool
 
 
 @dataclass
