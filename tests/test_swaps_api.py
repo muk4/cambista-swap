@@ -71,6 +71,7 @@ async def test_a_new_swap_waits_for_a_deposit_to_its_own_address(database_url: s
         "refund": None,
         "confirmations": None,
         "contact_email": None,
+        "payment_tx_hash": None,
     }
     assert 7190 <= body["seconds_left"] <= 7200
     assert read.status_code == 200

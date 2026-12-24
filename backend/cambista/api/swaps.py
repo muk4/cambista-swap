@@ -71,6 +71,7 @@ def swaps_router(swaps: Swaps, offer: Offer, contact_email: str, max_body_bytes:
         refund: RefundBody | None
         confirmations: ConfirmationsBody | None
         contact_email: str | None
+        payment_tx_hash: str | None
 
     def body(view: SwapView) -> SwapBody:
         swap = view.swap
@@ -96,6 +97,7 @@ def swaps_router(swaps: Swaps, offer: Offer, contact_email: str, max_body_bytes:
             else RefundBody(received_amount=plain(refund.received_amount), sent_amount=plain_or_none(refund.sent_amount)),
             confirmations=None if confirmations is None else ConfirmationsBody(count=confirmations.count, required=confirmations.required),
             contact_email=contact_email or None if swap.status is SwapStatus.FAILED else None,
+            payment_tx_hash=view.payment_tx_hash,
         )
 
     @router.post(

@@ -92,6 +92,12 @@ class Stage:
 
         return [format(amount.normalize(), "f") for amount in self.networks[swap["deposit_asset"]].received(refund_address).values()]
 
+    async def queue_and_sign(self, copy: Copy, swap: Mapping[str, str], amount: str | None = None) -> None:
+        self.deposit(swap, amount)
+        self.networks[swap["deposit_asset"]].mine(6)
+        await copy.find_deposits(swap["deposit_asset"])
+        await copy.pay_out(swap["payout_asset"] if amount is None else swap["deposit_asset"])
+
     async def queue_payout(self, copy: Copy, **changes: str) -> dict[str, str]:
         return await self._queue_payment(copy, None, changes)
 

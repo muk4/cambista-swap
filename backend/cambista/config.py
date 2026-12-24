@@ -16,7 +16,10 @@ RENDER_CLIENT_ADDRESS_HEADER = "CF-Connecting-IP"
 MEMORY_WALLET_FUNDS = Decimal(100)
 
 OFFER = Offer(
-    assets=(Asset("ETH", 18, "Ethereum", "Ethereum Sepolia", 6), Asset("SOL", 9, "Solana", "Solana devnet", 1)),
+    assets=(
+        Asset("ETH", 18, "Ethereum", "Ethereum Sepolia", 6, "https://sepolia.etherscan.io/{path}"),
+        Asset("SOL", 9, "Solana", "Solana devnet", 1, "https://explorer.solana.com/{path}?cluster=devnet"),
+    ),
     fees={RateType.FLOATING: Decimal("0.03"), RateType.FIXED: Decimal("0.04")},
     minimum_usd=Decimal(2),
     maximum_usd=Decimal(50),

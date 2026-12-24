@@ -87,3 +87,11 @@ def test_there_are_2_hours_to_deposit_within_2_percent() -> None:
     config = load_config({"DATABASE_URL": DATABASE_URL})
 
     assert (config.deposit_window_seconds, config.offer.deposit_tolerance) == (7200, Decimal("0.02"))
+
+
+@pytest.mark.parametrize(
+    ("asset", "transaction_page"),
+    [("ETH", "https://sepolia.etherscan.io/tx/abc"), ("SOL", "https://explorer.solana.com/tx/abc?cluster=devnet")],
+)
+def test_every_explorer_shows_the_test_network(asset: str, transaction_page: str) -> None:
+    assert OFFER.asset(asset).explorer.format(path="tx/abc") == transaction_page
