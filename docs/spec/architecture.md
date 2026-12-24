@@ -183,6 +183,8 @@ Rules that must not be broken:
 - **Before signing**, `sign` checks that the transfer will go through. When it will not, nothing is created, and the payment waits until `next_attempt_at`: 1, 10 and 60 minutes. Then `failed`.
 - **After signing** we send the same transaction on every loop pass until it is `confirmed`. `reverted`, `dead`, `Rejected` or an hour without confirmation (`confirm_deadline`) give `failed`. An "already known" kind of response is checked with `tx_state`, it is not a failure.
 - **After a `failed` payment** the system sends nothing for it (FR-29). Before a manual payout the owner checks in the explorer that the transaction did not go through.
+- **After `failed`** a swap sends nothing more, further deposits included. Where this meets FR-26, which returns every further deposit, FR-29 wins: the money stays on the deposit address.
+- **Further refunds wait** while the swap is `refunding`, and go out once its own refund is confirmed. They never change the status.
 - **Fund collection** takes the whole balance of the address of a `completed` swap, once `watch_until` has passed and no deposit is waiting for confirmation or refund. It skips addresses where a refund failed.
 
 ### Deadlines and outages
