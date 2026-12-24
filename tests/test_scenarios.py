@@ -4,6 +4,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import pytest
+from collecting import WATCH
 from failing_payments import HOUR, MINUTE, OTHER_ETH
 from interfering_network import Crash, InterferingNetwork, crash, signing_together
 from local_solana import LocalSolana
@@ -363,3 +364,30 @@ async def test_a_vanished_deposit_that_nothing_replaces_fails_the_swap_after_24_
 
     assert await stage.column("SELECT id FROM payments") == []
     assert way.deposits(stage).held(swap["deposit_address"]) == Decimal(swap["deposit_amount"])
+
+
+@both_ways
+async def test_a_deposit_just_before_the_end_of_watching_goes_back_and_the_rest_is_collected_once(stage: Stage, way: Way) -> None:
+    network = way.deposits(stage)
+
+    async with stage.copy() as copy:
+        swap = await send_payout(stage, copy, way)
+        await finish(stage, copy, swap, "completed")
+        await copy.find_deposits(way.deposit)
+        stage.clock.advance(WATCH - 1)
+        stage.deposit(swap, way.wrong_amount)
+        network.mine()
+        stage.clock.advance(2)
+        await finish(stage, copy, swap, "completed", payments=3)
+        stage.clock.advance(WATCH)
+
+        for _ in range(3):
+            await copy.work()
+            network.mine()
+
+    [returned] = await amounts(stage, way.deposit, way.form["refund_address"])
+    [collected] = await amounts(stage, way.deposit, network.payout_address())
+    assert 0 < returned < Decimal(way.wrong_amount)
+    assert 0 < collected < Decimal(swap["deposit_amount"])
+    assert network.held(swap["deposit_address"]) == 0
+    assert await stage.column("SELECT kind || ' ' || status FROM payments ORDER BY id") == ["payout confirmed", "refund confirmed", "sweep confirmed"]

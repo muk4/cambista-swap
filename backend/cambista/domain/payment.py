@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 class PaymentKind(StrEnum):
     PAYOUT = "payout"
     REFUND = "refund"
+    SWEEP = "sweep"
 
 
 class PaymentStatus(StrEnum):
@@ -22,7 +23,7 @@ class PaymentStatus(StrEnum):
     FAILED = "failed"
 
 
-PAYING_STATUS = {PaymentKind.PAYOUT: SwapStatus.PAYING_OUT, PaymentKind.REFUND: SwapStatus.REFUNDING}
+PAYING_STATUS = {PaymentKind.PAYOUT: SwapStatus.PAYING_OUT, PaymentKind.REFUND: SwapStatus.REFUNDING, PaymentKind.SWEEP: SwapStatus.COMPLETED}
 
 
 @dataclass(frozen=True)
@@ -36,5 +37,9 @@ class Payment:
     attempts: int
     is_main: bool
 
+    @property
+    def is_collection(self) -> bool:
+        return self.kind is PaymentKind.SWEEP
+
     def is_due(self, status: SwapStatus) -> bool:
-        return status is PAYING_STATUS[self.kind] if self.is_main else status in FURTHER_REFUND_STATUSES
+        return status is PAYING_STATUS[self.kind] if self.is_main or self.is_collection else status in FURTHER_REFUND_STATUSES

@@ -1,10 +1,11 @@
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 import asyncpg
 
 from cambista.chains.base import OPEN_KINDS, SignedTx, TxKind
+from cambista.db.collections import owes_nothing
 from cambista.db.deposits import returned_deposits
 from cambista.domain.confirm_window import ConfirmWindow
 from cambista.domain.payment import Payment, PaymentKind, PaymentStatus
@@ -24,10 +25,12 @@ if TYPE_CHECKING:
 
 
 PAYMENTS = "payments LEFT JOIN swaps ON swaps.id = payments.swap_id LEFT JOIN deposits ON deposits.id = payments.deposit_id"
-FROM_INDEX = "CASE WHEN payments.kind = 'refund' THEN swaps.deposit_index END AS from_index"
-COLUMNS = f"payments.id, payments.kind, payments.swap_id, {FROM_INDEX}, payments.to_address, payments.amount, payments.attempts, deposits.is_main"
+FROM_INDEX = "CASE WHEN payments.kind IN ('refund', 'sweep') THEN swaps.deposit_index END AS from_index"
+IS_MAIN = "coalesce(deposits.is_main, false) AS is_main"
+COLUMNS = f"payments.id, payments.kind, payments.swap_id, {FROM_INDEX}, payments.to_address, payments.amount, payments.attempts, {IS_MAIN}"
 TXS = f"""
-    SELECT {COLUMNS}, payment_txs.tx_hash, payment_txs.raw_tx, payment_txs.chain_data, payment_txs.amount AS tx_amount, payment_txs.refusals
+    SELECT {COLUMNS}, payment_txs.tx_hash, payment_txs.raw_tx, payment_txs.chain_data, payment_txs.amount AS tx_amount,
+        payment_txs.refusals, payment_txs.answered_at
     FROM {PAYMENTS} JOIN payment_txs ON payment_txs.payment_id = payments.id
     WHERE payments.asset = $1 AND payments.status = $2
 """  # noqa: S608 - fixed parts of the query
@@ -43,6 +46,7 @@ class SentPayment:
     payment: Payment
     tx: SignedTx
     refusals: int
+    answered_at: datetime | None
 
 
 @dataclass(frozen=True)
@@ -57,6 +61,14 @@ class Ledger:
     given_up: list[SentPayment]
     ready: list[Payment]
     last_txs: dict[int | None, LastTx]
+
+    def part(self, *, collections: bool) -> Ledger:
+        return replace(
+            self,
+            sent=[sent for sent in self.sent if sent.payment.is_collection is collections],
+            given_up=[sent for sent in self.given_up if sent.payment.is_collection is collections],
+            ready=[payment for payment in self.ready if payment.is_collection is collections],
+        )
 
 
 @dataclass(frozen=True)
@@ -89,13 +101,13 @@ def _payment(record: Record) -> Payment:
 def _sent_payment(record: Record) -> SentPayment:
     tx = SignedTx(record["tx_hash"], record["raw_tx"], json.loads(record["chain_data"]), record["tx_amount"])
 
-    return SentPayment(_payment(record), tx, record["refusals"])
+    return SentPayment(_payment(record), tx, record["refusals"], record["answered_at"])
 
 
-async def _queue_payment(connection: PoolConnectionProxy, *values: object) -> None:
-    query = "INSERT INTO payments (kind, swap_id, deposit_id, asset, to_address, amount, status) VALUES ($1, $2, $3, $4, $5, $6, $7)"
+async def _queue_payment(connection: PoolConnectionProxy, *values: object) -> int:
+    query = "INSERT INTO payments (kind, swap_id, deposit_id, asset, to_address, amount, status) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id"
 
-    await connection.execute(query, *values, PaymentStatus.QUEUED)
+    return await connection.fetchval(query, *values, PaymentStatus.QUEUED)
 
 
 async def insert_payout(connection: PoolConnectionProxy, swap: Swap, deposit_id: int) -> None:
@@ -104,6 +116,10 @@ async def insert_payout(connection: PoolConnectionProxy, swap: Swap, deposit_id:
 
 async def insert_refund(connection: PoolConnectionProxy, swap: Swap, deposit_id: int, received: Decimal) -> None:
     await _queue_payment(connection, PaymentKind.REFUND, swap.id, deposit_id, swap.deposit_asset, swap.refund_address, received)
+
+
+async def insert_collection(connection: PoolConnectionProxy, swap_id: UUID, asset: str, to_address: str, amount: Decimal) -> int:
+    return await _queue_payment(connection, PaymentKind.SWEEP, swap_id, None, asset, to_address, amount)
 
 
 async def read_last_txs(connection: PoolConnectionProxy, asset: str) -> dict[int | None, LastTx]:
@@ -148,9 +164,10 @@ async def read_ledger(connection: PoolConnectionProxy, asset: str, now: datetime
         WITH ready AS (
             SELECT {COLUMNS}, payments.deposit_id, swaps.status AS swap_status FROM {PAYMENTS}
             WHERE payments.asset = $1 AND (payments.status = $2 OR (payments.status = $3 AND payments.next_attempt_at <= $4))
+                AND (payments.kind <> 'sweep' OR ({owes_nothing("$4", "$5")}))
         )
-        SELECT * FROM ready WHERE is_main OR deposit_id IN ({returned_deposits("SELECT swap_id FROM ready", "$5")})
-        ORDER BY is_main DESC, id
+        SELECT * FROM ready WHERE deposit_id IS NULL OR is_main OR deposit_id IN ({returned_deposits("SELECT swap_id FROM ready", "$5")})
+        ORDER BY kind = 'sweep', deposit_id IS NULL, is_main DESC, id
         """,  # noqa: S608 - fixed parts of the query
         asset,
         PaymentStatus.QUEUED,

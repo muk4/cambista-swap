@@ -33,6 +33,7 @@ from cambista.config import ETHEREUM, MEMORY_NETWORK_FEES, MEMORY_WALLET_FUNDS, 
 from cambista.db.database import MIGRATIONS_DIRECTORY, Database
 from cambista.own_log import show_own_log
 from cambista.prices.kraken import KrakenPrices
+from cambista.services.collections import Collections
 from cambista.services.deposits import Deposits
 from cambista.services.health import Health
 from cambista.services.migrations import Migrations
@@ -125,13 +126,21 @@ def outside_networks(config: Config) -> dict[str, ChainAdapter]:
     return {"ETH": ethereum_network(config), "SOL": solana_network(config)} if config.alchemy_api_key else {}
 
 
+async def run_in_turn(*works: Callable[[], Awaitable[None]]) -> None:
+    for work in works:
+        await work()
+
+
 def network_work(database: Database, config: Config, outside: Outside) -> dict[str, Callable[[], Awaitable[None]]]:
     work: dict[str, Callable[[], Awaitable[None]]] = {}
 
     for asset, network in outside.networks.items():
         context = NetworkContext(asset, network, config.network_timeout_seconds, database, config.offer, outside.clock)
-        work[f"{asset} deposit loop"] = Deposits(context, timedelta(seconds=config.watch_window_seconds), config.deposit_limits).run_once
-        work[f"{asset} payment loop"] = Payments(context, config.payment_limits, config.deposit_limits.further_deposits).run_once
+        further_deposits = config.deposit_limits.further_deposits
+        deposits = Deposits(context, timedelta(seconds=config.watch_window_seconds), config.deposit_limits)
+        collections = Collections(context, config.collection_limits, further_deposits)
+        work[f"{asset} deposit loop"] = partial(run_in_turn, deposits.run_once, collections.run_once)
+        work[f"{asset} payment loop"] = Payments(context, config.payment_limits, config.collection_limits, further_deposits).run_once
 
     return work
 

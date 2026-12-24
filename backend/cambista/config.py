@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 from cambista.domain.amounts import AmountFormat
 from cambista.domain.assets import Asset
+from cambista.domain.collection import CollectionLimits
 from cambista.domain.deposit_limits import DepositLimits
 from cambista.domain.fees import RateType
 from cambista.domain.offer import Offer
@@ -43,6 +44,8 @@ DEPOSIT_LIMITS = DepositLimits(
 )
 
 PAYMENT_LIMITS = PaymentLimits(retry_waits_seconds=(60, 600, 3600), confirm_seconds=3600, counted_silence_seconds=60, refusals=120)
+
+COLLECTION_LIMITS = CollectionLimits(tries=3, retry_seconds=86400, given_up_check_seconds=600)
 
 
 @dataclass(frozen=True)
@@ -110,6 +113,7 @@ class Config:
     offer: Offer = OFFER
     deposit_limits: DepositLimits = DEPOSIT_LIMITS
     payment_limits: PaymentLimits = PAYMENT_LIMITS
+    collection_limits: CollectionLimits = COLLECTION_LIMITS
     price_url: str = "https://api.kraken.com"
     price_refresh_seconds: float = 60
     price_timeout_seconds: float = 10

@@ -20,6 +20,7 @@ from cambista.prices.memory import MemoryPrices
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 
+    from asyncpg.pool import PoolConnectionProxy
     from controlled_network import ControlledNetwork
     from httpx import AsyncClient
 
@@ -66,6 +67,11 @@ class Stage:
             yield Copy(network_work(database, settings, outside))
         finally:
             await database.close()
+
+    @asynccontextmanager
+    async def pooled_session(self) -> AsyncGenerator[PoolConnectionProxy]:
+        async with asyncpg.create_pool(self.database_url, min_size=1, max_size=1) as pool, pool.acquire() as connection:
+            yield connection
 
     async def create(self, **changes: str) -> dict[str, str]:
         return (await create(self.client, **changes)).json()

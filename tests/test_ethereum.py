@@ -4,6 +4,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import pytest
+from collecting import COLLECTIONS, DAY, collected, collection_sent
 from eth_account import Account
 from eth_account.typed_transactions.typed_transaction import TypedTransaction
 from hexbytes import HexBytes
@@ -508,3 +509,19 @@ async def test_another_chain_is_a_wrong_network(network: LocalEthereum) -> None:
         await mainnet.check_testnet()
 
     await mainnet.close()
+
+
+async def test_a_collection_that_leaves_a_part_of_the_fee_behind_is_not_repeated(stage: Stage, network: LocalEthereum) -> None:
+    network.provider.extra_gas = PLAIN_TRANSFER_GAS * 3 // 200
+
+    async with stage.copy() as copy:
+        swap, _ = await collection_sent(stage, copy)
+        await stage.finish(copy)
+        left = network.held(swap["deposit_address"])
+        assert 0 < left < network.fee
+
+        stage.clock.advance(3 * DAY)
+        await stage.finish(copy)
+
+    assert (await stage.column(COLLECTIONS), len(collected(stage))) == (["confirmed"], 1)
+    assert network.held(swap["deposit_address"]) == left
