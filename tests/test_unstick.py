@@ -46,13 +46,6 @@ async def unstuck(network: LocalEthereum, transaction: str, deposit_index: int |
     return await EthereumReplacement(network.provider, keys, SETTINGS).send(transaction, deposit_index or 0)
 
 
-async def send(network: LocalEthereum, transfer: Transfer) -> SignedTx:
-    tx = await network.sign(transfer)
-    await network.broadcast(tx)
-
-    return tx
-
-
 @pytest.mark.local_only
 async def test_the_owner_replaces_a_stuck_payout_and_the_queue_moves_on(stage: Stage) -> None:
     network = local(stage.networks)
@@ -98,7 +91,7 @@ async def test_the_raw_transaction_is_enough_when_the_network_forgot_it(network:
 @pytest.mark.local_only
 @pytest.mark.parametrize(("market", "raised"), [(1, Decimal("1.25")), (3, Decimal(3))])
 async def test_the_new_fee_beats_both_the_old_one_and_the_market(network: LocalEthereum, market: int, raised: Decimal) -> None:
-    tx = await send(network, Transfer(None, SOMEBODY, AMOUNT))
+    tx = await network.send(Transfer(None, SOMEBODY, AMOUNT))
     network.fee = network.fee * market
     sent = await unstuck(network, tx.tx_hash)
 
@@ -115,7 +108,7 @@ async def test_a_stuck_refund_says_how_much_its_address_needs(network: LocalEthe
     address = network.deposit_address(3)
     network.pay(address, AMOUNT)
     network.mine()
-    tx = await send(network, Transfer(3, SOMEBODY, AMOUNT))
+    tx = await network.send(Transfer(3, SOMEBODY, AMOUNT))
 
     with pytest.raises(RejectedError, match=f"{address} needs 0.00002"):
         await unstuck(network, tx.tx_hash, 3)
@@ -129,7 +122,7 @@ async def test_a_stuck_refund_says_how_much_its_address_needs(network: LocalEthe
 
 @pytest.mark.local_only
 async def test_nothing_is_sent_for_a_transaction_in_a_block_or_from_another_address(network: LocalEthereum) -> None:
-    tx = await send(network, Transfer(None, SOMEBODY, AMOUNT))
+    tx = await network.send(Transfer(None, SOMEBODY, AMOUNT))
 
     with pytest.raises(RejectedError, match="this seed gives"):
         await unstuck(network, tx.tx_hash, 0)

@@ -42,11 +42,11 @@ def content(tx: SignedTx) -> dict[str, int]:
     return TypedTransaction.from_bytes(HexBytes(tx.raw_tx)).as_dict()
 
 
-async def send(network: LocalEthereum, transfer: Transfer) -> SignedTx:
-    tx = await network.sign(transfer)
-    await network.broadcast(tx)
+async def read_ten_blocks(network: LocalEthereum) -> tuple[str, Cursor]:
+    address = network.deposit_address(1)
+    network.mine(10)
 
-    return tx
+    return address, (await network.find_deposits([address], None))[1]
 
 
 def reader(network: LocalEthereum, call_seconds: float = SETTINGS.call_seconds) -> DepositReader:
@@ -72,7 +72,7 @@ async def read_all(reader: DepositReader, addresses: list[str], cursor: Cursor |
 async def test_a_payout_costs_two_and_a_half_times_the_market_fee_on_top_of_its_amount(network: LocalEthereum) -> None:
     before, fee = network.funds, network.fee
     market_price = int(network.anvil.ask("eth_gasPrice"), 16)
-    tx = await send(network, Transfer(None, SOMEBODY, AMOUNT))
+    tx = await network.send(Transfer(None, SOMEBODY, AMOUNT))
     network.mine()
 
     assert content(tx)["maxFeePerGas"] == content(tx)["maxPriorityFeePerGas"] == int(market_price * Decimal("2.5"))
@@ -81,7 +81,7 @@ async def test_a_payout_costs_two_and_a_half_times_the_market_fee_on_top_of_its_
 
 
 async def test_a_payout_to_a_new_empty_address_arrives(network: LocalEthereum) -> None:
-    tx = await send(network, Transfer(None, NEW_ADDRESS, AMOUNT))
+    tx = await network.send(Transfer(None, NEW_ADDRESS, AMOUNT))
     network.mine(6)
 
     assert content(tx)["gas"] == NEW_ACCOUNT_GAS
@@ -163,9 +163,7 @@ async def test_a_long_read_continues_where_it_ran_out_of_time_and_loses_nothing(
 
 
 async def test_a_deposit_moved_by_a_reorganisation_is_found_again(network: LocalEthereum) -> None:
-    address = network.deposit_address(1)
-    network.mine(10)
-    _, cursor = await network.find_deposits([address], None)
+    address, cursor = await read_ten_blocks(network)
     lost = network.pay(address, AMOUNT)
     network.mine(5)
     found, cursor = await network.find_deposits([address], cursor)
@@ -185,9 +183,7 @@ async def test_a_deposit_moved_by_a_reorganisation_is_found_again(network: Local
 
 
 async def test_a_node_that_is_behind_takes_no_deposit_away(network: LocalEthereum) -> None:
-    address = network.deposit_address(1)
-    network.mine(10)
-    _, cursor = await network.find_deposits([address], None)
+    address, cursor = await read_ten_blocks(network)
     network.fall_behind()
     tx_hash = network.pay(address, AMOUNT)
     network.mine()
@@ -216,14 +212,14 @@ async def test_a_transaction_is_dead_only_when_another_one_with_its_nonce_has_6_
     assert (await network.tx_state(other)).kind is TxKind.CONFIRMED
 
     for _ in range(4):
-        await send(network, Transfer(None, SOMEBODY, AMOUNT))
+        await network.send(Transfer(None, SOMEBODY, AMOUNT))
         network.mine(9)
 
     assert await network.tx_state(ours) == TxState(TxKind.DEAD)
 
 
 async def test_a_transaction_of_ours_that_the_node_forgot_is_not_dead(network: LocalEthereum) -> None:
-    tx = await send(network, Transfer(None, SOMEBODY, AMOUNT))
+    tx = await network.send(Transfer(None, SOMEBODY, AMOUNT))
     network.mine(10)
     network.provider.forgotten.add(tx.tx_hash)
 
@@ -245,7 +241,7 @@ async def test_a_transaction_that_failed_in_a_block_is_reverted_only_after_6_con
 
 async def test_a_reorganisation_takes_confirmations_away(network: LocalEthereum) -> None:
     network.mine(10)
-    tx = await send(network, Transfer(None, SOMEBODY, AMOUNT))
+    tx = await network.send(Transfer(None, SOMEBODY, AMOUNT))
     network.mine(3)
     network.anvil.ask("anvil_reorg", 3, [])
     network.anvil.ask("anvil_dropAllTransactions")
@@ -258,7 +254,7 @@ async def test_a_reorganisation_takes_confirmations_away(network: LocalEthereum)
 
 
 async def test_sending_again_is_no_refusal_while_the_transaction_waits_and_after_it_went_through(network: LocalEthereum) -> None:
-    tx = await send(network, Transfer(None, SOMEBODY, AMOUNT))
+    tx = await network.send(Transfer(None, SOMEBODY, AMOUNT))
     await network.broadcast(tx)
     network.mine()
     await network.broadcast(tx)
@@ -275,7 +271,7 @@ async def test_the_network_refuses_a_transaction_whose_nonce_or_money_is_gone(ne
         await network.broadcast(without_money)
 
     network.funds = funds
-    await send(network, Transfer(None, NEW_ADDRESS, AMOUNT))
+    await network.send(Transfer(None, NEW_ADDRESS, AMOUNT))
     network.mine()
 
     with pytest.raises(RejectedError, match="nonce too low"):
@@ -283,7 +279,7 @@ async def test_the_network_refuses_a_transaction_whose_nonce_or_money_is_gone(ne
 
 
 async def test_nothing_is_signed_with_a_nonce_that_the_last_transaction_used(network: LocalEthereum) -> None:
-    first = await send(network, Transfer(None, SOMEBODY, AMOUNT))
+    first = await network.send(Transfer(None, SOMEBODY, AMOUNT))
     network.fall_behind()
     network.mine()
 
@@ -296,8 +292,8 @@ async def test_nothing_is_signed_with_a_nonce_that_the_last_transaction_used(net
 
 
 async def test_a_transaction_the_owner_sent_from_the_wallet_keeps_its_nonce(network: LocalEthereum) -> None:
-    await send(network, Transfer(None, NEW_ADDRESS, AMOUNT))
-    tx = await send(network, Transfer(None, SOMEBODY, AMOUNT))
+    await network.send(Transfer(None, NEW_ADDRESS, AMOUNT))
+    tx = await network.send(Transfer(None, SOMEBODY, AMOUNT))
     network.mine(6)
 
     assert content(tx)["nonce"] == 1

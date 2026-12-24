@@ -33,7 +33,7 @@ async def running(database_url: str, networks: Mapping[str, ChainAdapter], confi
 
 
 def calls_of_the_loops(network: InterferingNetwork) -> list[str]:
-    return [call for call in network.calls if call != "balance"]
+    return [call for call in network.calls if call not in {"check_testnet", "balance"}]
 
 
 async def is_completed(client: AsyncClient, swap: Mapping[str, str]) -> bool:

@@ -56,7 +56,7 @@ Quality is guarded by Biome (frontend) and by Ruff, Pyright and import-linter (b
 - `domain` imports nothing from the rest of the project. It is pure functions, so its tests take seconds.
 - `services` uses `domain`, `db`, `prices` and the network interface. The names ETH, SOL and BTC do not appear there in any condition. The network interface is in `chains/base.py`, and the price interface in `prices/base.py`. Import-linter forbids `services` from importing specific networks and Kraken.
 - `api` and `workers` only call `services`. They do not change statuses themselves.
-- Only `main.py` knows which networks are turned on. Stage 2 is a new file in `chains/` and an entry in the configuration.
+- Only `main.py` knows which networks are turned on. Ethereum is on when `ALCHEMY_API_KEY`, `PAYOUT_SEED` and `DEPOSIT_SEED` are all set, and with only some of them the application does not start. Stage 2 is a new file in `chains/` and an entry in the configuration.
 
 ### Network interface
 
@@ -76,7 +76,7 @@ class ChainAdapter(Protocol):
     async def tx_state(self, tx: SignedTx) -> TxState: ...
 
 Deposit(address, tx_hash, amount)
-Transfer(from_index, to_address, amount, deposit)      # from_index None = payout wallet
+Transfer(from_index, to_address, amount, deposit, after)  # from_index None = payout wallet, after = chain_data of the last transaction from it
 SignedTx(tx_hash, raw_tx, chain_data, amount)
 TxState(kind, confirmations)
 
@@ -90,7 +90,7 @@ TxState(kind, confirmations)
 
 - `balance` counts only transactions with all the required confirmations, so it changes at the same moment as `tx_state` becomes `confirmed`. The shared adapter tests check this.
 - `find_deposits` returns only transfers executed without an error, because a failed transfer is also in a block.
-- `sign` asks the network whether the transfer will go through, and calculates the fee itself. For a refund and for collecting funds it subtracts the fee from the amount, for a payout it does not. It sets the fee 2-3 times higher than the market fee.
+- `sign` asks the network whether the transfer will go through, and calculates the fee itself. For a refund and for collecting funds it subtracts the fee from the amount, for a payout it does not. It sets the fee 2-3 times higher than the market fee. For Ethereum the whole fee is charged, so a refund leaves nothing on the address, and the gas comes from the network, because a transfer to a new address takes more of it.
 - `broadcast` only sends. Only `tx_state` tells whether a transaction went through. The adapter counts confirmations in its own way: ETH and BTC in blocks, Solana gives 0, and 1 once the level is `finalized`. The rest of the system and the frontend see only x of N.
 - Errors: `ProviderDown` (the provider does not respond), `Rejected` (no funds or the network refused), `AmountBelowFee`.
 
@@ -176,7 +176,7 @@ A payout, a refund, the faucet, an example deposit and a collection of funds all
 
 Rules that must not be broken:
 
-- **One at a time.** The next payment from the same address starts when nothing from the previous one is waiting to get into a block. The nonce is always the next free one according to the network. A stuck ETH or BTC transaction holds back the next ones. As long as the transaction of a `failed` payment is waiting to get into a block, `GET /health` returns `QUEUE_STUCK` with the network. The owner replaces it with the local `tools/unstick` script, which saves nothing to the database.
+- **One at a time.** The next payment from the same address starts when nothing from the previous one is waiting to get into a block. The nonce is always the next free one according to the network, and when the node that answers does not know yet that the last transaction used its nonce, nothing is signed. A stuck ETH or BTC transaction holds back the next ones. As long as the transaction of a `failed` payment is waiting to get into a block, `GET /health` returns `QUEUE_STUCK` with the network. The owner replaces it with the local `tools/unstick` script, which saves nothing to the database.
 - **One payment, one transaction.** We never sign a second one, so the same payment will not go out twice.
 - **Before signing**, `sign` checks that the transfer will go through. When it will not, nothing is created, and the payment waits until `next_attempt_at`: 1, 10 and 60 minutes. Then `failed`.
 - **After signing** we send the same transaction on every loop pass until it is `confirmed`. `reverted`, `dead`, `Rejected` or an hour without confirmation (`confirm_deadline`) give `failed`. An "already known" kind of response is checked with `tx_state`, it is not a failure.
@@ -194,7 +194,7 @@ How the system tells a failure from a delay:
 
 - We check deadlines only at the end of a read that reached the last block, and compare them with the time that read started. After a break we first catch up on deposits, and only then close swaps.
 - We save `cursor` together with the found deposits, in one database transaction.
-- `ProviderDown` records `down_since`. When the network comes back, `next_attempt_at` of that network is moved by the outage time. `confirm_deadline` moves on its own: the hour starts with the first answer about the transaction, and a break between two answers (`answered_at`) counts for at most a minute, also when the service itself was off. An outage does not block the application startup.
+- `ProviderDown` records `down_since`. When the network comes back, `next_attempt_at` of that network is moved by the outage time. `confirm_deadline` moves on its own: the hour starts with the first answer about the transaction, and a break between two answers (`answered_at`) counts for at most a minute, also when the service itself was off. An outage does not block the application startup: the loops of that network wait until `check_testnet` passes. A network that turns out not to be a testnet stops the startup, or the running application when it answers only later.
 
 ### Two copies at once
 

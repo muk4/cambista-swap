@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 import asyncpg
 import pytest
 from database_session import session
-from interfering_network import Crash, InterferingNetwork, crash, meeting, provider_down
+from interfering_network import Crash, InterferingNetwork, crash, meeting, provider_down, signing_together
 from stage import wait_until_blocked
 from swapping import ETH_TO_SOL, PAYOUT_SOL, REFUND_ETH, SOL_TO_ETH
 
@@ -195,8 +195,7 @@ async def test_a_transaction_the_network_dropped_is_sent_again_unchanged(stage: 
 
 
 async def test_two_copies_signing_the_same_payment_save_and_send_one_transaction(stage: Stage) -> None:
-    first, second = InterferingNetwork(stage.networks["SOL"]), InterferingNetwork(stage.networks["SOL"])
-    first.after["sign"] = second.after["sign"] = meeting(2)
+    first, second = signing_together(stage.networks["SOL"])
 
     async with stage.copy(SOL=first) as old, stage.copy(SOL=second) as new:
         swap = await stage.queue_payout(old)

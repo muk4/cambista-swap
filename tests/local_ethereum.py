@@ -152,6 +152,12 @@ class LocalEthereum(EthereumNetwork):
     async def tx_state(self, tx: SignedTx) -> TxState:
         return self.forced_states.get(tx.tx_hash) or await super().tx_state(tx)
 
+    async def send(self, transfer: Transfer) -> SignedTx:
+        tx = await self.sign(transfer)
+        await self.broadcast(tx)
+
+        return tx
+
     def pay(self, address: str, amount: Decimal) -> str:
         return self.anvil.ask("eth_sendTransaction", {"from": SOMEBODY, "to": address, "value": hex(to_wei(amount))})
 

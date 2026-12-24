@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from failing_payments import HOUR, MINUTE, OTHER_ETH
-from interfering_network import Crash, InterferingNetwork, crash, meeting
+from interfering_network import Crash, InterferingNetwork, crash, signing_together
 from swapping import ETH_TO_SOL, SOL_TO_ETH
 
 from cambista.chains.base import TxKind
@@ -54,12 +54,15 @@ async def finish(stage: Stage, copy: Copy, swap: dict[str, str], *ends: str) -> 
     pytest.fail(f"The swap stayed {await stage.status(swap)}")
 
 
-async def get_to(stage: Stage, copy: Copy, swap: dict[str, str], status: str) -> None:
+async def queue_payout(stage: Stage, copy: Copy, way: Way, **changes: str) -> dict[str, str]:
+    swap = await stage.create(**{**way.form, **changes})
+    stage.deposit(swap)
+
     for _ in range(MOST_PASSES):
         await copy.find_deposits(swap["deposit_asset"])
 
-        if await stage.status(swap) == status:
-            return
+        if await stage.status(swap) == "paying_out":
+            return swap
 
         stage.networks[swap["deposit_asset"]].mine()
 
@@ -137,9 +140,7 @@ async def test_a_restart_around_any_call_never_pays_twice(stage: Stage, way: Way
     getattr(network, moment)[call] = crash
 
     async with stage.copy(**{way.payout: network}) as crashing:
-        swap = await stage.create(**way.form)
-        stage.deposit(swap)
-        await get_to(stage, crashing, swap, "paying_out")
+        swap = await queue_payout(stage, crashing, way)
 
         with pytest.raises(Crash):
             await finish(stage, crashing, swap, "completed")
@@ -155,16 +156,13 @@ async def test_a_restart_around_any_call_never_pays_twice(stage: Stage, way: Way
 
 @both_ways
 async def test_two_copies_signing_at_once_pay_once(stage: Stage, way: Way) -> None:
-    first, second = InterferingNetwork(way.payouts(stage)), InterferingNetwork(way.payouts(stage))
-    first.after["sign"] = second.after["sign"] = meeting(2)
+    first, second = signing_together(way.payouts(stage))
 
     async with stage.copy(**{way.payout: first}) as old, stage.copy(**{way.payout: second}) as new:
-        swap = await stage.create(**way.form)
-        stage.deposit(swap)
-        await get_to(stage, old, swap, "paying_out")
+        swap = await queue_payout(stage, old, way)
         await asyncio.gather(old.pay_out(way.payout), new.pay_out(way.payout))
-        assert (first.calls.count("sign"), second.calls.count("sign")) == (1, 1)
-        assert first.calls.count("broadcast") + second.calls.count("broadcast") == 1
+        signed, sent = ([network.calls.count(call) for network in (first, second)] for call in ("sign", "broadcast"))
+        assert (signed, sorted(sent)) == ([1, 1], [0, 1])
 
         await finish(stage, new, swap, "completed")
 
@@ -176,13 +174,8 @@ async def test_payouts_of_two_swaps_go_one_after_the_other_also_when_the_node_is
     network = way.payouts(stage)
 
     async with stage.copy() as copy:
-        first = await stage.create(**way.form)
-        second = await stage.create(**{**way.form, "payout_address": OTHER_ADDRESSES[way.payout]})
-
-        for swap in (first, second):
-            stage.deposit(swap)
-            await get_to(stage, copy, swap, "paying_out")
-
+        first = await queue_payout(stage, copy, way)
+        second = await queue_payout(stage, copy, way, payout_address=OTHER_ADDRESSES[way.payout])
         await copy.pay_out(way.payout)
         assert len(await stage.tx_hashes()) == 1
 
@@ -205,9 +198,7 @@ async def test_payouts_of_two_swaps_go_one_after_the_other_also_when_the_node_is
 @both_ways
 async def test_a_dropped_transaction_is_sent_again_unchanged(stage: Stage, way: Way) -> None:
     async with stage.copy() as copy:
-        swap = await stage.create(**way.form)
-        stage.deposit(swap)
-        await get_to(stage, copy, swap, "paying_out")
+        swap = await queue_payout(stage, copy, way)
         await copy.pay_out(way.payout)
         way.payouts(stage).forget(str((await stage.tx_hashes())[0]))
         assert await amounts(stage, way.payout, swap["payout_address"]) == []
@@ -223,13 +214,8 @@ async def test_an_address_that_takes_no_transfers_fails_after_the_retries_and_ho
     way.payouts(stage).refused_addresses.add(refusing)
 
     async with stage.copy() as copy:
-        failing = await stage.create(**{**way.form, "payout_address": refusing})
-        good = await stage.create(**way.form)
-
-        for swap in (failing, good):
-            stage.deposit(swap)
-            await get_to(stage, copy, swap, "paying_out")
-
+        failing = await queue_payout(stage, copy, way, payout_address=refusing)
+        good = await queue_payout(stage, copy, way)
         await finish(stage, copy, good, "completed")
 
         for wait in PAYMENT_LIMITS.retry_waits_seconds:
@@ -245,9 +231,7 @@ async def test_an_address_that_takes_no_transfers_fails_after_the_retries_and_ho
 @both_ways
 async def test_an_hour_without_a_block_fails_the_swap_and_its_transaction_is_not_sent_again(stage: Stage, way: Way) -> None:
     async with stage.copy() as copy:
-        swap = await stage.create(**way.form)
-        stage.deposit(swap)
-        await get_to(stage, copy, swap, "paying_out")
+        swap = await queue_payout(stage, copy, way)
 
         for _ in range(HOUR // MINUTE + 2):
             await copy.pay_out(way.payout)
