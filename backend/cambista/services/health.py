@@ -123,17 +123,14 @@ class Health:
         return await asyncio.gather(*(self._monitored.wallets.shown_wallet(wallet, max_age, wait) for wallet in wallets))
 
     async def _note_what_is_wrong_now(self, stored: _Stored, wallets: list[ServiceWallet]) -> None:
-        if stored.are_prices_stale:
-            await self._monitored.journal.note(HealthCode.RATES_STALE)
-
-        for network in stored.down_networks:
-            await self._monitored.journal.note(HealthCode.PROVIDER_DOWN, network)
-
-        for wallet in wallets:
-            if self._monitored.wallets.is_unreadable(wallet, self._config.unreadable_balance_seconds):
-                await self._monitored.journal.note(HealthCode.BALANCE_UNKNOWN, wallet.asset)
-
-        await self._monitored.loops.note_stopped()
+        wrong = [Problem(HealthCode.RATES_STALE)] if stored.are_prices_stale else []
+        wrong += [Problem(HealthCode.PROVIDER_DOWN, network) for network in stored.down_networks]
+        wrong += [
+            Problem(HealthCode.BALANCE_UNKNOWN, wallet.asset)
+            for wallet in wallets
+            if self._monitored.wallets.is_unreadable(wallet, self._config.unreadable_balance_seconds)
+        ]
+        await self._monitored.journal.note_all([*wrong, *self._monitored.loops.stopped_loops()])
 
     def _forget(self, probe: asyncio.Task[_Stored]) -> None:
         self._probes.discard(probe)

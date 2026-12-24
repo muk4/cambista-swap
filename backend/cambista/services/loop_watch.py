@@ -2,7 +2,7 @@ import asyncio
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from cambista.domain.health import HealthCode
+from cambista.domain.health import HealthCode, Problem
 from cambista.services.network_context import NO_ANSWER, may_pass_by_itself
 
 if TYPE_CHECKING:
@@ -44,11 +44,11 @@ class LoopWatch:
     async def stopped(self, network: str) -> None:
         await self._journal.note(HealthCode.LOOP_STOPPED, network)
 
-    async def note_stopped(self) -> None:
+    def stopped_loops(self) -> list[Problem]:
         now = asyncio.get_running_loop().time()
 
-        for pulse in list(self._pulses.values()):
-            limit = now - pulse.allowed_seconds
-
-            if pulse.finished_at < limit or (pulse.succeeded_at < limit and not pulse.is_unanswered):
-                await self._journal.note(HealthCode.LOOP_STOPPED, pulse.network)
+        return [
+            Problem(HealthCode.LOOP_STOPPED, pulse.network)
+            for pulse in self._pulses.values()
+            if pulse.finished_at < now - pulse.allowed_seconds or (pulse.succeeded_at < now - pulse.allowed_seconds and not pulse.is_unanswered)
+        ]

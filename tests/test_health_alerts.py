@@ -7,6 +7,7 @@ from uuid import UUID
 
 import pytest
 from alerting import HOUR, OK, SERVER, Watched, degraded, low, watched
+from database_session import session
 from interfering_network import crash, provider_down
 from serving import eventually, health
 from swapping import create
@@ -29,6 +30,7 @@ pytestmark = pytest.mark.anyio
 
 AN_UNKNOWN_SWAP = "/swaps/00000000-0000-0000-0000-000000000000"
 A_REFUSED_ANSWER = "wrong"
+WELL_UNDER_RENDERS_LIMIT_SECONDS = 3.5
 
 
 def unhealthy_says_nothing_healthy(answer: tuple[int, str]) -> None:
@@ -418,6 +420,26 @@ async def test_health_stays_quick_while_a_network_hangs(database_url: str) -> No
 
     assert status == 200
     assert time.monotonic() - asked_at < 2
+
+
+async def test_health_stays_quick_when_nothing_can_be_saved_about_two_silent_networks(database_url: str) -> None:
+    async with watched(database_url) as service:
+        for asset in ("ETH", "SOL"):
+            service.lines[asset].before["balance"] = provider_down
+
+        await service.health()
+        await service.execute("DELETE FROM health_events")
+        await service.execute("UPDATE chain_state SET down_since = now() WHERE asset IN ('ETH', 'SOL')")
+        service.clock.advance(HOUR + 1)
+
+        async with session(database_url) as other, other.transaction():
+            await other.execute("LOCK TABLE health_events IN EXCLUSIVE MODE")
+            asked_at = time.monotonic()
+            answer = await service.health()
+            seconds = time.monotonic() - asked_at
+
+    assert answer == degraded("BALANCE_UNKNOWN ETH", "BALANCE_UNKNOWN SOL", "PROVIDER_DOWN ETH", "PROVIDER_DOWN SOL")
+    assert seconds < WELL_UNDER_RENDERS_LIMIT_SECONDS
 
 
 @pytest.mark.parametrize("word", sorted({*ErrorCode, *HealthCode}))

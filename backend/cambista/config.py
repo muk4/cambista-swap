@@ -108,6 +108,7 @@ class Config:
     database_idle_in_transaction_timeout_seconds: float = 15
     database_command_timeout_seconds: float = 20
     health_timeout_seconds: float = 2.5
+    health_save_seconds: float = 1
     migration_startup_wait_seconds: float = 10
     migration_retry_seconds: float = 5
     offer: Offer = OFFER

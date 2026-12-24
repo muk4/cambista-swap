@@ -8,7 +8,7 @@ from cambista.db.health_events import save_health_event
 from cambista.domain.health import Problem
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
     from datetime import datetime
 
     from cambista.config import Config
@@ -26,21 +26,31 @@ class HealthJournal:
         self._saved: dict[Problem, datetime] = {}
 
     async def note(self, code: str, network: str = "") -> None:
-        problem = Problem(code, network if self._config.offer.find(network) else "")
-        now = self._clock()
-        self._seen[problem] = now
-        saved = self._saved.get(problem)
+        await self.note_all([Problem(code, network)])
 
-        if saved is None or now - saved >= timedelta(seconds=self._config.health_event_resolution_seconds):
-            self._saved[problem] = now
-            await self._save(problem, now)
+    async def note_all(self, problems: Iterable[Problem]) -> None:
+        now = self._clock()
+        unsaved: list[Problem] = []
+
+        for told in problems:
+            problem = Problem(told.code, told.network if self._config.offer.find(told.network) else "")
+            self._seen[problem] = now
+            saved = self._saved.get(problem)
+
+            if saved is None or now - saved >= timedelta(seconds=self._config.health_event_resolution_seconds):
+                self._saved[problem] = now
+                unsaved.append(problem)
+
+        if unsaved:
+            await self._save(unsaved, now)
 
     def remembered(self, since: datetime) -> set[Problem]:
         return {problem for problem, seen in self._seen.items() if seen >= since}
 
-    async def _save(self, problem: Problem, at: datetime) -> None:
+    async def _save(self, problems: list[Problem], at: datetime) -> None:
         try:
-            async with asyncio.timeout(self._config.health_timeout_seconds), self._database.connection() as connection:
-                await save_health_event(connection, problem, at)
+            async with asyncio.timeout(self._config.health_save_seconds), self._database.connection() as connection:
+                for problem in problems:
+                    await save_health_event(connection, problem, at)
         except DATABASE_ERRORS as error:
-            logger.warning("The health event %s was not saved, so only this copy knows it: %r", problem, error)
+            logger.warning("The health events %s were not all saved, so only this copy knows them: %r", ", ".join(map(str, problems)), error)
