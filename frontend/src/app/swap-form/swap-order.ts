@@ -1,7 +1,7 @@
 import { afterNextRender, Component, computed, ElementRef, Injector, inject, input, linkedSignal, output, signal, viewChild } from "@angular/core";
 import { takeAddress } from "../address";
+import { AddressField } from "../address-field";
 import { offer } from "../api/schema";
-import { config } from "../config";
 import { type NewSwap, Swaps } from "../swaps";
 import { Texts } from "../texts/texts";
 import type { AssetCode, RateType, Shortage } from "./quotes";
@@ -21,7 +21,7 @@ type Order = Omit<NewSwap, "turnstile_token">;
 
 @Component({
   selector: "app-swap-order",
-  imports: [SendSwap],
+  imports: [AddressField, SendSwap],
   templateUrl: "./swap-order.html",
   styleUrls: ["./fields.css", "../address-field.css", "../send-form.css", "./swap-order.css"],
 })
@@ -56,7 +56,6 @@ export class SwapOrder {
 
   protected readonly texts = inject(Texts);
   protected readonly networks = offer.networks;
-  protected readonly addressMaxLength = config.addressMaxLength;
   protected readonly isConfirmed = linkedSignal({ source: this.deposit, computation: () => false });
   protected readonly errors = linkedSignal<string, Errors>({
     source: this.pair,

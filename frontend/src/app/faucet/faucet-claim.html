@@ -23,12 +23,7 @@
     <textarea
       #addressField
       id="faucet-address"
-      rows="1"
-      autocomplete="off"
-      autocapitalize="off"
-      [maxLength]="addressMaxLength"
-      spellcheck="false"
-      [placeholder]="networks[asset()].chain === 'Ethereum' ? '0x...' : ''"
+      [appAddressField]="asset()"
       [readOnly]="isSending()"
       [attr.aria-invalid]="addressError() !== ''"
       [attr.aria-describedby]="addressError() ? 'faucet-address-error' : null"

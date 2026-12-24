@@ -15,8 +15,8 @@ import {
 import { takeUntilDestroyed, toSignal } from "@angular/core/rxjs-interop";
 import { map } from "rxjs";
 import { takeAddress } from "../address";
+import { AddressField } from "../address-field";
 import { type components, offer } from "../api/schema";
-import { config } from "../config";
 import { ServerNotice } from "../server-notice/server-notice";
 import { ServerStatus } from "../server-status";
 import type { AssetCode } from "../swap-form/quotes";
@@ -36,7 +36,7 @@ const addressRefusals: Refusal[] = ["VALIDATION", "MISSING_ADDRESS", "FAUCET_LIM
 
 @Component({
   selector: "app-faucet-claim",
-  imports: [ExplorerLink, ServerNotice, Turnstile],
+  imports: [AddressField, ExplorerLink, ServerNotice, Turnstile],
   templateUrl: "./faucet-claim.html",
   styleUrls: ["../swap-form/fields.css", "../swap-form/field-box.css", "../address-field.css", "../send-form.css", "./faucet-claim.css"],
 })
@@ -56,7 +56,6 @@ export class FaucetClaim {
   protected readonly texts = inject(Texts);
   protected readonly assets = offer.assets;
   protected readonly networks = offer.networks;
-  protected readonly addressMaxLength = config.addressMaxLength;
   protected readonly address = computed(() => this.addresses()[this.asset()] ?? "");
   protected readonly amount = computed(() => this.amounts()?.[this.asset()] ?? "");
   readonly isSending = signal(false);
