@@ -3,7 +3,7 @@ from dataclasses import replace
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from cambista.chains.base import AmountBelowFeeError, ProviderDownError, RejectedError, Transfer, TxKind, TxState
+from cambista.chains.base import AmountBelowFeeError, ProviderUnavailableError, RejectedError, Transfer, TxKind, TxState
 from cambista.db.chain_state import lock_chain_state
 from cambista.db.events import add_event
 from cambista.db.payments import (
@@ -195,7 +195,7 @@ class Payments:
             await self._count_failed_signing(payment)
 
     async def _leave_broken(self, payment: Payment, error: Exception) -> None:
-        if isinstance(error, ProviderDownError):
+        if isinstance(error, ProviderUnavailableError):
             logger.warning("The %s payment %s was not signed and will be tried again: %s", self._context.asset, payment.id, error)
         else:
             logger.error("The %s payment %s was not signed", self._context.asset, payment.id, exc_info=error)

@@ -11,7 +11,7 @@ from interfering_network import Crash, InterferingNetwork, crash, meeting
 from stage import wait_until_blocked
 from swapping import REFUND_ETH, SOL_TO_ETH
 
-from cambista.chains.base import AmountBelowFeeError, ProviderDownError, TxKind, TxState
+from cambista.chains.base import AmountBelowFeeError, ProviderUnavailableError, TxKind, TxState
 from cambista.config import OFFER, Config
 
 if TYPE_CHECKING:
@@ -323,7 +323,7 @@ async def test_a_signature_is_thrown_away_when_the_same_address_signed_meanwhile
 async def test_a_signature_is_kept_when_another_address_signed_meanwhile(stage: Stage) -> None:
     slow_network, other_network = InterferingNetwork(stage.networks["ETH"]), InterferingNetwork(stage.networks["ETH"])
 
-    fail_the_next_signing(other_network, ProviderDownError("this node does not answer"))
+    fail_the_next_signing(other_network, ProviderUnavailableError("this node does not answer"))
 
     async with stage.copy(ETH=other_network) as other, stage.copy(ETH=slow_network) as slow:
         refund = await stage.queue_refund(other)

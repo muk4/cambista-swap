@@ -8,7 +8,7 @@ from interfering_network import Crash, crash, meeting
 from serving import health
 from swapping import REFUND_ETH
 
-from cambista.chains.base import ProviderDownError, RejectedError, TxKind, TxState
+from cambista.chains.base import ProviderUnavailableError, RejectedError, TxKind, TxState
 from cambista.config import PAYMENT_LIMITS
 
 if TYPE_CHECKING:
@@ -114,7 +114,7 @@ async def test_the_queue_waits_when_the_network_does_not_say_what_happened_to_a_
     async with breaking(stage) as (network, copy):
         await get_stuck(stage, copy)
         await stage.queue_payout(copy, **TO_OTHER_ETH)
-        network.before["tx_state"] = failing(ProviderDownError("no answer"))
+        network.before["tx_state"] = failing(ProviderUnavailableError("no answer"))
         await copy.pay_out("ETH")
 
     assert len(await stage.tx_hashes()) == 1
@@ -180,7 +180,7 @@ async def test_a_given_up_transaction_that_got_into_a_block_lets_the_queue_move_
     assert await stage.column(PAYMENTS) == ["failed confirmed", "confirmed confirmed"]
 
 
-@pytest.mark.parametrize("error", [ProviderDownError("no answer"), TimeoutError()], ids=repr)
+@pytest.mark.parametrize("error", [ProviderUnavailableError("no answer"), TimeoutError()], ids=repr)
 async def test_an_outage_of_several_hours_does_not_count_towards_the_hour(stage: Stage, error: Exception) -> None:
     async with breaking(stage) as (network, copy):
         swap, tx_hash = await send(stage, copy, PAYOUT)

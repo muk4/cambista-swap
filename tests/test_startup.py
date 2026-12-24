@@ -198,7 +198,7 @@ async def test_a_passing_database_error_delays_the_migration_instead_of_stopping
     async with serving(quick_config(database_url), tmp_path) as client:
         await wait_until_healthy(client)
 
-    assert await first_column(database_url, "SELECT name FROM schema_migrations ORDER BY name COLLATE \"C\"") == names(tmp_path)
+    assert await first_column(database_url, 'SELECT name FROM schema_migrations ORDER BY name COLLATE "C"') == names(tmp_path)
 
 
 async def test_two_copies_start_while_a_migration_outlasts_the_lock_timeout(database_url: str, tmp_path: Path) -> None:

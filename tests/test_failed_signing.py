@@ -20,7 +20,7 @@ from failing_payments import (
 from interfering_network import Crash, crash, meeting
 from swapping import REFUND_ETH
 
-from cambista.chains.base import AmountBelowFeeError, ProviderDownError, RejectedError
+from cambista.chains.base import AmountBelowFeeError, ProviderUnavailableError, RejectedError
 
 if TYPE_CHECKING:
     from failing_payments import Direction
@@ -116,7 +116,7 @@ async def test_a_refund_that_falls_below_the_fee_on_a_retry_says_so(stage: Stage
     assert (await stage.log(swap))[-2:] == ["payout_retrying 1 refund 3", "error below_fee"]
 
 
-@pytest.mark.parametrize("error", [NO_FUNDS, TimeoutError(), ValueError("a bug"), ProviderDownError("only here")], ids=repr)
+@pytest.mark.parametrize("error", [NO_FUNDS, TimeoutError(), ValueError("a bug"), ProviderUnavailableError("only here")], ids=repr)
 async def test_a_payment_that_always_breaks_holds_nobody_back(stage: Stage, error: Exception) -> None:
     async with breaking(stage, **{REFUND_ETH: error}) as (_network, copy):
         broken = await PAYOUT.queue(stage, copy)
@@ -128,7 +128,7 @@ async def test_a_payment_that_always_breaks_holds_nobody_back(stage: Stage, erro
     assert [await stage.status(swap) for swap in (broken, second, third)] == ["paying_out", "completed", "completed"]
 
 
-@pytest.mark.parametrize("error", [ProviderDownError("no answer"), TimeoutError(), ConnectionError("refused")], ids=repr)
+@pytest.mark.parametrize("error", [ProviderUnavailableError("no answer"), TimeoutError(), ConnectionError("refused")], ids=repr)
 @pytest.mark.parametrize("direction", [PAYOUT, REFUND], ids=str)
 async def test_an_outage_of_several_hours_uses_up_no_attempts(stage: Stage, direction: Direction, error: Exception) -> None:
     async with breaking(stage) as (network, copy):
@@ -155,7 +155,7 @@ async def test_an_outage_in_the_middle_of_the_retries_costs_none_of_them(stage: 
 
 
 async def test_a_provider_that_fails_only_the_signing_makes_no_payment_fail(stage: Stage) -> None:
-    async with breaking(stage, **{REFUND_ETH: ProviderDownError("no answer")}) as (_network, copy):
+    async with breaking(stage, **{REFUND_ETH: ProviderUnavailableError("no answer")}) as (_network, copy):
         await PAYOUT.queue(stage, copy)
         await let_time_pass(stage, copy, 5 * HOURS)
 

@@ -23,7 +23,7 @@ import { ServerStatus } from "../server-status";
 import { type NewSwap, type Swap, Swaps } from "../swaps";
 import { Texts } from "../texts/texts";
 import { Turnstile } from "../turnstile/turnstile";
-import type { AssetCode, RateType } from "./quotes";
+import type { AssetCode, RateType, Shortage } from "./quotes";
 
 type ErrorBody = components["schemas"]["ErrorBody"];
 type Side = "payout" | "refund";
@@ -36,26 +36,28 @@ interface Errors {
 }
 
 type Order = Omit<NewSwap, "turnstile_token">;
-type Refusal = { code: "BOT_CHECK" | "NO_ANSWER" | "RATE_LIMITED" } | { code: "PROVIDER_DOWN"; asset: AssetCode };
+type Refusal =
+  | { code: "BOT_CHECK" | "NO_ANSWER" | "RATE_LIMITED" | "SWAP_LIMIT" }
+  | { code: "PROVIDER_DOWN"; asset: AssetCode }
+  | { code: "NO_LIQUIDITY"; shortage: Shortage };
 
 const noToken: Partial<ErrorBody> = { code: "BOT_CHECK" };
 
 function refusalFrom(body: Partial<ErrorBody> | null): Refusal {
-  if (body?.code === "BOT_CHECK") {
-    return { code: "BOT_CHECK" };
+  const { asset = "", maximum = null } = body?.params ?? {};
+
+  switch (body?.code) {
+    case "BOT_CHECK":
+    case "RATE_LIMITED":
+    case "SWAP_LIMIT":
+      return { code: body.code };
+    case "PROVIDER_DOWN":
+      return { code: "PROVIDER_DOWN", asset: asset as AssetCode };
+    case "NO_LIQUIDITY":
+      return { code: "NO_LIQUIDITY", shortage: { asset, maximum } };
+    default:
+      return { code: "NO_ANSWER" };
   }
-
-  if (body?.code === "RATE_LIMITED") {
-    return { code: "RATE_LIMITED" };
-  }
-
-  if (body?.code === "PROVIDER_DOWN") {
-    const { asset } = body.params ?? {};
-
-    return { code: "PROVIDER_DOWN", asset: asset as AssetCode };
-  }
-
-  return { code: "NO_ANSWER" };
 }
 
 @Component({
@@ -79,6 +81,7 @@ export class SwapOrder {
   readonly payout = input.required<AssetCode>();
   readonly rateType = input.required<RateType>();
   readonly amount = input.required<string | undefined>();
+  readonly shortage = input.required<Shortage | null>();
   readonly amountRefused = output();
 
   private readonly pair = computed(() => [this.deposit(), this.payout()].join());
@@ -105,14 +108,17 @@ export class SwapOrder {
     source: this.pair,
     computation: () => ({ payout: null, refund: null, network: false }),
   });
-  private readonly refusal = linkedSignal<string, Refusal | null>({ source: this.pair, computation: () => null });
+  private readonly refusal = linkedSignal<string, Refusal | null>({
+    source: () => [this.pair(), this.rateType(), this.amount()].join(),
+    computation: () => null,
+  });
 
   protected readonly payoutAddress = computed(() => this.addresses()[this.payout()] ?? "");
   protected readonly refundAddress = computed(() => this.addresses()[this.deposit()] ?? "");
   protected readonly payoutError = computed(() => this.addressError("payout", this.payout()));
   protected readonly refundError = computed(() => this.addressError("refund", this.deposit()));
   protected readonly message = computed(() => {
-    const refusal: Refusal | null = this.rateLimit.isReached() ? { code: "RATE_LIMITED" } : this.refusal();
+    const refusal: Refusal | null = this.rateLimit.isReached() ? { code: "RATE_LIMITED" } : (this.refusal() ?? this.knownShortage());
     const texts = this.texts.current();
 
     switch (refusal?.code) {
@@ -124,6 +130,10 @@ export class SwapOrder {
         return texts.swapOrder.botCheck;
       case "NO_ANSWER":
         return this.server.isStarting() ? "" : texts.serverStarting;
+      case "SWAP_LIMIT":
+        return texts.swapOrder.swapLimit;
+      case "NO_LIQUIDITY":
+        return this.shortageText(refusal.shortage);
       default:
         return "";
     }
@@ -242,6 +252,18 @@ export class SwapOrder {
       payout: fields.includes("payout_address") ? "invalid" : null,
       refund: fields.includes("refund_address") ? "invalid" : null,
     }));
+  }
+
+  private knownShortage(): Refusal | null {
+    const shortage = this.shortage();
+
+    return shortage && { code: "NO_LIQUIDITY", shortage };
+  }
+
+  private shortageText({ asset, maximum }: Shortage): string {
+    const order = this.texts.current().swapOrder;
+
+    return maximum === null ? order.outOfFunds(asset) : order.notEnoughFunds(asset, `${maximum} ${this.deposit()}`);
   }
 
   private addressError(side: Side, asset: AssetCode): string {

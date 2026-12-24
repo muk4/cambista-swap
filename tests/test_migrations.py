@@ -3,15 +3,25 @@ from typing import TYPE_CHECKING
 
 import asyncpg
 import pytest
-from database_session import first_column
+from database_session import first_column, session
 
 from cambista.config import Config
-from cambista.db.database import Database
+from cambista.db.database import MIGRATIONS_DIRECTORY, Database
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 pytestmark = pytest.mark.anyio
+
+
+SWAP_AND_ITS_EVENTS = """
+    INSERT INTO swaps (id, deposit_asset, payout_asset, rate_type, status, deposit_amount, payout_address, refund_address,
+        deposit_index, deposit_address, expires_at)
+    VALUES ('8f14e45f-ceea-467a-9b36-2a1b1c9d0e11', 'ETH', 'SOL', 'floating', 'completed', 0.01, 'to', 'back', 1, 'deposit', '2026-12-01 12:00Z');
+    INSERT INTO events (swap_id, type, data, created_at)
+    VALUES ('8f14e45f-ceea-467a-9b36-2a1b1c9d0e11', 'swap_created', '{}', '2026-12-01 10:00Z'),
+        ('8f14e45f-ceea-467a-9b36-2a1b1c9d0e11', 'swap_completed', '{}', '2026-12-01 10:05Z');
+"""
 
 
 def write(directory: Path, name: str, sql: str) -> None:
@@ -71,6 +81,23 @@ async def test_an_old_copy_starts_on_a_schema_from_a_newer_one(database_url: str
     await migrate_once(config, old)
 
     assert await first_column(database_url, "SELECT name FROM schema_migrations ORDER BY name") == ["0001_create_log.sql", "0002_add_column.sql"]
+
+
+async def test_swaps_from_before_the_reservations_keep_the_time_they_were_created(database_url: str, tmp_path: Path) -> None:
+    config = Config(database_url=database_url)
+
+    for name in ("0001_prices.sql", "0002_swaps.sql", "0003_deposits_and_payments.sql"):
+        write(tmp_path, name, (MIGRATIONS_DIRECTORY / name).read_text(encoding="utf-8"))
+
+    await migrate_once(config, tmp_path)
+
+    async with session(database_url) as older_copy:
+        await older_copy.execute(SWAP_AND_ITS_EVENTS)
+
+    await migrate_once(config, MIGRATIONS_DIRECTORY)
+
+    created = "SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') FROM swaps"
+    assert await first_column(database_url, created) == ["2026-12-01 10:00"]
 
 
 async def test_a_migration_gives_up_on_a_table_the_old_copy_holds_locked(database_url: str, tmp_path: Path) -> None:

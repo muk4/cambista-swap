@@ -29,6 +29,9 @@ export const pl: Dictionary = {
     create: "Utwórz swap",
     botCheck: "Nie udało się sprawdzić, czy nie jesteś botem. Odśwież stronę.",
     providerDown: (chain) => `Sieć ${chain} chwilowo nie działa. Wybierz inną parę.`,
+    swapLimit: "Zbyt wiele swapów naraz. Spróbuj ponownie za chwilę.",
+    notEnoughFunds: (asset, most) => `Mamy za mało ${asset}. Możesz teraz wymienić maksymalnie ${most}.`,
+    outOfFunds: (asset) => `Chwilowo nie mamy ${asset}. Wybierz inną parę.`,
   },
   swapPage: {
     to: "na",

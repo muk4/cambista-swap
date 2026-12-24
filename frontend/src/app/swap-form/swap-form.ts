@@ -19,7 +19,7 @@ interface Suggestion {
 }
 
 interface KnownLimits {
-  asset: AssetCode;
+  pair: string;
   limits: Limits;
 }
 
@@ -29,6 +29,10 @@ function isSameQuestion(one: Question, other: Question): boolean {
 
 function isSameTrade(one: Question, other: Question): boolean {
   return one.deposit === other.deposit && one.payout === other.payout && one.rateType === other.rateType;
+}
+
+function pairOf(deposit: AssetCode, payout: AssetCode): string {
+  return [deposit, payout].join();
 }
 
 @Component({
@@ -91,7 +95,16 @@ export class SwapForm {
   protected readonly limits = computed(() => {
     const known = this.known();
 
-    return known?.asset === this.deposit() ? this.texts.current().swapForm.limits(known.limits, known.asset) : "";
+    return known?.pair === pairOf(this.deposit(), this.payout()) ? this.texts.current().swapForm.limits(known.limits, this.deposit()) : "";
+  });
+  protected readonly shortage = computed(() => {
+    const answer = this.answer();
+
+    if (!(answer?.shortage && isSameTrade(answer.question, this.question()))) {
+      return null;
+    }
+
+    return answer.shortage.maximum === null || this.fitting() ? answer.shortage : null;
   });
   protected readonly isRejected = computed(() => {
     const isNotAnAmount = this.amountText() !== "" && this.amount() === undefined;
@@ -145,9 +158,11 @@ export class SwapForm {
     side.set(chosen);
   }
 
-  private keepLimits({ question, limits }: Answer): void {
-    if (limits) {
-      this.known.set({ asset: question.deposit, limits });
+  private keepLimits({ question, limits, shortage }: Answer): void {
+    if (shortage?.maximum === null) {
+      this.known.set(null);
+    } else if (limits) {
+      this.known.set({ pair: pairOf(question.deposit, question.payout), limits });
     }
   }
 

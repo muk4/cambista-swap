@@ -6,7 +6,15 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from cambista.domain.refusal import BotCheckError, InvalidInputError, ProviderDownError, SwapNotFoundError
+from cambista.domain.amounts import plain
+from cambista.domain.refusal import (
+    BotCheckError,
+    InvalidInputError,
+    NoLiquidityError,
+    ProviderDownError,
+    SwapLimitError,
+    SwapNotFoundError,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -16,6 +24,8 @@ class ErrorCode(StrEnum):
     VALIDATION = "VALIDATION"
     BOT_CHECK = "BOT_CHECK"
     PROVIDER_DOWN = "PROVIDER_DOWN"
+    NO_LIQUIDITY = "NO_LIQUIDITY"
+    SWAP_LIMIT = "SWAP_LIMIT"
     NOT_FOUND = "NOT_FOUND"
     RATE_LIMITED = "RATE_LIMITED"
 
@@ -24,6 +34,8 @@ STATUSES = {
     ErrorCode.VALIDATION: status.HTTP_422_UNPROCESSABLE_CONTENT,
     ErrorCode.BOT_CHECK: status.HTTP_403_FORBIDDEN,
     ErrorCode.PROVIDER_DOWN: status.HTTP_503_SERVICE_UNAVAILABLE,
+    ErrorCode.NO_LIQUIDITY: status.HTTP_503_SERVICE_UNAVAILABLE,
+    ErrorCode.SWAP_LIMIT: status.HTTP_503_SERVICE_UNAVAILABLE,
     ErrorCode.NOT_FOUND: status.HTTP_404_NOT_FOUND,
     ErrorCode.RATE_LIMITED: status.HTTP_429_TOO_MANY_REQUESTS,
 }
@@ -59,6 +71,13 @@ async def _refuse(_request: Request, error: Exception) -> JSONResponse:
             code = ErrorCode.BOT_CHECK
         case ProviderDownError():
             code, params = ErrorCode.PROVIDER_DOWN, {"asset": error.asset}
+        case NoLiquidityError():
+            code, params = ErrorCode.NO_LIQUIDITY, {"asset": error.asset}
+
+            if error.maximum is not None:
+                params = {**params, "maximum": plain(error.maximum)}
+        case SwapLimitError():
+            code = ErrorCode.SWAP_LIMIT
         case SwapNotFoundError():
             code = ErrorCode.NOT_FOUND
         case _:
@@ -74,5 +93,13 @@ async def _raise_past_the_body_limit(_request: Request, error: Exception) -> NoR
 def add_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(status.HTTP_413_CONTENT_TOO_LARGE, _raise_past_the_body_limit)
 
-    for refusal in (InvalidInputError, RequestValidationError, BotCheckError, ProviderDownError, SwapNotFoundError):
+    for refusal in (
+        InvalidInputError,
+        RequestValidationError,
+        BotCheckError,
+        ProviderDownError,
+        NoLiquidityError,
+        SwapLimitError,
+        SwapNotFoundError,
+    ):
         app.add_exception_handler(refusal, _refuse)

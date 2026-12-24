@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, override
 from interfering_network import InterferingNetwork
 from swapping import REFUND_ETH, SOL_TO_ETH
 
-from cambista.chains.base import ProviderDownError
+from cambista.chains.base import ProviderUnavailableError
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -60,7 +60,7 @@ class BreakingNetwork(InterferingNetwork):
         await super().broadcast(tx)
 
     def go_down(self, error: Exception | None = None) -> None:
-        self.before |= dict.fromkeys(NETWORK_CALLS, failing(error or ProviderDownError("no answer")))
+        self.before |= dict.fromkeys(NETWORK_CALLS, failing(error or ProviderUnavailableError("no answer")))
 
     def come_back(self) -> None:
         self.before.clear()

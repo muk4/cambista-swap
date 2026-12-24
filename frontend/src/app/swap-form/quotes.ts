@@ -14,6 +14,7 @@ type LimitFields = Pick<QuoteBody, "minimum" | "maximum" | "minimum_usd" | "maxi
 
 export type AssetCode = Query["deposit_asset"];
 export type RateType = Query["rate_type"];
+export type Shortage = components["schemas"]["ShortageBody"];
 
 export interface Question {
   deposit: AssetCode;
@@ -31,6 +32,7 @@ export interface Answer {
   question: Question;
   limits: Limits | null;
   quote: Quote | null;
+  shortage: Shortage | null;
 }
 
 function paramsFor({ deposit, payout, rateType, amount }: Question): HttpParams {
@@ -48,7 +50,9 @@ function limitsFrom(fields: Partial<LimitFields>): Limits | null {
 }
 
 function quoted(question: Question, body: QuoteBody): Answer {
-  return { question, limits: limitsFrom(body), quote: { depositAmount: body.deposit_amount, payoutAmount: body.payout_amount } };
+  const quote = { depositAmount: body.deposit_amount, payoutAmount: body.payout_amount };
+
+  return { question, limits: limitsFrom(body), quote, shortage: body.shortage ?? null };
 }
 
 function refused(question: Question, error: unknown): Observable<Answer> {
@@ -58,7 +62,7 @@ function refused(question: Question, error: unknown): Observable<Answer> {
     return throwError(() => error);
   }
 
-  return of({ question, limits: limitsFrom(body.params), quote: null });
+  return of({ question, limits: limitsFrom(body.params), quote: null, shortage: null });
 }
 
 @Injectable({ providedIn: "root" })

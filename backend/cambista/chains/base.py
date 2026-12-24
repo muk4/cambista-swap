@@ -45,7 +45,7 @@ class SignedTx:
     amount: Decimal
 
 
-class ProviderDownError(Exception):
+class ProviderUnavailableError(Exception):
     pass
 
 
@@ -63,6 +63,10 @@ class ChainAdapter(Protocol):
     def is_valid_address(self, address: str) -> bool: ...
 
     def deposit_address(self, index: int) -> str: ...
+
+    def payout_address(self) -> str: ...
+
+    async def balance(self, address: str) -> Decimal: ...
 
     async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> tuple[list[Deposit], Cursor]: ...
 

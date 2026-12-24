@@ -88,6 +88,7 @@ TxState(kind, confirmations)
 #   dead       will certainly never go through
 ```
 
+- `balance` counts only transactions with all the required confirmations, so it changes at the same moment as `tx_state` becomes `confirmed`. The shared adapter tests check this.
 - `find_deposits` returns only transfers executed without an error, because a failed transfer is also in a block.
 - `sign` asks the network whether the transfer will go through, and calculates the fee itself. For a refund and for collecting funds it subtracts the fee from the amount, for a payout it does not. It sets the fee 2-3 times higher than the market fee.
 - `broadcast` only sends. Only `tx_state` tells whether a transaction went through. The adapter counts confirmations in its own way: ETH and BTC in blocks, Solana gives 0, and 1 once the level is `finalized`. The rest of the system and the frontend see only x of N.
@@ -155,9 +156,13 @@ Final statuses: Completed, Expired, Refunded, Failed.
 
 A swap, the faucet and the example swap first lock the asset row in `chain_state`, calculate the free funds and only then save themselves. This way two requests at once will not spend the same money.
 
-Free funds are 90% of the balance minus the sum of `reserved_amount` and minus open faucet payments. Once the rate is set, the reservation gets the actual payout amount, and in a final status 0.
+Free funds are 90% of the balance minus the reservations, minus the payouts completed in the last 10 minutes and minus open faucet payments.
 
-`GET /wallets` shows free funds from the same formula, but locks nothing. We keep the balances for the page in memory for a minute, so the number of visitors does not increase the number of requests to network providers. A decision about a new swap always asks for the balance again.
+- **Reservation.** Every swap that can still be paid out reserves its payout, so the reservation follows from the status and ends in every final one. A swap in `refunding` keeps it only until its main deposit is confirmed, because until then a new deposit can take the place of a lost one and the swap can still go back to `confirming`. The reservation is `reserved_amount`, and the actual payout amount once the rate is set. `reserved_amount` is not cleared at the end.
+- **Margin of 10 minutes.** The node that gives the balance may be behind the one that confirmed the payout, and then the money already paid out still looks free. So a payout counts as missing from the balance only when it was completed more than 10 minutes before we asked for the balance. Until then it may be subtracted twice: for a few minutes there is too little free money, never too much.
+- **Refund after expiry.** A late deposit is always refunded and never leads to a payout. A refund leaves from the deposit address and takes nothing from the payout wallet, so it does not need a reservation.
+
+`GET /wallets` shows free funds from the same formula, but locks nothing. We keep the balances for the page in memory for a minute, so the number of visitors does not increase the number of requests to network providers. A decision about a new swap always asks for the balance again, and the page gets that balance too. The form uses the same memory: when the provider fails or is slow, it gets the last known balance and does not wait for the provider longer than a second.
 
 The test wallet is the first address (index 0) from the deposit seed, separate for ETH and SOL. Swaps get indexes from 1, so deposit finding and fund collection do not touch it. An example swap is a normal swap, and its deposit is an `example_deposit` payment from the ETH test wallet. It is created together with the swap, as long as the test wallet balance minus open example deposits is enough for the amount and the fee.
 
