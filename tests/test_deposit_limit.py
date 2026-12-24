@@ -1,4 +1,5 @@
 import logging
+from dataclasses import replace
 from decimal import Decimal
 from typing import TYPE_CHECKING, override
 
@@ -22,6 +23,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.anyio
 
 RETURNED = 10
+RARELY_ASKED = Config(database_url="", deposit_limits=replace(DEPOSIT_LIMITS, counted_silence_seconds=DAY))
 DUST = "0.00005"
 PAID = "SELECT EXISTS (SELECT FROM payments WHERE deposit_id = deposits.id) FROM deposits ORDER BY id"
 LIMIT_LINE = "error deposit_limit"
@@ -78,9 +80,9 @@ async def note_a_flood_as_an_older_copy(stage: Stage, swap: dict[str, str], depo
     return tx_hashes
 
 
-async def let_a_day_pass(stage: Stage, copy: Copy) -> None:
-    for _ in range(DAY // GONE):
-        stage.clock.advance(GONE)
+async def let_a_day_pass(stage: Stage) -> None:
+    async with stage.copy(RARELY_ASKED) as copy:
+        stage.clock.advance(DAY)
         await copy.find_deposits()
 
 
@@ -228,7 +230,7 @@ async def test_when_the_main_deposit_is_gone_after_a_flood_the_swap_ends_with_th
     assert (await stage.column(MAIN), await stage.status(swap)) == ([True] + [False] * RETURNED, "confirming")
     assert (await stage.read(swap))["leaves_further_deposits"] is True
 
-    await let_a_day_pass(stage, copy)
+    await let_a_day_pass(stage)
 
     body = await stage.read(swap)
     assert (body["status"], body["reason"], body["leaves_further_deposits"]) == ("failed", "no_confirmations", True)
@@ -249,7 +251,7 @@ async def test_a_deposit_over_the_limit_neither_takes_the_place_of_a_lost_main_o
 
     assert (await stage.status(swap), await stage.column(MAIN)) == ("confirming", [True] + [False] * (RETURNED + 1))
 
-    await let_a_day_pass(stage, copy)
+    await let_a_day_pass(stage)
     assert (await stage.status(swap), await stage.column(PAYMENTS)) == ("failed", [])
 
 
