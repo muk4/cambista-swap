@@ -291,7 +291,12 @@ async def test_a_collection_step_that_breaks_is_told_with_its_network(database_u
 
             return (await service.client.get(f"/swaps/{swap['id']}")).json()["status"] == "completed"
 
+        async def is_watched_to_the_end() -> bool:
+            async with session(database_url) as owner:
+                return await owner.fetchval("SELECT watch_until IS NOT NULL FROM swaps")
+
         await eventually(is_completed)
+        await eventually(is_watched_to_the_end)
         balance = service.lines["ETH"].balance
 
         async def broken_at_the_swap(address: str) -> Decimal:
