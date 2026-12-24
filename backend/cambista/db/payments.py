@@ -3,9 +3,11 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from cambista.chains.base import SignedTx, TxKind
+from cambista.domain.confirm_window import ConfirmWindow
 from cambista.domain.payment import Payment, PaymentKind, PaymentStatus
 
 if TYPE_CHECKING:
+    from datetime import datetime
     from decimal import Decimal
     from uuid import UUID
 
@@ -18,20 +20,34 @@ if TYPE_CHECKING:
 
 PAYMENTS = "payments LEFT JOIN swaps ON swaps.id = payments.swap_id"
 FROM_INDEX = "CASE WHEN payments.kind = 'refund' THEN swaps.deposit_index END AS from_index"
-COLUMNS = f"payments.id, payments.kind, payments.swap_id, {FROM_INDEX}, payments.to_address, payments.amount"
+COLUMNS = f"payments.id, payments.kind, payments.swap_id, {FROM_INDEX}, payments.to_address, payments.amount, payments.attempts"
+TXS = f"""
+    SELECT {COLUMNS}, payment_txs.tx_hash, payment_txs.raw_tx, payment_txs.chain_data, payment_txs.amount AS tx_amount, payment_txs.refusals
+    FROM {PAYMENTS} JOIN payment_txs ON payment_txs.payment_id = payments.id
+    WHERE payments.asset = $1 AND payments.status = $2
+"""  # noqa: S608 - fixed parts of the query
+WAITING_KINDS = [TxKind.UNKNOWN, TxKind.PENDING]
 
 
 @dataclass(frozen=True)
 class SentPayment:
     payment: Payment
     tx: SignedTx
+    refusals: int
 
 
 @dataclass(frozen=True)
 class Ledger:
     sent: list[SentPayment]
-    queued: list[Payment]
+    given_up: list[SentPayment]
+    ready: list[Payment]
     last_tx_ids: dict[int | None, int]
+
+
+@dataclass(frozen=True)
+class Progress:
+    status: PaymentStatus
+    attempts: int
 
 
 @dataclass(frozen=True)
@@ -49,13 +65,14 @@ def _payment(record: Record) -> Payment:
         from_index=record["from_index"],
         to_address=record["to_address"],
         amount=record["amount"],
+        attempts=record["attempts"],
     )
 
 
 def _sent_payment(record: Record) -> SentPayment:
     tx = SignedTx(record["tx_hash"], record["raw_tx"], json.loads(record["chain_data"]), record["tx_amount"])
 
-    return SentPayment(_payment(record), tx)
+    return SentPayment(_payment(record), tx, record["refusals"])
 
 
 async def _queue_payment(connection: PoolConnectionProxy, *values: object) -> None:
@@ -85,27 +102,52 @@ async def read_last_tx_ids(connection: PoolConnectionProxy, asset: str) -> dict[
     return {record["from_index"]: record["last_id"] for record in records}
 
 
-async def read_ledger(connection: PoolConnectionProxy, asset: str) -> Ledger:
-    sent = await connection.fetch(
+async def read_ledger(connection: PoolConnectionProxy, asset: str, now: datetime) -> Ledger:
+    sent = await connection.fetch(f"{TXS} ORDER BY payments.id", asset, PaymentStatus.SENT)
+    given_up = await connection.fetch(
+        f"{TXS} AND payment_txs.state = ANY($3) ORDER BY payments.id",
+        asset,
+        PaymentStatus.FAILED,
+        WAITING_KINDS,
+    )
+    ready = await connection.fetch(
         f"""
-        SELECT {COLUMNS}, payment_txs.tx_hash, payment_txs.raw_tx, payment_txs.chain_data, payment_txs.amount AS tx_amount
-        FROM {PAYMENTS} JOIN payment_txs ON payment_txs.payment_id = payments.id
-        WHERE payments.asset = $1 AND payments.status = $2 ORDER BY payments.id
+        SELECT {COLUMNS} FROM {PAYMENTS}
+        WHERE payments.asset = $1 AND (payments.status = $2 OR (payments.status = $3 AND payments.next_attempt_at <= $4))
+        ORDER BY payments.id
         """,  # noqa: S608 - fixed parts of the query
         asset,
-        PaymentStatus.SENT,
-    )
-    queued = await connection.fetch(
-        f"SELECT {COLUMNS} FROM {PAYMENTS} WHERE payments.asset = $1 AND payments.status = $2 ORDER BY payments.id",  # noqa: S608 - fixed parts
-        asset,
         PaymentStatus.QUEUED,
+        PaymentStatus.RETRY_WAIT,
+        now,
     )
 
-    return Ledger(list(map(_sent_payment, sent)), list(map(_payment, queued)), await read_last_tx_ids(connection, asset))
+    return Ledger(
+        sent=list(map(_sent_payment, sent)),
+        given_up=list(map(_sent_payment, given_up)),
+        ready=list(map(_payment, ready)),
+        last_tx_ids=await read_last_tx_ids(connection, asset),
+    )
 
 
-async def lock_payment(connection: PoolConnectionProxy, payment_id: int) -> PaymentStatus:
-    return PaymentStatus(await connection.fetchval("SELECT status FROM payments WHERE id = $1 FOR UPDATE", payment_id))
+async def read_stuck_networks(connection: PoolConnectionProxy) -> list[str]:
+    records = await connection.fetch(
+        """
+        SELECT DISTINCT payments.asset FROM payments JOIN payment_txs ON payment_txs.payment_id = payments.id
+        WHERE payments.status = $1 AND payment_txs.state = ANY($2) AND payment_txs.confirmations = 0
+        ORDER BY payments.asset
+        """,
+        PaymentStatus.FAILED,
+        WAITING_KINDS,
+    )
+
+    return [record["asset"] for record in records]
+
+
+async def lock_payment(connection: PoolConnectionProxy, payment_id: int) -> Progress:
+    records = await connection.fetch("SELECT status, attempts FROM payments WHERE id = $1 FOR UPDATE", payment_id)
+
+    return Progress(PaymentStatus(records[0]["status"]), records[0]["attempts"])
 
 
 async def read_tx_confirmations(connection: PoolConnectionProxy, payment_id: int) -> int | None:
@@ -128,6 +170,40 @@ async def insert_tx(connection: PoolConnectionProxy, payment_id: int, tx: Signed
 
 async def save_payment_status(connection: PoolConnectionProxy, payment_id: int, status: PaymentStatus) -> None:
     await connection.execute("UPDATE payments SET status = $2 WHERE id = $1", payment_id, status)
+
+
+async def save_retry(connection: PoolConnectionProxy, payment_id: int, attempts: int, next_attempt_at: datetime) -> None:
+    await connection.execute(
+        "UPDATE payments SET status = $2, attempts = $3, next_attempt_at = $4 WHERE id = $1",
+        payment_id,
+        PaymentStatus.RETRY_WAIT,
+        attempts,
+        next_attempt_at,
+    )
+
+
+async def read_confirm_window(connection: PoolConnectionProxy, payment_id: int) -> ConfirmWindow | None:
+    record = await connection.fetchrow(
+        """
+        SELECT payments.confirm_deadline, payment_txs.answered_at, payment_txs.refusals
+        FROM payments JOIN payment_txs ON payment_txs.payment_id = payments.id
+        WHERE payments.id = $1 AND payments.confirm_deadline IS NOT NULL
+        """,
+        payment_id,
+    )
+
+    return None if record is None else ConfirmWindow(record["confirm_deadline"], record["answered_at"], record["refusals"])
+
+
+async def save_confirm_window(connection: PoolConnectionProxy, payment_id: int, window: ConfirmWindow) -> None:
+    await connection.execute("UPDATE payments SET confirm_deadline = $2 WHERE id = $1", payment_id, window.deadline)
+    await connection.execute(
+        "UPDATE payment_txs SET answered_at = $2, refusals = $3 WHERE payment_id = $1", payment_id, window.answered_at, window.refusals
+    )
+
+
+async def forget_refusals(connection: PoolConnectionProxy, payment_id: int) -> None:
+    await connection.execute("UPDATE payment_txs SET refusals = 0 WHERE payment_id = $1", payment_id)
 
 
 async def save_tx_state(connection: PoolConnectionProxy, payment_id: int, state: TxState) -> None:

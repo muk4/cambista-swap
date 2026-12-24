@@ -105,7 +105,7 @@ TxState(kind, confirmations)
 | `swaps` | one swap | `id` (GUID), pair, rate type, `status`, `reason`, amounts, rate, addresses, `deposit_index`, `reserved_amount`, `is_example`, `expires_at`, `watch_until` |
 | `deposits` | every detected deposit | `swap_id`, `tx_hash`, `amount`, `is_main`, `state`, `detected_at`, `confirm_deadline` |
 | `payments` | the intent to send money | `kind`, `swap_id`, `deposit_id`, `asset`, `to_address`, `amount`, `status`, `attempts`, `next_attempt_at`, `confirm_deadline` |
-| `payment_txs` | every signed transaction | `payment_id`, `tx_hash`, `raw_tx`, `chain_data`, `amount`, `state` |
+| `payment_txs` | every signed transaction | `payment_id`, `tx_hash`, `raw_tx`, `chain_data`, `amount`, `state`, `answered_at`, `refusals` |
 | `events` | console entries | `id` (increasing), `swap_id`, `type`, `data`, `created_at` |
 | `faucet_claims` | who took coins and when | `ip`, `address`, `asset`, `payment_id`, `created_at` |
 | `chain_state` | state of each network | `asset`, `cursor`, `down_since` |
@@ -178,11 +178,18 @@ Rules that must not be broken:
 - **After a `failed` payment** the system sends nothing for it (FR-29). Before a manual payout the owner checks in the explorer that the transaction did not go through.
 - **Fund collection** takes the whole balance of the address of a `completed` swap, once `watch_until` has passed and no deposit is waiting for confirmation or refund. It skips addresses where a refund failed.
 
+How the system tells a failure from a delay:
+
+- `ProviderDown` never uses up an attempt. Any other unexpected error from `sign` does, but only when `check_testnet` answers right after it. When it does not, the network is down and the pass ends.
+- A transaction that is in a block gets a new hour from every answer that says so, because it only waits for confirmations.
+- `Rejected` gives `failed` when the network has refused the transaction on 120 passes, about 10 minutes, and all that time does not know it. A node that lags behind also refuses and does not know a transaction that went through. One accepted send starts the count again, and a transaction that was ever in a block is not counted.
+- The transaction of a `failed` payment is still asked about, but not sent. When it goes through after all, `payment_txs.state` says `confirmed` and an error is logged, while the payment and the swap stay `failed`.
+
 ### Deadlines and outages
 
 - We check deadlines only at the end of a read that reached the last block, and compare them with the time that read started. After a break we first catch up on deposits, and only then close swaps.
 - We save `cursor` together with the found deposits, in one database transaction.
-- `ProviderDown` records `down_since`. When the network comes back, `confirm_deadline` and `next_attempt_at` of that network are moved by the outage time. An outage does not block the application startup.
+- `ProviderDown` records `down_since`. When the network comes back, `next_attempt_at` of that network is moved by the outage time. `confirm_deadline` moves on its own: the hour starts with the first answer about the transaction, and a break between two answers (`answered_at`) counts for at most a minute, also when the service itself was off. An outage does not block the application startup.
 
 ### Two copies at once
 

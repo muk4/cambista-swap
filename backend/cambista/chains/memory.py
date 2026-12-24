@@ -45,6 +45,9 @@ class MemoryNetwork:
         self.forced_states: dict[str, TxState] = {}
         self.refused_addresses: set[str] = set()
 
+    async def check_testnet(self) -> None:
+        return
+
     def is_valid_address(self, address: str) -> bool:
         return self._address_check(address)
 

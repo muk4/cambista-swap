@@ -6,6 +6,7 @@ from cambista.domain.amounts import AmountFormat
 from cambista.domain.assets import Asset
 from cambista.domain.fees import RateType
 from cambista.domain.offer import Offer
+from cambista.domain.payment_limits import PaymentLimits
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -25,6 +26,8 @@ OFFER = Offer(
 )
 
 
+PAYMENT_LIMITS = PaymentLimits(retry_waits_seconds=(60, 600, 3600), confirm_seconds=3600, counted_silence_seconds=60, refusals=120)
+
 MEMORY_NETWORK_FEES = {"ETH": Decimal("0.0001"), "SOL": Decimal("0.00001")}
 
 
@@ -41,6 +44,7 @@ class Config:
     migration_startup_wait_seconds: float = 10
     migration_retry_seconds: float = 5
     offer: Offer = OFFER
+    payment_limits: PaymentLimits = PAYMENT_LIMITS
     price_url: str = "https://api.kraken.com"
     price_refresh_seconds: float = 60
     price_timeout_seconds: float = 10

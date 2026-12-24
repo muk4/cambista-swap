@@ -401,6 +401,7 @@ async def test_a_payout_that_cannot_be_signed_does_not_hold_back_the_others_and_
         assert await stage.column(TXS) == [1]
 
         stage.networks["SOL"].refused_addresses.clear()
+        stage.clock.advance(60)
         await stage.finish(copy)
 
     assert await stage.status(refused) == "completed"
@@ -422,7 +423,7 @@ async def test_nothing_more_is_sent_for_a_transaction_that_failed(stage: Stage, 
     assert (network.calls.count("sign"), network.calls.count("broadcast")) == (1, 1)
     assert on_network(stage) == [tx_hash]
     assert await stage.column("SELECT state FROM payment_txs ORDER BY id") == [state.kind.value, "confirmed"]
-    assert (await stage.status(failed), await stage.status(good)) == ("paying_out", "completed")
+    assert (await stage.status(failed), await stage.status(good)) == ("failed", "completed")
 
 
 async def test_a_swap_that_is_no_longer_paying_out_is_not_paid(stage: Stage) -> None:
@@ -489,6 +490,7 @@ async def test_a_network_that_never_answers_is_given_up_on_and_asked_again(stage
         for network in networks.values():
             network.before.clear()
 
+        stage.clock.advance(60)
         await stage.finish(copy)
 
     assert await stage.status(swap) == "completed"

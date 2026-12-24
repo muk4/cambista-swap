@@ -1,0 +1,86 @@
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, override
+
+from interfering_network import InterferingNetwork
+from swapping import SOL_TO_ETH
+
+from cambista.chains.base import ProviderDownError
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
+    from interfering_network import Interference
+    from stage import Copy, Stage
+
+    from cambista.chains.base import ChainAdapter, SignedTx, Transfer
+
+NETWORK_CALLS = ("check_testnet", "find_deposits", "deposit_state", "sign", "broadcast", "tx_state")
+OTHER_ETH = "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359"
+THIRD_ETH = "0xD1220A0cf47c7B9Be7A2E6BA89F429762e7b9aDb"
+TO_OTHER_ETH = {**SOL_TO_ETH, "payout_address": OTHER_ETH}
+TO_THIRD_ETH = {**SOL_TO_ETH, "payout_address": THIRD_ETH}
+
+
+@dataclass(frozen=True)
+class Direction:
+    name: str
+    open_status: str
+    happy_end: str
+    queue: Callable[[Stage, Copy], Awaitable[dict[str, str]]]
+
+    @override
+    def __str__(self) -> str:
+        return self.name
+
+
+PAYOUT = Direction("payout", "paying_out", "completed", lambda stage, copy: stage.queue_payout(copy, **SOL_TO_ETH))
+REFUND = Direction("refund", "refunding", "refunded", lambda stage, copy: stage.queue_refund(copy))
+
+
+class BreakingNetwork(InterferingNetwork):
+    def __init__(self, network: ChainAdapter) -> None:
+        super().__init__(network)
+        self.broken: dict[str, Exception] = {}
+        self.sent: list[str] = []
+
+    @override
+    async def sign(self, transfer: Transfer) -> SignedTx:
+        return await self._around("sign", lambda: self._sign_or_break(transfer))
+
+    async def _sign_or_break(self, transfer: Transfer) -> SignedTx:
+        if transfer.to_address in self.broken:
+            raise self.broken[transfer.to_address]
+
+        return await self._network.sign(transfer)
+
+    @override
+    async def broadcast(self, tx: SignedTx) -> None:
+        self.sent.append(tx.tx_hash)
+        await super().broadcast(tx)
+
+    def go_down(self, error: Exception | None = None) -> None:
+        self.before |= dict.fromkeys(NETWORK_CALLS, failing(error or ProviderDownError("no answer")))
+
+    def come_back(self) -> None:
+        self.before.clear()
+
+
+def failing(error: Exception) -> Interference:
+    async def fail() -> None:
+        raise error
+
+    return fail
+
+
+async def wait_out(stage: Stage, copy: Copy, *waits: int) -> None:
+    await copy.pay_out("ETH")
+
+    for wait in waits:
+        stage.clock.advance(wait)
+        await copy.pay_out("ETH")
+
+
+async def let_time_pass(stage: Stage, copy: Copy, seconds: int, step: int = 60) -> None:
+    for _ in range(seconds // step):
+        stage.clock.advance(step)
+        await copy.pay_out("ETH")
