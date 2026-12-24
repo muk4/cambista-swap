@@ -27,6 +27,8 @@ SOMEBODY = "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc"
 PLAIN_TRANSFER_GAS = 21_000
 REFUSING_CODE = "0x60006000fd"
 SETTINGS = EthereumConfig()
+THROUGHPUT_UNITS = {"eth_blockNumber": 10, "eth_getBlockReceipts": 500}
+UNITS_IN_10_SECONDS = 3000
 ANVIL_COMMAND = f"anvil --host 0.0.0.0 --chain-id {SETTINGS.chain_id} --hardfork amsterdam --no-mining --quiet"
 
 
@@ -80,6 +82,7 @@ class LaggingProvider(EthereumProvider):
         self.block_age_seconds = 0
         self.answers_between_outages = 0
         self._answers = 0
+        self.units_left: int | None = None
 
     @override
     async def ask(self, method: str, *question: object) -> Any:
@@ -87,6 +90,7 @@ class LaggingProvider(EthereumProvider):
             return None
 
         self._answers += 1
+        self._use_units(method)
 
         if self.answers_between_outages and self._answers % self.answers_between_outages == 0:
             message = "the provider is down for a moment"
@@ -96,6 +100,16 @@ class LaggingProvider(EthereumProvider):
             return await self._ask_now(method, question)
 
         return await self._ask_behind(self.outdated_head, method, question)
+
+    def _use_units(self, method: str) -> None:
+        if self.units_left is None:
+            return
+
+        self.units_left -= THROUGHPUT_UNITS.get(method, 20)
+
+        if self.units_left < 0:
+            message = f"{method} failed with status 429"
+            raise ProviderUnavailableError(message)
 
     async def _ask_now(self, method: str, question: tuple[object, ...]) -> Any:  # noqa: ANN401 - the answer of Anvil can be anything
         answer = await super().ask(method, *question)

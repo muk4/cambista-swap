@@ -8,7 +8,7 @@ from eth_account import Account
 from eth_account.typed_transactions.typed_transaction import TypedTransaction
 from hexbytes import HexBytes
 from interfering_network import InterferingNetwork
-from local_ethereum import DEPOSIT_SEED, PLAIN_TRANSFER_GAS, SETTINGS, SOMEBODY, LocalEthereum
+from local_ethereum import DEPOSIT_SEED, PLAIN_TRANSFER_GAS, SETTINGS, SOMEBODY, UNITS_IN_10_SECONDS, LocalEthereum
 from swapping import SOL_TO_ETH
 
 from cambista.chains.base import (
@@ -149,6 +149,26 @@ async def test_failed_transfers_tokens_and_transfers_from_contracts_are_no_depos
     assert network.held(address) == AMOUNT
     assert len(receipts[2]["logs"]) == 1
     assert (await network.find_deposits([address, refusing, token], cursor)).deposits == []
+
+
+async def test_a_flood_of_tiny_transfers_in_one_block_is_read_within_the_free_rate(network: LocalEthereum) -> None:
+    address, refusing, other = (network.deposit_address(index) for index in (1, 2, 3))
+    network.pay(address, AMOUNT)
+    network.mine()
+    cursor = (await network.find_deposits([address], None)).cursor
+    network.anvil.ask("anvil_setCode", refusing, "0x60006000fd")
+    tiny = {"from": SOMEBODY, "value": "0x1", "gas": hex(50_000)}
+    tx_hashes = network.anvil.ask_all([("eth_sendTransaction", ({**tiny, "to": to},)) for to in [address] * 300 + [refusing] * 2])
+    network.mine()
+    expected = network.pay(other, AMOUNT)
+    network.mine()
+
+    network.provider.units_left = UNITS_IN_10_SECONDS
+    reading = await network.find_deposits([address, refusing, other], cursor)
+
+    found = [deposit.tx_hash for deposit in reading.deposits]
+    assert (sorted(found[:-1]), found[-1]) == (sorted(tx_hashes[:300]), expected)
+    assert reading.is_complete
 
 
 async def test_a_first_read_goes_a_hundred_blocks_back(network: LocalEthereum) -> None:

@@ -50,6 +50,7 @@ class EthereumConfig:
     first_read_blocks: int = 100
     newest_block_seconds: float = 120
     blocks_at_once: int = 5
+    single_receipts: int = 3
 
 
 ETHEREUM = EthereumConfig()

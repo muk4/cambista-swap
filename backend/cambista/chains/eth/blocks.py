@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from cambista.chains.base import ProviderUnavailableError
-from cambista.chains.eth.provider import has_text, is_list, is_record, quantity
+from cambista.chains.eth.provider import quantity, records
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -36,14 +36,7 @@ class EthereumBlocks:
 
     async def read(self, number: int) -> Block:
         found = await self._ask(number, with_transactions=True)
-
-        answered = found.get("transactions")
-        listed = answered if is_list(answered) else [None]
-        transactions = [one for one in listed if is_record(one) and has_text(one, TRANSACTION_FIELDS)]
-
-        if len(transactions) < len(listed):
-            message = f"The provider answered with unreadable transactions of block {number}"
-            raise ProviderUnavailableError(message)
+        transactions = records(found.get("transactions"), TRANSACTION_FIELDS)
 
         return Block(number, found["hash"], found["parentHash"], quantity(found["timestamp"]), transactions)
 

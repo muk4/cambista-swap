@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 HEX_NUMBER = re.compile("0x[0-9a-fA-F]+")
 TEXT_FIELDS = {
-    "eth_getTransactionReceipt": ("blockNumber", "blockHash", "status"),
+    "eth_getTransactionReceipt": ("transactionHash", "blockNumber", "blockHash", "status"),
     "eth_getBlockByNumber": ("hash", "parentHash", "timestamp"),
     "eth_getTransactionByHash": ("hash",),
 }
@@ -33,6 +33,17 @@ def is_list(answer: object) -> TypeGuard[list[object]]:
 
 def has_text(record: Mapping[str, object], fields: tuple[str, ...]) -> bool:
     return all(isinstance(record.get(field), str) for field in fields)
+
+
+def records(answer: object, fields: tuple[str, ...]) -> list[Mapping[str, Any]]:
+    listed = answer if is_list(answer) else [None]
+    readable = [one for one in listed if is_record(one) and has_text(one, fields)]
+
+    if len(readable) < len(listed):
+        message = "The provider answered with something else than a list of the expected records"
+        raise ProviderUnavailableError(message)
+
+    return readable
 
 
 def quantity(answer: object) -> int:
@@ -93,6 +104,9 @@ class EthereumProvider:
 
         message = f"{method} was answered with something else than expected"
         raise ProviderUnavailableError(message)
+
+    async def block_receipts(self, block_hash: str) -> list[Mapping[str, Any]]:
+        return records(await self._read("eth_getBlockReceipts", (block_hash,)), TEXT_FIELDS["eth_getTransactionReceipt"])
 
     async def send(self, raw_tx: bytes) -> None:
         quantity(await self.ask("eth_sendRawTransaction", f"0x{raw_tx.hex()}"))
