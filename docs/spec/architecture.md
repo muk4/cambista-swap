@@ -56,7 +56,7 @@ Quality is guarded by Biome (frontend) and by Ruff, Pyright and import-linter (b
 - `domain` imports nothing from the rest of the project. It is pure functions, so its tests take seconds.
 - `services` uses `domain`, `db`, `prices` and the network interface. The names ETH, SOL and BTC do not appear there in any condition. The network interface is in `chains/base.py`, and the price interface in `prices/base.py`. Import-linter forbids `services` from importing specific networks and Kraken.
 - `api` and `workers` only call `services`. They do not change statuses themselves.
-- Only `main.py` knows which networks are turned on. Ethereum is on when `ALCHEMY_API_KEY`, `PAYOUT_SEED` and `DEPOSIT_SEED` are all set, and with only some of them the application does not start. Stage 2 is a new file in `chains/` and an entry in the configuration.
+- Only `main.py` knows which networks are turned on. Ethereum and Solana are on when `ALCHEMY_API_KEY`, `PAYOUT_SEED` and `DEPOSIT_SEED` are all set, and with only some of them the application does not start. Stage 2 is a new file in `chains/` and an entry in the configuration.
 
 ### Network interface
 
@@ -91,13 +91,14 @@ TxState(kind, confirmations)
 - `balance` counts only transactions with all the required confirmations, so it changes at the same moment as `tx_state` becomes `confirmed`. The shared adapter tests check this.
 - `find_deposits` returns only transfers executed without an error, because a failed transfer is also in a block.
 - `sign` asks the network whether the transfer will go through, and calculates the fee itself. For a refund and for collecting funds it subtracts the fee from the amount, for a payout it does not. It sets the fee 2-3 times higher than the market fee. For Ethereum the whole fee is charged, so a refund leaves nothing on the address, and the gas comes from the network, because a transfer to a new address takes more of it.
+- A Solana account holds either nothing or at least a minimum that `sign` asks the network for. So a refund also takes along a remainder that could not stay, an address that would drop below the minimum after paying the fee sends nothing back (`AmountBelowFee`), and a payout below the minimum to a new address is `Rejected`.
 - `broadcast` only sends. Only `tx_state` tells whether a transaction went through. The adapter counts confirmations in its own way: ETH and BTC in blocks, Solana gives 0, and 1 once the level is `finalized`. The rest of the system and the frontend see only x of N.
 - Errors: `ProviderDown` (the provider does not respond), `Rejected` (no funds or the network refused), `AmountBelowFee`.
 
 | Difference | Ethereum | Solana | Bitcoin (stage 2) |
 |---|---|---|---|
-| Finding deposits | consecutive blocks, stepping back 6 blocks when the hash of the last read block no longer matches | the address transaction history since the last known one; a balance change is only a signal; several transfers in one transaction are added up | WebSocket, with reading addresses as a fallback |
-| When `dead` | another transaction with 6 confirmations used its nonce; `reverted` also only after 6 | its blockhash expired at the `finalized` level and it is not in the full history; we check with a margin of blocks, and a read error is never `dead` | another, confirmed transaction spent its funds |
+| Finding deposits | consecutive blocks, stepping back 6 blocks when the hash of the last read block no longer matches | the address transaction history since the last known slot; a balance change is only a signal, so an address with money is also read once a minute, and a read counts only when the history explains the balance; several transfers in one transaction are added up, transfers made by programs do not count | WebSocket, with reading addresses as a fallback |
+| When `dead` | another transaction with 6 confirmations used its nonce; `reverted` also only after 6 | its blockhash expired at the `finalized` level and it is neither in the full history nor among the transactions of its sender; we check with a margin of blocks, and a read error is never `dead` | another, confirmed transaction spent its funds |
 
 ### Tables
 

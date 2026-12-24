@@ -77,7 +77,7 @@ class SolanaSigner:
 
     async def check(self, payment: Payment, lifetime: Lifetime) -> None:
         unsigned = b64encode(bytes(Transaction.new_unsigned(self._message(payment, lifetime)))).decode()
-        question = {**FINALIZED, "encoding": "base64", "sigVerify": False, "minContextSlot": lifetime.slot}
+        question = {**FINALIZED, "encoding": "base64", "sigVerify": False}
         problem = (await self._provider.seen(SIMULATION, "simulateTransaction", unsigned, question, since_slot=lifetime.slot)).value.err
 
         if is_refusal(problem):

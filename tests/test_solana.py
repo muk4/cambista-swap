@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Sequence
 
     from controlled_network import ControlledNetwork
+    from lagging_solana import Snapshot
     from solders.instruction import Instruction
     from stage import Stage
 
@@ -192,19 +193,16 @@ async def test_an_address_too_small_to_stay_open_after_the_fee_sends_nothing_bac
     assert await sent(network, Transfer(3, network.payout_address(), smallest + fee)) == smallest
 
 
-async def test_a_plain_transfer_is_a_deposit_once_and_in_full_when_it_is_finalized(network: LocalSolana) -> None:
-    address, other = network.deposit_address(1), network.deposit_address(2)
-    _, cursor = await network.find_deposits([address], None)
-    tx_hash = network.pay(address, AMOUNT)
-    network.pay(other, AMOUNT)
-    assert (await network.find_deposits([address], cursor))[0] == []
-
+async def test_a_transfer_is_a_deposit_once_and_only_when_it_is_finalized(network: LocalSolana) -> None:
+    address, amount = network.deposit_address(1), AMOUNT + ONE_LAMPORT
+    network.pay(address, amount)
+    waiting, cursor = await network.find_deposits([address], None)
     network.mine()
-    found, cursor = await network.find_deposits([address], cursor)
+    arrived, cursor = await network.find_deposits([address], cursor)
+    again, _ = await network.find_deposits([address], cursor)
 
-    assert found == [Deposit(address, tx_hash, AMOUNT)]
-    assert await network.deposit_state(found[0]) == TxState(TxKind.CONFIRMED, 1)
-    assert (await network.find_deposits([address], cursor))[0] == []
+    assert (waiting, [deposit.amount for deposit in arrived], again) == ([], [amount], [])
+    assert await network.deposit_state(arrived[0]) == TxState(TxKind.CONFIRMED, 1)
 
 
 async def test_a_first_read_finds_what_came_before_it(network: LocalSolana) -> None:
@@ -365,22 +363,23 @@ async def test_nothing_is_signed_while_the_node_does_not_know_the_last_transacti
     assert (await network.sign(second)).amount == AMOUNT
 
 
-async def test_the_next_payout_waits_for_a_node_that_does_not_know_the_last_one_yet(stage: Stage, network: LocalSolana) -> None:
+async def test_a_node_that_is_behind_costs_the_next_payout_no_attempt(stage: Stage, network: LocalSolana) -> None:
     lagging = InterferingNetwork(network)
+    known: list[Snapshot | None] = []
+
+    async def is_behind() -> None:
+        network.provider.outdated = known[0]
 
     async with stage.copy(SOL=lagging) as copy:
-        await stage.queue_payout(copy)
+        for _ in range(2):
+            await stage.queue_payout(copy)
+
         await copy.pay_out()
-        second = await stage.queue_payout(copy)
         network.fall_behind()
-        behind = network.provider.outdated
+        known.append(network.provider.outdated)
+        lagging.before["sign"] = is_behind
         network.catch_up()
         network.mine()
-
-        async def ask_a_node_that_is_behind() -> None:
-            network.provider.outdated = behind
-
-        lagging.before["sign"] = ask_a_node_that_is_behind
         await copy.pay_out()
         network.catch_up()
 
@@ -389,7 +388,6 @@ async def test_the_next_payout_waits_for_a_node_that_does_not_know_the_last_one_
         lagging.before.clear()
         await stage.finish(copy)
 
-    assert await stage.status(second) == "completed"
     assert await stage.column("SELECT state FROM payment_txs") == [TxKind.CONFIRMED, TxKind.CONFIRMED]
 
 

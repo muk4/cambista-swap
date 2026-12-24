@@ -1,13 +1,16 @@
 import asyncio
 from collections import Counter
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from aiohttp import web
+from local_ethereum import DEPOSIT_SEED, PAYOUT_SEED
+
+from cambista.config import Config
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
+    from collections.abc import AsyncGenerator, Mapping
 
 API_KEY = "not-a-real-key-Zx81"
 DEVNET_GENESIS_HASH = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"
@@ -51,9 +54,20 @@ class Failure:
         return {"code": self.code, "message": self.message, "data": self.data}
 
 
+def config_on(provider: ScriptedProvider, seconds: float) -> Config:
+    config = Config(database_url="", alchemy_api_key=API_KEY, payout_seed=PAYOUT_SEED, deposit_seed=DEPOSIT_SEED)
+
+    return replace(
+        config,
+        ethereum=replace(config.ethereum, provider_url=provider.url, call_seconds=seconds),
+        solana=replace(config.solana, provider_url=provider.url, call_seconds=seconds),
+    )
+
+
 @asynccontextmanager
-async def scripted_provider() -> AsyncGenerator[ScriptedProvider]:
+async def scripted_provider(answers: Mapping[str, object] | None = None) -> AsyncGenerator[ScriptedProvider]:
     provider = ScriptedProvider()
+    provider.answers |= answers or {}
     app = web.Application()
     app.router.add_post("/v2/{key}", provider.answer)
     runner = web.AppRunner(app, access_log=None)

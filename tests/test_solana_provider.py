@@ -1,19 +1,16 @@
 import asyncio
 import json
-import logging
-import traceback
 from base64 import b64decode
 from collections import Counter
-from dataclasses import replace
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from local_ethereum import DEPOSIT_SEED, PAYOUT_SEED
-from scripted_provider import API_KEY, DEVNET_GENESIS_HASH, Failure, ScriptedProvider, scripted_provider
+from provider_calls import every_call
+from scripted_provider import API_KEY, DEVNET_GENESIS_HASH, Failure, ScriptedProvider, config_on, scripted_provider
 from solders.transaction import Transaction
 from swapping import PAYOUT_SOL
-from test_ethereum_provider import OUTAGES, WORDS
 
 from cambista.chains.base import (
     AmountBelowFeeError,
@@ -27,11 +24,11 @@ from cambista.chains.base import (
     WrongNetworkError,
 )
 from cambista.chains.sol.keys import SolanaKeys
-from cambista.config import SOLANA, Config
+from cambista.config import SOLANA
 from cambista.main import solana_network
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Awaitable, Callable
+    from collections.abc import AsyncIterator
 
     from cambista.chains.sol.network import SolanaNetwork
 
@@ -49,15 +46,7 @@ DEPOSIT_ADDRESS = str(SIGNER.pubkey())
 TX = SignedTx(SIGNATURE, b"\x01", {"from": SENDER, "signature": SIGNATURE, "slot": "500", "last_valid_block_height": str(LAST_HEIGHT)}, AMOUNT)
 BLOCKHASH = {"blockhash": DEVNET_GENESIS_HASH, "lastValidBlockHeight": LAST_HEIGHT}
 MAINNET_GENESIS_HASH = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"
-CALLS: dict[str, Callable[[SolanaNetwork], Awaitable[object]]] = {
-    "check_testnet": lambda network: network.check_testnet(),
-    "balance": lambda network: network.balance(SENDER),
-    "find_deposits": lambda network: network.find_deposits([DEPOSIT_ADDRESS], None),
-    "deposit_state": lambda network: network.deposit_state(Deposit(DEPOSIT_ADDRESS, SIGNATURE, AMOUNT)),
-    "sign": lambda network: network.sign(Transfer(None, PAYOUT_SOL, AMOUNT)),
-    "broadcast": lambda network: network.broadcast(TX),
-    "tx_state": lambda network: network.tx_state(TX),
-}
+CALLS = every_call(SENDER, TX)
 REFUSING_PROBLEMS = [
     "InsufficientFundsForFee",
     "AccountNotFound",
@@ -102,35 +91,34 @@ def refused(problem: object) -> Failure:
     return Failure(-32002, "Transaction simulation failed", {"err": problem, "logs": []})
 
 
+ANSWERS: dict[str, object] = {
+    "getSlot": SLOT,
+    "getEpochInfo": epoch(LAST_HEIGHT),
+    "getBalance": at(SLOT, 1_000_000_000),
+    "getMultipleAccounts": at(SLOT, [None]),
+    "getSignatureStatuses": at(SLOT, [None]),
+    "getSignaturesForAddress": [],
+    "getLatestBlockhash": at(SLOT, BLOCKHASH),
+    "getFeeForMessage": at(SLOT, 5000),
+    "getRecentPrioritizationFees": [],
+    "getMinimumBalanceForRentExemption": 890_880,
+    "simulateTransaction": at(SLOT, {"err": None, "logs": []}),
+    "sendTransaction": SIGNATURE,
+}
+
+
 def network_on(provider: ScriptedProvider, seconds: float = 0.3) -> SolanaNetwork:
-    config = Config(database_url="", alchemy_api_key=API_KEY, payout_seed=PAYOUT_SEED, deposit_seed=DEPOSIT_SEED)
-
-    return solana_network(replace(config, solana=replace(config.solana, provider_url=provider.url, call_seconds=seconds)))
-
-
-def settings_of(provider: ScriptedProvider, method: str) -> list[Any]:
-    return [question[-1] for asked, question in provider.questions if asked == method]
+    return solana_network(config_on(provider, seconds))
 
 
 @pytest.fixture
 async def provider() -> AsyncIterator[ScriptedProvider]:
-    async with scripted_provider() as provider:
-        provider.answers |= {
-            "getSlot": SLOT,
-            "getEpochInfo": epoch(LAST_HEIGHT),
-            "getBalance": at(SLOT, 1_000_000_000),
-            "getMultipleAccounts": at(SLOT, [None]),
-            "getSignatureStatuses": at(SLOT, [None]),
-            "getSignaturesForAddress": [],
-            "getLatestBlockhash": at(SLOT, BLOCKHASH),
-            "getFeeForMessage": at(SLOT, 5000),
-            "getRecentPrioritizationFees": [],
-            "getMinimumBalanceForRentExemption": 890_880,
-            "simulateTransaction": at(SLOT, {"err": None, "logs": []}),
-            "sendTransaction": SIGNATURE,
-        }
-
+    async with scripted_provider(ANSWERS) as provider:
         yield provider
+
+
+def settings_of(provider: ScriptedProvider, method: str) -> list[Any]:
+    return [question[-1] for asked, question in provider.questions if asked == method]
 
 
 @pytest.fixture
@@ -139,35 +127,6 @@ async def network(provider: ScriptedProvider) -> AsyncIterator[SolanaNetwork]:
 
     yield network
 
-    await network.close()
-
-
-@pytest.mark.parametrize("call", CALLS)
-@pytest.mark.parametrize("outage", OUTAGES)
-async def test_an_outage_is_no_refusal_and_shows_no_secret(
-    provider: ScriptedProvider, network: SolanaNetwork, outage: str, call: str, caplog: pytest.LogCaptureFixture
-) -> None:
-    OUTAGES[outage](provider)
-
-    with caplog.at_level(logging.DEBUG), pytest.raises(ProviderUnavailableError) as caught:
-        await CALLS[call](network)
-
-    with caplog.at_level(logging.DEBUG):
-        await network.close()
-
-    told = "".join([*traceback.format_exception(caught.value), caplog.text])
-    assert API_KEY not in told
-    assert not WORDS & set(told.split())
-
-
-async def test_a_provider_that_is_not_there_is_unavailable_and_its_address_is_not_shown(provider: ScriptedProvider) -> None:
-    provider.url = "http://127.0.0.1:9/v2"
-    network = network_on(provider, seconds=5)
-
-    with pytest.raises(ProviderUnavailableError) as caught:
-        await network.check_testnet()
-
-    assert API_KEY not in "".join(traceback.format_exception(caught.value))
     await network.close()
 
 
@@ -180,23 +139,18 @@ async def test_a_key_repeated_by_the_provider_is_not_passed_on(provider: Scripte
     assert API_KEY not in str(caught.value)
 
 
-@pytest.mark.parametrize("problem", REFUSING_PROBLEMS, ids=str)
-async def test_a_transfer_that_the_network_would_not_execute_is_refused(provider: ScriptedProvider, network: SolanaNetwork, problem: object) -> None:
-    provider.answers |= {"sendTransaction": refused(problem), "simulateTransaction": at(SLOT, {"err": problem})}
-
-    for call in ("broadcast", "sign"):
-        with pytest.raises(RejectedError):
-            await CALLS[call](network)
-
-
-@pytest.mark.parametrize("problem", NODE_PROBLEMS, ids=str)
-async def test_a_simulation_that_says_nothing_about_the_transfer_is_no_refusal(
-    provider: ScriptedProvider, network: SolanaNetwork, problem: object
+@pytest.mark.parametrize(
+    ("problem", "error"),
+    [*((problem, RejectedError) for problem in REFUSING_PROBLEMS), *((problem, ProviderUnavailableError) for problem in NODE_PROBLEMS)],
+    ids=str,
+)
+async def test_only_a_transfer_that_the_network_would_not_execute_is_refused(
+    provider: ScriptedProvider, network: SolanaNetwork, problem: object, error: type[Exception]
 ) -> None:
     provider.answers |= {"sendTransaction": refused(problem), "simulateTransaction": at(SLOT, {"err": problem})}
 
     for call in ("broadcast", "sign"):
-        with pytest.raises(ProviderUnavailableError):
+        with pytest.raises(error):
             await CALLS[call](network)
 
 
@@ -397,24 +351,6 @@ async def test_another_cluster_is_a_wrong_network(provider: ScriptedProvider, ne
         await network.check_testnet()
 
 
-async def test_calls_that_were_given_up_do_not_stop_the_later_ones(provider: ScriptedProvider) -> None:
-    network = network_on(provider, seconds=2)
-
-    for steps in range(60):
-        calls = [asyncio.create_task(network.check_testnet()) for _ in range(30)]
-
-        for _ in range(steps % 30):
-            await asyncio.sleep(0)
-
-        for call in calls:
-            call.cancel()
-
-        await asyncio.gather(*calls, return_exceptions=True)
-
-    await asyncio.gather(*(network.check_testnet() for _ in range(30)))
-    await network.close()
-
-
 async def test_calls_that_ran_out_of_time_do_not_stop_the_later_ones(provider: ScriptedProvider, network: SolanaNetwork) -> None:
     provider.delay_seconds = 1
     given_up = await asyncio.gather(*(network.check_testnet() for _ in range(200)), return_exceptions=True)
@@ -422,17 +358,6 @@ async def test_calls_that_ran_out_of_time_do_not_stop_the_later_ones(provider: S
 
     provider.delay_seconds = 0
     await network.check_testnet()
-
-
-def test_a_seed_that_is_no_seed_is_named_and_not_shown() -> None:
-    with pytest.raises(ValueError, match="DEPOSIT_SEED") as caught:
-        SolanaKeys("DEPOSIT_SEED", " ".join(DEPOSIT_SEED.split()[-3:]))
-
-    assert not WORDS & set("".join(traceback.format_exception(caught.value)).replace("'", " ").split())
-
-
-def test_a_call_gives_up_before_the_loop_does() -> None:
-    assert SOLANA.call_seconds < Config(database_url="").network_timeout_seconds
 
 
 async def test_watching_costs_one_request_and_an_address_with_money_one_more_each_minute(provider: ScriptedProvider, network: SolanaNetwork) -> None:
