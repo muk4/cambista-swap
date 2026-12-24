@@ -13,6 +13,7 @@ export const en = {
     assetSent: "Asset you send",
     assetReceived: "Asset you get",
     rate: "Rate",
+    returnToLast: "Return to your last swap",
     floating: (fee: string): string => `Floating, ${fee}% fee`,
     fixed: (fee: string): string => `Fixed, ${fee}% fee`,
     limits: (limits: Limits, asset: string): string =>
@@ -65,6 +66,13 @@ export const en = {
     belowFee: "The deposit is smaller than the refund fee, we cannot send it back.",
     depositRecorded: "Your deposit is recorded, do not send another one.",
     missing: { title: "There is no such swap", advice: "Check the link.", newSwap: "New swap" },
+    seePayout: "See the payout in the explorer",
+    seeRefund: "See the refund in the explorer",
+    saveLink: "Save the link to come back to the swap",
+    copyLink: "Copy link",
+    linkCopied: "Link copied",
+    copyRefused: "Could not copy the link. Copy it yourself.",
+    swapLink: "Swap link",
   },
   eventLog: {
     title: "Events",
