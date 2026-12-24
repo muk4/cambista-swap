@@ -61,11 +61,11 @@
     <p class="error indented" id="network-error" role="alert">{{ order.confirmationMissing }}</p>
   }
 
-  <app-turnstile />
-
-  @if (message()) {
-    <p class="message" id="order-message" role="alert">{{ message() }}</p>
-  }
-
-  <button type="submit" class="primary" [disabled]="isSending()" [attr.aria-busy]="isSending()">{{ order.create }}</button>
+  <app-send-swap
+    [create]="create()"
+    [question]="question()"
+    [known]="known()"
+    [deposit]="deposit()"
+    (fieldsRefused)="markRefused($event)"
+  />
 </form>

@@ -74,7 +74,7 @@ export class Header {
   protected readonly section = computed(() => {
     const path = this.url().split(/[?#]/u)[0] ?? "";
 
-    return path.startsWith("/swap/") ? "/" : path;
+    return path.startsWith("/swap/") || path === "/example" ? "/" : path;
   });
 
   protected choose(click: MouseEvent): void {

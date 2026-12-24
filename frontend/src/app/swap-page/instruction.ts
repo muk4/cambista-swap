@@ -54,8 +54,12 @@ import { ExplorerLink } from "./explorer-link";
       @case ("failed") {
         <div class="failed">
           <h1>{{ page.failed }}</h1>
-          <p>{{ swap().reason === "below_fee" ? page.belowFee : "" }} {{ page.depositRecorded }}</p>
-          <p>{{ page.furtherDeposits.stay }} {{ page.furtherDeposits.contact }}</p>
+          @if (isNotDeposited()) {
+            <p>{{ texts.current().example.notDeposited }}</p>
+          } @else {
+            <p>{{ swap().reason === "below_fee" ? page.belowFee : "" }} {{ page.depositRecorded }}</p>
+            <p>{{ page.furtherDeposits.stay }} {{ page.furtherDeposits.contact }}</p>
+          }
           @if (contactLink(); as link) {
             <a [href]="link">{{ page.contact.link }}</a>
           }
@@ -80,6 +84,11 @@ export class Instruction {
   private readonly document = inject(DOCUMENT);
 
   protected readonly texts = inject(Texts);
+  protected readonly isNotDeposited = computed(() => {
+    const { is_example: isExample, reason, confirmations } = this.swap();
+
+    return isExample && reason === "payment_failed" && confirmations === null;
+  });
   protected readonly address = computed(() => shortenAddress(this.swap().payout_address));
   protected readonly progress = computed(() => {
     const confirmations = this.swap().confirmations;

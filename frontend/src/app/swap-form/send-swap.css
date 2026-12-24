@@ -1,0 +1,13 @@
+:host {
+  display: block;
+}
+
+button {
+  margin-top: 2rem;
+}
+
+@media (max-width: 30rem) {
+  button {
+    width: 100%;
+  }
+}

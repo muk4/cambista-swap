@@ -38,7 +38,7 @@ function clockTime(seconds: number): string {
   selector: "app-swap-page",
   imports: [Deposit, EventLog, Instruction, RouterLink, ServerNotice, Steps, SwapActions],
   templateUrl: "./swap-page.html",
-  styleUrl: "./swap-page.css",
+  styleUrls: ["./swap-page.css", "../example-note.css"],
 })
 export class SwapPage {
   private readonly swaps = inject(Swaps);

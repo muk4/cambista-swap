@@ -128,8 +128,22 @@ export const pl: Dictionary = {
     retrying: {
       payout: (progress) => `Wypłata nieudana, ponawiamy (${progress})`,
       refund: (progress) => `Zwrot nieudany, ponawiamy (${progress})`,
+      deposit: (progress) => `Wpłata nieudana, ponawiamy (${progress})`,
     },
-    paymentFailed: { payout: "Wypłata nie powiodła się", refund: "Zwrot nie powiódł się" },
+    paymentFailed: { payout: "Wypłata nie powiodła się", refund: "Zwrot nie powiódł się", deposit: "Wpłata nie powiodła się" },
+  },
+  example: {
+    noWallet: "Nie masz portfela?",
+    show: "Pokaż na przykładzie",
+    title: "To przykład, nie potrzebujesz portfela",
+    filledIn: "Wpisaliśmy adresy portfeli testowych. Kliknij „Utwórz swap”, a wpłatę wyślemy za Ciebie.",
+    own: "Wpisz własne dane",
+    worth: (usd) => `Około ${usd} USD`,
+    testWallet: (asset) => `Portfel testowy ${asset}`,
+    used: "Dzisiejsze przykłady się skończyły. Spróbuj ponownie jutro.",
+    depositing: "Wpłacamy za Ciebie, nic nie musisz robić",
+    watch: "Poczekaj, aż sieć potwierdzi wpłatę, zwykle 1-2 minuty. Poniżej widzisz to, co w zwykłym swapie: kwotę i adres do wpłaty.",
+    notDeposited: "Nie udało się nam wpłacić w tym przykładzie, więc nic nie wymieniliśmy.",
   },
   howItWorks: {
     title: "Jak to działa",

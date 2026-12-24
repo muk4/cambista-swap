@@ -1,0 +1,27 @@
+.example-note {
+  margin-bottom: 1.5rem;
+  padding: 0.9375rem 1.0625rem;
+  border: 1px solid var(--good-edge);
+  border-radius: 0.375rem;
+  background: var(--good-surface);
+  color: var(--good-ink);
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+
+.example-note p {
+  margin: 0;
+}
+
+.example-note p + p,
+.example-note a {
+  margin-top: 0.5rem;
+}
+
+.example-note a {
+  display: inline-block;
+}
+
+.example-title {
+  font-weight: 700;
+}
