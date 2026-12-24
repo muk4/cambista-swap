@@ -15,7 +15,7 @@ NEWEST_TRANSACTION_VERSION = 1
 class Entry:
     signature: str
     slot: int
-    has_failed: bool
+    has_failed: bool = False
 
 
 @dataclass(frozen=True)
@@ -25,42 +25,52 @@ class Effect:
 
 
 @dataclass(frozen=True)
-class Entries:
-    new: list[Entry]
-    newest: Entry | None
+class Page:
+    entries: list[Entry]
+    is_last: bool
 
 
 class SolanaHistory:
     def __init__(self, provider: SolanaProvider, signatures_at_once: int) -> None:
         self._provider = provider
         self._signatures_at_once = signatures_at_once
+        self._searched_down_to: dict[str, str] = {}
 
-    async def between(self, address: str, after: int, through: int) -> Entries:
-        found: list[Entry] = []
-        page = {**FINALIZED, "minContextSlot": through, "limit": self._signatures_at_once}
+    async def page(self, address: str, since_slot: int, before: str | None = None) -> Page:
+        question: dict[str, object] = {**FINALIZED, "minContextSlot": since_slot, "limit": self._signatures_at_once}
 
+        if before is not None:
+            question["before"] = before
+
+        rows = await self._provider.ask(HISTORY, "getSignaturesForAddress", address, question)
+
+        return Page([Entry(row.signature, row.slot, row.err is not None) for row in rows], len(rows) < self._signatures_at_once)
+
+    async def holds(self, address: str, sought: Entry, since_slot: int) -> bool:
         while True:
-            rows = await self._provider.ask(HISTORY, "getSignaturesForAddress", address, page)
-            found += [Entry(row.signature, row.slot, row.err is not None) for row in rows if row.slot <= through]
+            page = await self.page(address, since_slot, self._searched_down_to.get(sought.signature))
+            is_there = any(entry.signature == sought.signature for entry in page.entries)
 
-            if len(rows) < self._signatures_at_once or rows[-1].slot <= after:
-                return Entries([entry for entry in reversed(found) if entry.slot > after], found[0] if found else None)
+            if is_there or page.is_last or page.entries[-1].slot <= sought.slot:
+                self._searched_down_to.pop(sought.signature, None)
 
-            page["before"] = rows[-1].signature
+                return is_there
 
-    async def effect(self, address: str, entry: Entry) -> Effect:
+            self._searched_down_to[sought.signature] = page.entries[-1].signature
+
+    async def effect(self, address: str, signature: str) -> Effect:
         question = {**FINALIZED, "encoding": "jsonParsed", "maxSupportedTransactionVersion": NEWEST_TRANSACTION_VERSION}
-        transaction = await self._provider.ask(TRANSACTION, "getTransaction", entry.signature, question)
+        transaction = await self._provider.ask(TRANSACTION, "getTransaction", signature, question)
 
         if transaction is None:
-            message = f"The provider does not have the content of {entry.signature} yet"
+            message = f"The provider does not have the content of {signature} yet"
             raise ProviderUnavailableError(message)
 
         content = transaction.transaction.message
         balances = {key.pubkey: balance for key, balance in zip(content.keys, transaction.meta.balances_after, strict=False)}
 
         if address not in balances:
-            message = f"The provider gave {entry.signature} for {address}, which is not in it"
+            message = f"The provider gave {signature} for {address}, which is not in it"
             raise ProviderUnavailableError(message)
 
         transfers = [instruction.parsed.info for instruction in content.instructions if isinstance(instruction, SystemTransfer)]

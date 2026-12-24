@@ -26,6 +26,7 @@ class ScriptedProvider:
     status: int = 200
     raw_answer: str | None = None
     is_silent: bool = False
+    delay_seconds: float = 0
     asked: Counter[str] = field(default_factory=Counter[str])
     questions: list[tuple[str, list[object]]] = field(default_factory=list[tuple[str, list[object]]])
     closing: asyncio.Event = field(default_factory=asyncio.Event)
@@ -36,6 +37,7 @@ class ScriptedProvider:
         self.asked[method] += 1
         self.questions.append((method, question["params"]))
         found = self.answers.get(method)
+        await asyncio.sleep(self.delay_seconds)
 
         if callable(found):
             found = found(*question["params"])

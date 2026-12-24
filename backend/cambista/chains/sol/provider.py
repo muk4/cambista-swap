@@ -20,6 +20,7 @@ FAILED_SIMULATION = -32002
 BEHIND = {-32005, -32016}
 FAILURE = TypeAdapter(Simulation)
 FINALIZED = {"commitment": "finalized"}
+CONFIRMED = {"commitment": "confirmed"}
 
 
 class FailedSimulationError(ProviderUnavailableError):

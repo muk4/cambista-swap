@@ -19,6 +19,8 @@ from cambista.chains.sol.provider import FINALIZED, NodeBehindError
 from cambista.chains.sol.refusal import is_refusal
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from solders.keypair import Keypair
 
     from cambista.chains.sol.provider import SolanaProvider
@@ -48,6 +50,7 @@ class Payment:
     to_address: str
     lamports: int
     unit_price: int
+    level: Mapping[str, str]
 
 
 class SolanaSigner:
@@ -61,7 +64,7 @@ class SolanaSigner:
         return Lifetime(latest.value.blockhash, latest.value.last_valid_block_height, latest.context.slot)
 
     async def raised_fee(self, sender: str, to_address: str, lifetime: Lifetime) -> Fee:
-        plain = b64encode(bytes(self._message(Payment(sender, to_address, 1, 0), lifetime))).decode()
+        plain = b64encode(bytes(self._message(Payment(sender, to_address, 1, 0, FINALIZED), lifetime))).decode()
         base, recent = await asyncio.gather(
             self._provider.seen(MESSAGE_FEE, "getFeeForMessage", plain, FINALIZED, since_slot=lifetime.slot),
             self._provider.ask(RECENT_FEES, "getRecentPrioritizationFees"),
@@ -127,7 +130,7 @@ class SolanaSigner:
 
     async def _simulated(self, payment: Payment, lifetime: Lifetime) -> object:
         unsigned = b64encode(bytes(Transaction.new_unsigned(self._message(payment, lifetime)))).decode()
-        question = {**FINALIZED, "encoding": "base64", "sigVerify": False}
+        question = {**payment.level, "encoding": "base64", "sigVerify": False}
 
         return (await self._provider.seen(SIMULATION, "simulateTransaction", unsigned, question, since_slot=lifetime.slot)).value.err
 

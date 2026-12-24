@@ -5,9 +5,10 @@ from typing import TYPE_CHECKING
 from cambista.chains.base import AmountBelowFeeError, OwnAddresses, ProviderUnavailableError, RejectedError, TxKind, TxState
 from cambista.chains.sol.answers import BALANCE, EPOCH, NUMBER, SIGNATURE, STATUSES
 from cambista.chains.sol.deposit_reader import DepositReader
-from cambista.chains.sol.history import SolanaHistory
+from cambista.chains.sol.history import Entry, SolanaHistory
 from cambista.chains.sol.lamports import from_lamports, to_lamports
-from cambista.chains.sol.provider import FINALIZED, FailedSimulationError
+from cambista.chains.sol.outgoing_money import OutgoingMoney
+from cambista.chains.sol.provider import CONFIRMED, FINALIZED, FailedSimulationError
 from cambista.chains.sol.refusal import is_refusal
 from cambista.chains.sol.sent import Sent
 from cambista.chains.sol.signer import Payment, SolanaSigner
@@ -39,7 +40,8 @@ class SolanaNetwork(OwnAddresses["SolanaKeys"]):
         self._provider = provider
         self._config = config
         self._history = SolanaHistory(provider, config.signatures_at_once)
-        self._deposits = DepositReader(provider, self._history, config)
+        self._outgoing = OutgoingMoney()
+        self._deposits = DepositReader(provider, self._history, self._outgoing, config)
         self._signer = SolanaSigner(provider, config)
         self._last_confirmed_slot = 0
 
@@ -47,7 +49,7 @@ class SolanaNetwork(OwnAddresses["SolanaKeys"]):
         await self._provider.in_time(self._provider.check_genesis(self._config.genesis_hash))
 
     async def balance(self, address: str) -> Decimal:
-        return from_lamports(await self._provider.in_time(self._lamports(address, self._last_confirmed_slot)))
+        return from_lamports(await self._provider.in_time(self._lamports(address, self._last_confirmed_slot, FINALIZED)))
 
     async def sign(self, transfer: Transfer) -> SignedTx:
         return await self._provider.in_time(self._sign(transfer))
@@ -60,8 +62,8 @@ class SolanaNetwork(OwnAddresses["SolanaKeys"]):
 
     async def broadcast(self, tx: SignedTx) -> None:
         sent = Sent.read(tx.chain_data)
-        self._deposits.expect_money_to_leave(sent.sender)
-        settings = {"encoding": "base64", "preflightCommitment": "finalized", "minContextSlot": sent.slot}
+        self._outgoing.expect(sent.sender, sent.signature)
+        settings = {"encoding": "base64", "preflightCommitment": "confirmed", "minContextSlot": sent.slot}
 
         try:
             await self._provider.in_time(self._provider.ask(SIGNATURE, "sendTransaction", b64encode(tx.raw_tx).decode(), settings))
@@ -78,8 +80,8 @@ class SolanaNetwork(OwnAddresses["SolanaKeys"]):
     async def close(self) -> None:
         await self._provider.close()
 
-    async def _lamports(self, address: str, since_slot: int) -> int:
-        return (await self._provider.seen(BALANCE, "getBalance", address, FINALIZED, since_slot=since_slot)).value
+    async def _lamports(self, address: str, since_slot: int, level: Mapping[str, str]) -> int:
+        return (await self._provider.seen(BALANCE, "getBalance", address, level, since_slot=since_slot)).value
 
     async def _status(self, signature: str) -> Status | None:
         return (await self._provider.seen(STATUSES, "getSignatureStatuses", [signature], WITH_HISTORY)).value[0]
@@ -104,7 +106,7 @@ class SolanaNetwork(OwnAddresses["SolanaKeys"]):
             state = TxState(TxKind.DEAD)
 
         if state.kind in {TxKind.CONFIRMED, TxKind.REVERTED, TxKind.DEAD}:
-            self._deposits.no_more_money_leaves(sent.sender, self._last_confirmed_slot)
+            self._outgoing.expect(sent.sender, sent.signature, self._last_confirmed_slot)
 
         return state
 
@@ -120,9 +122,7 @@ class SolanaNetwork(OwnAddresses["SolanaKeys"]):
         if status.value[0] is not None:
             return False
 
-        paid = await self._history.between(sent.sender, sent.slot, newest.slot)
-
-        return sent.signature not in {entry.signature for entry in paid.new}
+        return not await self._history.holds(sent.sender, Entry(sent.signature, sent.slot), newest.slot)
 
     async def _slot_of_the_last(self, chain_data: Mapping[str, str] | None) -> int:
         if chain_data is None:
@@ -144,9 +144,10 @@ class SolanaNetwork(OwnAddresses["SolanaKeys"]):
         keypair = self._payout_keys.keypair(0) if transfer.from_index is None else self._deposit_keys.keypair(transfer.from_index)
         sender = str(keypair.pubkey())
         lamports = to_lamports(transfer.amount)
+        level = FINALIZED if transfer.from_index is None else CONFIRMED
         lifetime = await self._signer.lifetime(max(self._last_confirmed_slot, await self._slot_of_the_last(transfer.after)))
         held, fee, smallest = await asyncio.gather(
-            self._lamports(sender, lifetime.slot),
+            self._lamports(sender, lifetime.slot, level),
             self._signer.raised_fee(sender, self.payout_address(), lifetime),
             self._provider.ask(NUMBER, "getMinimumBalanceForRentExemption", 0),
         )
@@ -165,7 +166,7 @@ class SolanaNetwork(OwnAddresses["SolanaKeys"]):
                 )
                 raise AmountBelowFeeError(message)
 
-        payment = Payment(sender, transfer.to_address, lamports, fee.unit_price)
+        payment = Payment(sender, transfer.to_address, lamports, fee.unit_price, level)
         await self._signer.check(payment, self.payout_address(), lifetime)
 
         return self._signer.sign(keypair, payment, lifetime)

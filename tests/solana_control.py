@@ -53,13 +53,13 @@ class SolanaControl(JsonRpc):
 
         return signatures
 
-    def wait_for(self, signatures: Iterable[str]) -> None:
+    def wait_for(self, signatures: Iterable[str], level: str = "finalized") -> None:
         waiting = list(signatures)
         deadline = time.monotonic() + FINALIZATION_SECONDS
 
-        while waiting and any(status is None or status["confirmationStatus"] != "finalized" for status in self._statuses(waiting)):
+        while waiting and any(status is None or status["confirmationStatus"] not in {level, "finalized"} for status in self._statuses(waiting)):
             if time.monotonic() > deadline:
-                pytest.fail(f"The validator did not finalize {waiting} in {FINALIZATION_SECONDS} seconds")
+                pytest.fail(f"The validator did not bring {waiting} to the level {level} in {FINALIZATION_SECONDS} seconds")
 
             time.sleep(0.02)
 

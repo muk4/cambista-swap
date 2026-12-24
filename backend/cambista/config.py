@@ -67,7 +67,13 @@ class SolanaConfig:
     accounts_at_once: int = 100
     histories_at_once: int = 5
     signatures_at_once: int = 1000
-    transactions_at_once: int = 20
+    transactions_one_by_one: int = 10
+    small_transfers: int = 10
+    large_transfer: Decimal = Decimal("0.001")
+    deposits_for_address: int = 20
+    address_seconds: float = 4
+    requests_for_address: int = 10
+    requests_for_read: int = 25
 
 
 ETHEREUM = EthereumConfig()

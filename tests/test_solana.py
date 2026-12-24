@@ -1,14 +1,17 @@
 import asyncio
 import time
+from base64 import b64encode
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from decimal import Decimal
+from itertools import batched
 from typing import TYPE_CHECKING
 
 import pytest
 from interfering_network import InterferingNetwork
 from local_solana import SIGNATURE_FEE, LocalSolana, local_solana
 from solana_control import FINALIZED
+from solders.compute_budget import set_compute_unit_limit
 from solders.hash import Hash
 from solders.keypair import Keypair
 from solders.message import MessageV0, MessageV1, TransactionConfig
@@ -18,11 +21,13 @@ from solders.transaction import VersionedTransaction
 from spl.token.constants import MINT_LEN, TOKEN_PROGRAM_ID
 from spl.token.instructions import close_account, create_associated_token_account, get_associated_token_address, initialize_mint, mint_to
 from spl.token.models import CloseAccountParams, InitializeMintParams, MintToParams
+from swapping import SOL_TO_ETH
 
 from cambista.chains.base import (
     AmountBelowFeeError,
     Deposit,
     ProviderUnavailableError,
+    Reading,
     RejectedError,
     Transfer,
     TxKind,
@@ -110,6 +115,23 @@ async def sent(network: LocalSolana, order: Transfer) -> Decimal:
     return tx.amount
 
 
+def send_together(network: LocalSolana, address: str, transfers: int) -> list[str]:
+    instructions = [[set_compute_unit_limit(1000 + number), move(network.somebody, address, ONE_LAMPORT)] for number in range(transfers)]
+    signed = [bytes(network.control.sign(both, [network.somebody])) for both in instructions]
+    settings = {"encoding": "base64", "skipPreflight": True}
+    questions = [("sendTransaction", (b64encode(tx).decode(), settings)) for tx in signed]
+
+    return [signature for some in batched(questions, 50, strict=False) for signature in network.control.ask_all([*some])]
+
+
+def flood(network: LocalSolana, address: str, transfers: int = 300) -> None:
+    signatures = send_together(network, address, transfers)
+    network.control.wait_for(signatures[-1:])
+    slots = [row["slot"] for row in network.control.ask("getSignaturesForAddress", address, FINALIZED)]
+    assert len(slots) > transfers
+    assert max(slots.count(slot) for slot in slots) > SOLANA.requests_for_address
+
+
 def new_token(network: LocalSolana) -> Pubkey:
     payer, mint = network.somebody, Keypair()
     rent = network.control.ask("getMinimumBalanceForRentExemption", MINT_LEN)
@@ -126,17 +148,15 @@ async def another(network: LocalSolana, **settings: int) -> AsyncGenerator[Local
         yield other
 
 
-async def read_all(network: LocalSolana, address: str, cursor: Cursor) -> list[list[Deposit]]:
-    reads: list[list[Deposit]] = []
+async def read_all(network: LocalSolana, addresses: Sequence[str], cursor: Cursor | None) -> list[Reading]:
+    reads: list[Reading] = []
 
     for _ in range(20):
-        reading = await network.find_deposits([address], cursor)
-        found, cursor = reading.deposits, reading.cursor
+        reads.append(await network.find_deposits(addresses, cursor))
+        cursor = reads[-1].cursor
 
-        if not found:
+        if reads[-1].is_complete:
             return reads
-
-        reads.append(found)
 
     pytest.fail("The reads never ended")
 
@@ -341,14 +361,14 @@ async def test_a_second_deposit_after_a_refund_is_found_whatever_the_balance_did
 
 
 async def test_a_long_history_is_read_in_parts_and_loses_nothing(network: LocalSolana) -> None:
-    async with another(network, signatures_at_once=2, transactions_at_once=2) as slow:
+    async with another(network, signatures_at_once=2, requests_for_address=3) as slow:
         address = slow.deposit_address(1)
         cursor = (await slow.find_deposits([address], None)).cursor
         tx_hashes = [paid(slow, address) for _ in range(5)]
-        reads = await read_all(slow, address, cursor)
+        reads = await read_all(slow, [address], cursor)
 
-    assert [deposit.tx_hash for read in reads for deposit in read] == tx_hashes
-    assert len(reads) == 3
+    assert [deposit.tx_hash for read in reads for deposit in read.deposits] == tx_hashes
+    assert len(reads) > 3
 
 
 async def test_a_node_that_is_behind_takes_no_deposit_away(network: LocalSolana) -> None:
@@ -510,3 +530,43 @@ async def test_a_read_of_a_working_validator_is_complete_and_recent(network: Loc
 
     assert reading.is_complete
     assert abs(time.time() - clock["unixTimestamp"]) < SOLANA.newest_slot_seconds / 2
+
+
+async def test_a_flood_of_one_address_holds_back_no_other_swap(stage: Stage, network: LocalSolana) -> None:
+    flooded, honest = await stage.create(**SOL_TO_ETH), await stage.create(**SOL_TO_ETH)
+    paid(network, flooded["deposit_address"], from_lamports(network.smallest_account))
+    flood(network, flooded["deposit_address"])
+    stage.deposit(honest)
+    network.mine()
+
+    async with stage.copy() as copy:
+        await copy.find_deposits("SOL")
+        assert await stage.status(honest) == "paying_out"
+
+        await stage.finish(copy, passes=6)
+
+    assert (await stage.status(honest), stage.paid_out(honest)) == ("completed", [honest["payout_amount"]])
+    assert (await stage.status(flooded), (await stage.read(flooded))["reason"]) == ("failed", "below_fee")
+
+
+async def test_a_second_deposit_in_the_middle_of_a_flood_still_goes_back(stage: Stage, network: LocalSolana) -> None:
+    async with stage.copy() as copy:
+        swap = await stage.create(**SOL_TO_ETH)
+        stage.deposit(swap)
+        await stage.finish(copy)
+        flood(network, swap["deposit_address"], 150)
+        paid(network, swap["deposit_address"], AMOUNT)
+        flood(network, swap["deposit_address"], 150)
+        await stage.finish(copy, passes=8)
+
+    assert (await stage.status(swap), stage.refunded(swap)) == ("completed", [format((AMOUNT - network.fee).normalize(), "f")])
+    assert (await stage.log(swap)).count("error below_fee") == SOLANA.small_transfers
+    assert await stage.column("SELECT count(*) FROM deposits") == [SOLANA.small_transfers + 2]
+
+
+async def test_a_refund_takes_along_what_arrived_a_moment_before_it_was_signed(network: LocalSolana) -> None:
+    address, receiver = network.deposit_address(1), new_address()
+    paid(network, address)
+    network.control.wait_for(send_together(network, address, 1), "confirmed")
+    assert await sent(network, Transfer(1, receiver, AMOUNT)) == AMOUNT + ONE_LAMPORT - network.fee
+    assert network.held(address) == 0

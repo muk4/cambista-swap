@@ -43,7 +43,7 @@ class MempoolProvider(SolanaProvider):
         return await self._answer_behind(self.outdated, method, question)
 
     async def _take(self, content: str, settings: dict[str, object]) -> str:
-        asked = {**FINALIZED, "encoding": "base64", "sigVerify": True, "minContextSlot": settings["minContextSlot"]}
+        asked = {"commitment": settings["preflightCommitment"], "encoding": "base64", "sigVerify": True, "minContextSlot": settings["minContextSlot"]}
         problem = (await self._answer("simulateTransaction", (content, asked)))["value"]["err"]
 
         if problem is not None:
