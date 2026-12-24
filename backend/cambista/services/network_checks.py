@@ -22,9 +22,7 @@ class NetworkChecks:
         self._retries: list[asyncio.Task[None]] = []
 
     async def start(self) -> None:
-        async with asyncio.TaskGroup() as checks:
-            for asset in self._networks:
-                checks.create_task(self._check(asset))
+        await asyncio.gather(*map(self._check, self._networks))
 
         for asset, passed in self._passed.items():
             if not passed.is_set():

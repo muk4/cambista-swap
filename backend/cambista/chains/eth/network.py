@@ -1,7 +1,7 @@
 import asyncio
 from typing import TYPE_CHECKING
 
-from cambista.chains.base import AmountBelowFeeError, ProviderUnavailableError, RejectedError, TxKind, TxState, WrongNetworkError
+from cambista.chains.base import AmountBelowFeeError, ProviderUnavailableError, RejectedError, TxKind, TxState
 from cambista.chains.eth.blocks import EthereumBlocks
 from cambista.chains.eth.deposit_reader import SUCCESS, DepositReader
 from cambista.chains.eth.nonce import NonceHistory
@@ -18,7 +18,8 @@ if TYPE_CHECKING:
     from cambista.chains.eth.provider import EthereumProvider
     from cambista.config import EthereumConfig
 
-ACCEPTED_BEFORE = ("already known", "alreadyknown", "already imported", "nonce too low", "oldnonce")
+ALREADY_KNOWN = ("already known", "alreadyknown", "already imported")
+NONCE_USED = ("nonce too low", "oldnonce")
 
 
 class EthereumNetwork:
@@ -41,11 +42,7 @@ class EthereumNetwork:
         self._signer = EthereumSigner(provider, config)
 
     async def check_testnet(self) -> None:
-        chain_id = await self._provider.in_time(self._provider.number("eth_chainId"))
-
-        if chain_id != self._config.chain_id:
-            message = f"The Ethereum provider points to chain {chain_id} instead of {self._config.chain_id}"
-            raise WrongNetworkError(message)
+        await self._provider.in_time(self._provider.check_chain(self._config.chain_id))
 
     def is_valid_address(self, address: str) -> bool:
         return self._address_check(address)
@@ -69,17 +66,26 @@ class EthereumNetwork:
         return await self._provider.in_time(self._sign(transfer))
 
     async def broadcast(self, tx: SignedTx) -> None:
-        try:
-            await self._provider.in_time(self._provider.ask("eth_sendRawTransaction", f"0x{tx.raw_tx.hex()}"))
-        except ProviderRefusalError as error:
-            if not any(said in error.reason.lower() for said in ACCEPTED_BEFORE):
-                raise RejectedError(str(error)) from None
+        await self._provider.in_time(self._broadcast(tx))
 
     async def tx_state(self, tx: SignedTx) -> TxState:
         return await self._provider.in_time(self._sent_state(tx))
 
     async def close(self) -> None:
         await self._provider.close()
+
+    async def _broadcast(self, tx: SignedTx) -> None:
+        try:
+            await self._provider.ask("eth_sendRawTransaction", f"0x{tx.raw_tx.hex()}")
+        except ProviderRefusalError as error:
+            if not await self._has_it_already(tx, error.reason.lower()):
+                raise RejectedError(str(error)) from None
+
+    async def _has_it_already(self, tx: SignedTx, refusal: str) -> bool:
+        if any(said in refusal for said in NONCE_USED):
+            return await self._provider.record("eth_getTransactionReceipt", tx.tx_hash) is not None
+
+        return any(said in refusal for said in ALREADY_KNOWN)
 
     async def _settled_balance(self, address: str) -> int:
         return await self._provider.number("eth_getBalance", address, hex(await self._blocks.last_settled()))

@@ -73,14 +73,19 @@ class LaggingProvider(EthereumProvider):
     def __init__(self, url: str, timeout_seconds: float) -> None:
         super().__init__(url, timeout_seconds)
         self.outdated_head: int | None = None
+        self.forgotten: set[str] = set()
 
     @override
     async def ask(self, method: str, *question: object) -> Any:
-        head = self.outdated_head
+        if question and str(question[0]) in self.forgotten:
+            return None
 
-        if head is None:
+        if self.outdated_head is None:
             return await super().ask(method, *question)
 
+        return await self._ask_behind(self.outdated_head, method, question)
+
+    async def _ask_behind(self, head: int, method: str, question: tuple[object, ...]) -> Any:  # noqa: ANN401 - the answer of Anvil can be anything
         if method == "eth_blockNumber":
             return hex(head)
 

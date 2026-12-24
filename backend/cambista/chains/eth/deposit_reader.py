@@ -47,7 +47,7 @@ class DepositReader:
                     await self._read_next(progress, head, watched)
         except (ProviderUnavailableError, TimeoutError) as error:
             if progress is None or progress.cursor == cursor:
-                message = f"No block was read: {error or 'the provider did not answer in time'}"
+                message = f"No block was read: {str(error) or 'the provider did not answer in time'}"
                 raise ProviderUnavailableError(message) from None
 
         return progress.found, progress.cursor

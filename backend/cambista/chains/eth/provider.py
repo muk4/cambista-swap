@@ -8,7 +8,7 @@ from web3 import AsyncHTTPProvider
 from web3.exceptions import Web3Exception
 from web3.types import RPCEndpoint
 
-from cambista.chains.base import ProviderUnavailableError
+from cambista.chains.base import ProviderUnavailableError, WrongNetworkError
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Mapping
@@ -32,7 +32,7 @@ class ProviderRefusalError(Exception):
 
 class EthereumProvider:
     def __init__(self, url: str, timeout_seconds: float) -> None:
-        logging.getLogger("web3").setLevel(logging.INFO)
+        logging.getLogger("web3").setLevel(logging.WARNING)
         self._secret = urlsplit(url).path.strip("/").rpartition("/")[2]
         self._timeout_seconds = timeout_seconds
         self._http = AsyncHTTPProvider(url, {"timeout": ClientTimeout(total=timeout_seconds)}, exception_retry_configuration=None)
@@ -74,6 +74,13 @@ class EthereumProvider:
             return answer
 
         raise self._unreadable(method)
+
+    async def check_chain(self, expected: int) -> None:
+        chain_id = await self.number("eth_chainId")
+
+        if chain_id != expected:
+            message = f"The Ethereum provider points to chain {chain_id} instead of {expected}"
+            raise WrongNetworkError(message)
 
     async def close(self) -> None:
         await self._http.disconnect()
