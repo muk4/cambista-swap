@@ -165,7 +165,7 @@ As a user who was too late or deposited twice I want to get the excess back, so 
 
 - [ ] A swap with no deposit expires after 2 hours.
 - [ ] A deposit after expiry, within 6 hours, changes the status to "Refund in progress".
-- [ ] Every further deposit is returned and does not change the status, also for 6 hours after Completed and Refunded. When it is smaller than the fee, or the refund fails, it stays on the address.
+- [ ] The first 10 further deposits of a swap are returned and do not change the status, also for 6 hours after Completed and Refunded. Later ones stay on the address, and the console and the page say so (FR-26). When a further deposit is smaller than the fee, or the refund fails, it stays on the address.
 - [ ] After a long break the server first catches up on deposits, and only then closes swaps. A deposit made on time does not end in "Expired".
 
 **After:** US-06 - **Requirements:** FR-16, FR-25, FR-26 - **Tests:** 21, 22 - **Screens:** E-12, E-19, E-20
