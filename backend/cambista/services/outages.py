@@ -17,10 +17,11 @@ logger = logging.getLogger(__name__)
 
 
 class Outages:
-    def __init__(self, database: Database, clock: Callable[[], datetime], outage_seconds: float) -> None:
+    def __init__(self, database: Database, clock: Callable[[], datetime], outage_seconds: float, retry_waits_seconds: tuple[float, ...]) -> None:
         self._database = database
         self._clock = clock
         self._shortest = timedelta(seconds=outage_seconds)
+        self._longest_wait = timedelta(seconds=max(retry_waits_seconds))
 
     async def note_silence(self, asset: str) -> None:
         now = self._clock()
@@ -33,6 +34,7 @@ class Outages:
         down_since = await end_silence(connection, asset)
 
         if down_since is not None:
-            lasted = self._clock() - down_since
-            await move_retries(connection, asset, down_since, lasted)
+            now = self._clock()
+            lasted = now - down_since
+            await move_retries(connection, asset, down_since, lasted, now + self._longest_wait)
             logger.warning("The %s network is up again after %s", asset, lasted)

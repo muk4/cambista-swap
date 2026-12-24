@@ -1,19 +1,22 @@
 import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
+from datetime import timedelta
+from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import asyncpg
 import pytest
 from database_session import session
-from failing_payments import BreakingNetwork, assert_paid_out_once, failing, force, let_time_pass
+from failing_payments import OTHER_ETH, BreakingNetwork, assert_paid_out_once, failing, force, let_time_pass
 from interfering_network import InterferingNetwork, meeting, provider_down
+from partial_reads import limit_reads
 from serving import eventually, outside_world, serving
 from swapping import ETH_TO_SOL, REFUND_ETH, SOL_TO_ETH, create, refusal, swapping, told
 from vanishing_deposits import DAY
 
 from cambista.chains.base import ProviderUnavailableError, RejectedError, TxKind
-from cambista.config import Config
+from cambista.config import PAYMENT_LIMITS, Config
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, AsyncIterator, Callable
@@ -131,6 +134,39 @@ async def test_a_network_is_closed_only_after_a_minute_without_one_good_read(bro
     assert await broken.stage.column(DOWN) == ["ETH"]
 
 
+@pytest.mark.parametrize("error", [TimeoutError(), ConnectionError()], ids=["out of time", "lost connection"])
+async def test_a_read_that_runs_out_of_time_or_loses_its_connection_is_silence(broken: Broken, error: Exception) -> None:
+    broken.network.before["find_deposits"] = failing(error)
+    await broken.read()
+    await broken.read_for(LONG_ENOUGH)
+
+    assert await broken.stage.column(DOWN) == ["ETH"]
+
+
+async def test_a_good_read_that_has_not_reached_the_last_block_opens_the_network(broken: Broken) -> None:
+    stage = broken.stage
+    read_through = "SELECT read_through FROM chain_state WHERE asset = 'ETH'"
+    await broken.close()
+    before = await stage.column(read_through)
+    recover(broken.network)
+    for _ in range(3):
+        stage.networks["ETH"].pay(OTHER_ETH, Decimal(1))
+
+    limit_reads(stage, 1)
+    await broken.read()
+
+    assert (await stage.column(DOWN), await stage.column(read_through)) == ([], before)
+
+
+async def test_a_read_that_asked_the_provider_nothing_opens_nothing(broken: Broken) -> None:
+    await broken.close()
+    recover(broken.network)
+    broken.network.asks_nothing = True
+    await broken.read()
+
+    assert await broken.stage.column(DOWN) == ["ETH"]
+
+
 async def test_a_bug_in_a_read_is_no_outage(broken: Broken) -> None:
     broken.network.before["find_deposits"] = failing(ValueError("a bug"))
     await broken.read_for(5 * MINUTE)
@@ -192,6 +228,28 @@ async def test_an_outage_moves_neither_a_retry_that_was_due_before_it_nor_one_of
     await broken.reopen()
 
     assert await stage.column(NEXT_ATTEMPTS) == before == ["23 12:05:00", "23 13:04:00"]
+
+
+async def test_an_outage_moves_no_retry_further_than_the_longest_wait_from_now_and_none_backwards(broken: Broken) -> None:
+    stage, longest = broken.stage, timedelta(minutes=30)
+    limits = replace(PAYMENT_LIMITS, retry_waits_seconds=(60, 600, longest.total_seconds()))
+    await broken.queue_a_payout_without_funds()
+    await broken.queue_a_payout_without_funds()
+    await broken.close()
+    stage.clock.advance(2 * DAY)
+    further = stage.clock.now + timedelta(days=5)
+
+    async with session(stage.database_url) as older_copy:
+        await older_copy.execute("UPDATE payments SET next_attempt_at = $1", stage.clock.now + timedelta(minutes=1))
+        await older_copy.execute("UPDATE payments SET next_attempt_at = $1 WHERE id = (SELECT max(id) FROM payments)", further)
+
+    stage.clock.advance(DAY)
+    recover(broken.network)
+
+    async with stage.copy(replace(stage.config, payment_limits=limits), ETH=broken.network) as current:
+        await current.find_deposits()
+
+    assert await stage.column("SELECT next_attempt_at FROM payments ORDER BY id") == [stage.clock.now + longest, further]
 
 
 async def test_nothing_is_signed_while_a_network_is_down_and_the_payout_goes_out_once_afterwards(broken: Broken) -> None:

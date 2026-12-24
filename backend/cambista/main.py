@@ -136,7 +136,7 @@ def network_work(
 ) -> dict[str, Callable[[], Awaitable[None]]]:
     work: dict[str, Callable[[], Awaitable[None]]] = {}
     journal = journal or HealthJournal(database, config, outside.clock)
-    outages = Outages(database, outside.clock, config.outage_seconds)
+    outages = Outages(database, outside.clock, config.outage_seconds, config.payment_limits.retry_waits_seconds)
     watch_window = timedelta(seconds=config.watch_window_seconds)
 
     for asset, network in outside.networks.items():
@@ -208,7 +208,7 @@ def create_app(
 ) -> FastAPI:
     database = Database(config, migrations_directory)
     migrations = Migrations(database, config.migration_retry_seconds, stop_process)
-    note_silence = Outages(database, outside.clock, config.outage_seconds).note_silence
+    note_silence = Outages(database, outside.clock, config.outage_seconds, config.payment_limits.retry_waits_seconds).note_silence
     checks = NetworkChecks(outside.networks, config.network_timeout_seconds, config.network_loop_seconds, note_silence, stop_process)
     journal = HealthJournal(database, config, outside.clock)
     watch = LoopWatch(journal, config.loop_silence_seconds)
