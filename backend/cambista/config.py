@@ -34,7 +34,13 @@ OFFER = Offer(
     active_swaps=20,
 )
 
-DEPOSIT_LIMITS = DepositLimits(confirm_seconds=86400, counted_silence_seconds=60, gone_seconds=60, lost_check_seconds=3600)
+DEPOSIT_LIMITS = DepositLimits(
+    confirm_seconds=86400,
+    counted_silence_seconds=60,
+    gone_seconds=60,
+    lost_check_seconds=3600,
+    further_deposits=10,
+)
 
 PAYMENT_LIMITS = PaymentLimits(retry_waits_seconds=(60, 600, 3600), confirm_seconds=3600, counted_silence_seconds=60, refusals=120)
 

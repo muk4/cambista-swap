@@ -6,6 +6,7 @@ from cambista.domain.confirm_window import ConfirmWindow
 from cambista.domain.swap import FURTHER_REFUND_STATUSES, SwapStatus
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
     from datetime import datetime
     from uuid import UUID
 
@@ -20,6 +21,12 @@ DEPOSITS = """
 """
 HAS_NO_PAYMENT = "NOT EXISTS (SELECT FROM payments WHERE payments.deposit_id = deposits.id)"
 HAS_AN_UNCONFIRMED_MAIN_DEPOSIT = "EXISTS (SELECT FROM deposits AS main WHERE main.swap_id = swaps.id AND main.is_main AND main.state <> $3)"
+
+
+def is_returned(limit: str) -> str:
+    earlier = "SELECT FROM deposits AS earlier WHERE earlier.swap_id = deposits.swap_id AND earlier.id < deposits.id"
+
+    return f"(deposits.is_main OR NOT EXISTS ({earlier} OFFSET {limit}))"
 
 
 @dataclass(frozen=True)
@@ -48,16 +55,19 @@ async def read_main_deposit(connection: PoolConnectionProxy, swap_id: UUID) -> S
     return None if record is None else _saved_deposit(record)
 
 
-async def read_unpaid_deposits(connection: PoolConnectionProxy, swap_id: UUID) -> list[SavedDeposit]:
-    records = await connection.fetch(f"{DEPOSITS} WHERE swaps.id = $1 AND {HAS_NO_PAYMENT} ORDER BY deposits.id", swap_id)
+async def read_unpaid_deposits(connection: PoolConnectionProxy, swap_id: UUID, limit: int) -> list[SavedDeposit]:
+    query = f"{DEPOSITS} WHERE swaps.id = $1 AND {HAS_NO_PAYMENT} AND {is_returned('$2')} ORDER BY deposits.id"
+    records = await connection.fetch(query, swap_id, limit)
 
     return [_saved_deposit(record) for record in records]
 
 
-async def read_deposits_to_confirm(connection: PoolConnectionProxy, asset: str, at: datetime, lost_before: datetime) -> list[SavedDeposit]:
+async def read_deposits_to_confirm(
+    connection: PoolConnectionProxy, asset: str, at: datetime, lost_before: datetime, limit: int
+) -> list[SavedDeposit]:
     query = f"""
         {DEPOSITS}
-        WHERE swaps.deposit_asset = $1 AND {HAS_NO_PAYMENT} AND (
+        WHERE swaps.deposit_asset = $1 AND {HAS_NO_PAYMENT} AND {is_returned("$8")} AND (
             (swaps.status = ANY($2) AND {HAS_AN_UNCONFIRMED_MAIN_DEPOSIT})
             OR (NOT deposits.is_main AND swaps.status = ANY($4) AND (
                 deposits.confirm_deadline IS NULL OR deposits.confirm_deadline > $5 OR deposits.answered_at <= $6
@@ -67,10 +77,32 @@ async def read_deposits_to_confirm(connection: PoolConnectionProxy, asset: str, 
         ORDER BY deposits.id
     """
     records = await connection.fetch(
-        query, asset, UNSETTLED_STATUSES, TxKind.CONFIRMED, FURTHER_REFUND_STATUSES, at, lost_before, [TxKind.PENDING, TxKind.CONFIRMED]
+        query,
+        asset,
+        UNSETTLED_STATUSES,
+        TxKind.CONFIRMED,
+        FURTHER_REFUND_STATUSES,
+        at,
+        lost_before,
+        [TxKind.PENDING, TxKind.CONFIRMED],
+        limit,
     )
 
     return [_saved_deposit(record) for record in records]
+
+
+async def read_swaps_at_the_limit(connection: PoolConnectionProxy, swap_ids: Collection[UUID], limit: int) -> list[UUID]:
+    records = await connection.fetch(
+        """
+        SELECT id FROM swaps
+        WHERE id = ANY($1) AND EXISTS (SELECT FROM deposits WHERE deposits.swap_id = swaps.id OFFSET $2)
+        ORDER BY id
+        """,
+        list(swap_ids),
+        limit,
+    )
+
+    return [record["id"] for record in records]
 
 
 async def insert_deposit(connection: PoolConnectionProxy, swap_id: UUID, deposit: Deposit, *, is_main: bool, at: datetime) -> bool:

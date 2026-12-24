@@ -232,6 +232,8 @@ export interface components {
             refund_until: string | null;
             refund: components["schemas"]["RefundBody"] | null;
             confirmations: components["schemas"]["ConfirmationsBody"] | null;
+            /** Leaves Further Deposits */
+            leaves_further_deposits: boolean;
             /** Contact Email */
             contact_email: string | null;
             /** Payment Tx Hash */
