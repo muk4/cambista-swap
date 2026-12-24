@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
     from controlled_network import ControlledNetwork
     from local_networks import LocalNetworks
+    from stage import Copy
 
 POSTGRES_IMAGE = "postgres:17-alpine"
 POSTGRES_PASSWORD = uuid.uuid4().hex
@@ -169,3 +170,14 @@ async def database_switch(database_url: str) -> AsyncIterator[TcpSwitch]:
 @pytest.fixture
 def eth(stage: Stage) -> InterferingNetwork:
     return InterferingNetwork(stage.networks["ETH"])
+
+
+@pytest.fixture
+async def copy(stage: Stage, eth: InterferingNetwork) -> AsyncIterator[Copy]:
+    async with stage.copy(ETH=eth) as running:
+        yield running
+
+
+@pytest.fixture
+async def swap(stage: Stage) -> dict[str, str]:
+    return await stage.create()

@@ -7,3 +7,4 @@ class DepositLimits:
     counted_silence_seconds: float
     gone_seconds: float
     lost_check_seconds: float
+    further_deposits: int

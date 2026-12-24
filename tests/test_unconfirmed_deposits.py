@@ -42,11 +42,6 @@ MISSED = [TxState(TxKind.UNKNOWN), TxState(TxKind.DEAD), TxState(TxKind.PENDING)
 
 
 @pytest.fixture
-async def swap(stage: Stage) -> dict[str, str]:
-    return await stage.create()
-
-
-@pytest.fixture
 async def copy(stage: Stage, eth: InterferingNetwork) -> AsyncIterator[Copy]:
     async with stage.copy(RARELY_ASKED, ETH=eth) as running:
         yield running

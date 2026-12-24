@@ -1,7 +1,7 @@
 import asyncio
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from cambista.chains.base import Deposit, ProviderUnavailableError, Reading
 from cambista.chains.eth.provider import quantity
@@ -9,7 +9,7 @@ from cambista.chains.eth.saved_data import read_cursor
 from cambista.chains.eth.wei import from_wei
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping
+    from collections.abc import Collection, Mapping, Sequence
 
     from cambista.chains.base import Cursor
     from cambista.chains.eth.blocks import Block, EthereumBlocks
@@ -86,15 +86,26 @@ class DepositReader:
             for transaction in block.transactions
             if (receiver := str(transaction.get("to")).lower()) in watched and (value := quantity(transaction["value"])) > 0
         ]
-        succeeded = await asyncio.gather(*(self._has_succeeded(transfer, block) for transfer in transfers))
+        succeeded = await self._succeeded(block, [transfer.tx_hash for transfer in transfers])
 
-        return [transfer for transfer, has_succeeded in zip(transfers, succeeded, strict=True) if has_succeeded]
+        return [transfer for transfer in transfers if succeeded[transfer.tx_hash]]
 
-    async def _has_succeeded(self, transfer: Deposit, block: Block) -> bool:
-        receipt = await self._provider.record("eth_getTransactionReceipt", transfer.tx_hash)
+    async def _succeeded(self, block: Block, tx_hashes: list[str]) -> dict[str, bool]:
+        succeeded = {
+            receipt["transactionHash"]: receipt["status"] == SUCCESS
+            for receipt in await self._receipts(block, tx_hashes)
+            if receipt is not None and receipt["blockHash"] == block.hash
+        }
+        missing = [tx_hash for tx_hash in tx_hashes if tx_hash not in succeeded]
 
-        if receipt is None or receipt["blockHash"] != block.hash:
-            message = f"The provider does not know yet how {transfer.tx_hash} ended"
+        if missing:
+            message = f"The provider does not know yet how {missing[0]} ended"
             raise ProviderUnavailableError(message)
 
-        return receipt["status"] == SUCCESS
+        return succeeded
+
+    async def _receipts(self, block: Block, tx_hashes: list[str]) -> Sequence[Mapping[str, Any] | None]:
+        if len(tx_hashes) > self._config.single_receipts:
+            return await self._provider.block_receipts(block.hash)
+
+        return await asyncio.gather(*(self._provider.record("eth_getTransactionReceipt", tx_hash) for tx_hash in tx_hashes))

@@ -62,13 +62,14 @@ def _may_wait_for_a_block(state: TxState) -> bool:
 
 
 class Payments:
-    def __init__(self, context: NetworkContext, limits: PaymentLimits) -> None:
+    def __init__(self, context: NetworkContext, limits: PaymentLimits, further_deposits: int) -> None:
         self._context = context
         self._limits = limits
+        self._further_deposits = further_deposits
 
     async def run_once(self) -> None:
         async with self._context.database.connection() as connection, connection.transaction(isolation="repeatable_read", readonly=True):
-            ledger = await read_ledger(connection, self._context.asset, self._context.clock())
+            ledger = await read_ledger(connection, self._context.asset, self._context.clock(), self._further_deposits)
 
         busy: set[int | None] = set()
 

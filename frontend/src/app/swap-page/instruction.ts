@@ -55,12 +55,20 @@ import { ExplorerLink } from "./explorer-link";
         <div class="failed">
           <h1>{{ page.failed }}</h1>
           <p>{{ swap().reason === "below_fee" ? page.belowFee : "" }} {{ page.depositRecorded }}</p>
-          <p>{{ page.furtherDeposits }}</p>
+          <p>{{ page.furtherDeposits.stay }} {{ page.furtherDeposits.contact }}</p>
           @if (contactLink(); as link) {
             <a [href]="link">{{ page.contact.link }}</a>
           }
         </div>
       }
+    }
+    @if (swap().leaves_further_deposits && swap().status !== "failed") {
+      <div class="further-deposits">
+        <p>{{ page.furtherDeposits.stay }} {{ contactLink() ? page.furtherDeposits.contact : "" }}</p>
+        @if (contactLink(); as link) {
+          <a [href]="link">{{ page.contact.link }}</a>
+        }
+      </div>
     }
   `,
   styleUrl: "./instruction.css",
@@ -79,8 +87,9 @@ export class Instruction {
     return `${confirmations?.count}/${confirmations?.required}`;
   });
   protected readonly contactLink = computed(() => {
-    const { id, contact_email: email } = this.swap();
-    const subject = encodeURIComponent(this.texts.current().swapPage.contact.subject);
+    const { id, status, contact_email: email } = this.swap();
+    const { failedSwap, furtherDeposits } = this.texts.current().swapPage.contact;
+    const subject = encodeURIComponent(status === "failed" ? failedSwap : furtherDeposits);
     const link = encodeURIComponent(swapLink(id, this.document.baseURI));
 
     return email ? `mailto:${encodeURI(email)}?subject=${subject}&body=${link}` : null;

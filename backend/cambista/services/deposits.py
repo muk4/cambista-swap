@@ -12,6 +12,7 @@ from cambista.db.deposits import (
     insert_deposit,
     read_deposits_to_confirm,
     read_main_deposit,
+    read_swaps_at_the_limit,
     read_unpaid_deposits,
     save_deposit_answer,
 )
@@ -31,6 +32,7 @@ from cambista.domain.flow import (
     expire,
     fail_unconfirmed_deposit,
     refund_wrong_amount,
+    stop_returning_deposits,
 )
 from cambista.domain.swap import FURTHER_REFUND_STATUSES, SwapStatus
 from cambista.services.swap_addresses import SwapAddresses
@@ -112,10 +114,12 @@ class Deposits:
         deposits_of: defaultdict[UUID, list[SavedDeposit]] = defaultdict(list)
 
         async with self._context.database.connection() as connection:
-            for deposit in await read_deposits_to_confirm(connection, self._context.asset, read.started_at, lost_before):
+            for deposit in await read_deposits_to_confirm(
+                connection, self._context.asset, read.started_at, lost_before, self._limits.further_deposits
+            ):
                 deposits_of[deposit.swap_id].append(deposit)
 
-        for swap_id, deposits in deposits_of.items():
+        for swap_id, deposits in sorted(deposits_of.items(), key=lambda waiting: len(waiting[1])):
             try:
                 await self._check(deposits, read)
             except Exception:
@@ -131,13 +135,19 @@ class Deposits:
 
         reading = await self._context.answer(self._context.network.find_deposits(SwapAddresses(self._context, watched.keys()), cursor))
 
+        found: defaultdict[UUID, list[Deposit]] = defaultdict(list)
+
+        for deposit in reading.deposits:
+            if deposit.amount > 0:
+                found[watched[deposit.address]].append(deposit)
+
         async with self._context.database.connection() as connection, connection.transaction():
             is_cursor_unchanged = await lock_chain_state(connection, self._context.asset) == cursor
 
-            for deposit in reading.deposits:
-                if deposit.amount > 0:
-                    await self._accept(connection, watched[deposit.address], deposit)
+            for swap_id, deposits in found.items():
+                await self._accept(connection, swap_id, deposits)
 
+            await self._leave_the_full(connection, watched.values())
             watched_now = await read_watched_addresses(connection, self._context.asset)
 
             if is_cursor_unchanged and watched_now.keys() <= watched.keys():
@@ -149,17 +159,30 @@ class Deposits:
 
         return FinishedRead(read_started, reading.is_complete)
 
-    async def _accept(self, connection: PoolConnectionProxy, swap_id: UUID, deposit: Deposit) -> None:
+    async def _accept(self, connection: PoolConnectionProxy, swap_id: UUID, deposits: Sequence[Deposit]) -> None:
         swap = await lock_swap(connection, swap_id)
-        is_first = await read_main_deposit(connection, swap_id) is None
-        now = self._context.clock()
-        is_new = await insert_deposit(connection, swap_id, deposit, is_main=is_first, at=now)
 
-        if not is_new:
-            return
+        for deposit in deposits:
+            if await read_swaps_at_the_limit(connection, [swap_id], self._limits.further_deposits):
+                return
 
-        step = detect_deposit(self._context.offer, swap, deposit.amount) if is_first else detect_further_deposit(swap, deposit.amount)
-        await save_step(connection, step, now)
+            is_first = await read_main_deposit(connection, swap_id) is None
+            now = self._context.clock()
+
+            if await insert_deposit(connection, swap_id, deposit, is_main=is_first, at=now):
+                step = detect_deposit(self._context.offer, swap, deposit.amount) if is_first else detect_further_deposit(swap, deposit.amount)
+                await save_step(connection, step, now)
+                swap = step.swap
+
+    async def _leave_the_full(self, connection: PoolConnectionProxy, watched: Collection[UUID]) -> None:
+        for swap_id in await read_swaps_at_the_limit(connection, watched, self._limits.further_deposits):
+            swap = await lock_swap(connection, swap_id)
+
+            if not swap.is_deposit_limit_reached:
+                logger.warning(
+                    "Swap %s got %s further deposits, so later ones stay at %s", swap.id, self._limits.further_deposits, swap.deposit_address
+                )
+                await save_step(connection, stop_returning_deposits(swap), self._context.clock())
 
     async def _close_overdue(self, connection: PoolConnectionProxy, read_swaps: Collection[UUID], read_started: datetime) -> None:
         for swap_id in await read_overdue_swaps(connection, read_swaps, read_started):
@@ -174,7 +197,8 @@ class Deposits:
 
         async with self._context.database.connection() as connection, connection.transaction():
             swap = await lock_swap(connection, asked[0].swap_id)
-            answers = Answers(await read_unpaid_deposits(connection, swap.id), states, read, timedelta(seconds=self._limits.gone_seconds))
+            unpaid = await read_unpaid_deposits(connection, swap.id, self._limits.further_deposits)
+            answers = Answers(unpaid, states, read, timedelta(seconds=self._limits.gone_seconds))
             main = next((deposit for deposit in answers.unpaid if deposit.is_main), None)
 
             if main is not None:
