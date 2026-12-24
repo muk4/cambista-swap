@@ -78,6 +78,12 @@ async def note_a_flood_as_an_older_copy(stage: Stage, swap: dict[str, str], depo
     return tx_hashes
 
 
+async def let_a_day_pass(stage: Stage, copy: Copy) -> None:
+    for _ in range(DAY // GONE):
+        stage.clock.advance(GONE)
+        await copy.find_deposits()
+
+
 async def limit_lines(stage: Stage, swap: dict[str, str]) -> int:
     return (await stage.log(swap)).count(LIMIT_LINE)
 
@@ -222,16 +228,16 @@ async def test_when_the_main_deposit_is_gone_after_a_flood_the_swap_ends_with_th
     assert (await stage.column(MAIN), await stage.status(swap)) == ([True] + [False] * RETURNED, "confirming")
     assert (await stage.read(swap))["leaves_further_deposits"] is True
 
-    for _ in range(DAY // GONE):
-        stage.clock.advance(GONE)
-        await copy.find_deposits()
+    await let_a_day_pass(stage, copy)
 
     body = await stage.read(swap)
     assert (body["status"], body["reason"], body["leaves_further_deposits"]) == ("failed", "no_confirmations", True)
     assert (await stage.tx_hashes(), stage.networks["ETH"].held(swap["deposit_address"])) == ([], Decimal("0.02") + 50 * Decimal(DUST))
 
 
-async def test_a_deposit_over_the_limit_never_takes_the_place_of_a_lost_main_one(stage: Stage, copy: Copy, swap: dict[str, str]) -> None:
+async def test_a_deposit_over_the_limit_neither_takes_the_place_of_a_lost_main_one_nor_keeps_the_swap_from_ending(
+    stage: Stage, copy: Copy, swap: dict[str, str]
+) -> None:
     await vanished(stage, copy, swap)
     noted = await note_a_flood_as_an_older_copy(stage, swap, RETURNED + 1, "0.01")
 
@@ -242,6 +248,9 @@ async def test_a_deposit_over_the_limit_never_takes_the_place_of_a_lost_main_one
     await stage.finish(copy)
 
     assert (await stage.status(swap), await stage.column(MAIN)) == ("confirming", [True] + [False] * (RETURNED + 1))
+
+    await let_a_day_pass(stage, copy)
+    assert (await stage.status(swap), await stage.column(PAYMENTS)) == ("failed", [])
 
 
 async def test_a_flood_that_an_older_copy_noted_is_neither_asked_about_nor_returned(stage: Stage, copy: Copy, eth: NotedAddresses) -> None:
