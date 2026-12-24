@@ -21,8 +21,8 @@ class Prices:
         try:
             async with asyncio.timeout(self._timeout_seconds):
                 prices_usd = await self._source.usd_prices()
-        except Exception as error:  # noqa: BLE001 - any failure of the source keeps the last prices, and their age is watched
-            logger.warning("The prices were not refreshed: %r", error)
+        except Exception:
+            logger.exception("The prices were not refreshed, so the last ones are kept")
 
             return
 
