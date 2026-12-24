@@ -21,6 +21,9 @@ class Offer:
     limit_digits: int
     amount_format: AmountFormat
     deposit_tolerance: Decimal
+    wallet_share: Decimal
+    daily_payout_usd: Decimal
+    active_swaps: int
 
     def asset(self, code: str) -> Asset:
         return next(asset for asset in self.assets if asset.code == code)

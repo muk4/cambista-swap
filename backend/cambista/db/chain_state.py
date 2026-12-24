@@ -16,6 +16,10 @@ async def lock_chain_state(connection: PoolConnectionProxy, asset: str) -> Curso
     return await connection.fetchval("SELECT watch_cursor FROM chain_state WHERE asset = $1 FOR UPDATE", asset)
 
 
+async def lock_chain_states(connection: PoolConnectionProxy, assets: tuple[str, ...]) -> None:
+    await connection.execute("SELECT 1 FROM chain_state WHERE asset = ANY($1) ORDER BY asset FOR UPDATE", assets)
+
+
 async def save_cursor(connection: PoolConnectionProxy, asset: str, cursor: Cursor, read_started: datetime) -> None:
     query = "UPDATE chain_state SET watch_cursor = $2, read_through = greatest(read_through, $3) WHERE asset = $1"
 

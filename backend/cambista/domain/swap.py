@@ -26,6 +26,10 @@ class SwapStatus(StrEnum):
     FAILED = "failed"
 
 
+FINAL_STATUSES = frozenset({SwapStatus.COMPLETED, SwapStatus.EXPIRED, SwapStatus.REFUNDED, SwapStatus.FAILED})
+ACTIVE_STATUSES = tuple(status for status in SwapStatus if status not in FINAL_STATUSES)
+
+
 class SwapReason(StrEnum):
     WRONG_AMOUNT = "wrong_amount"
     LATE_DEPOSIT = "late_deposit"

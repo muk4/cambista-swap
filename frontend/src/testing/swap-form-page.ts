@@ -33,7 +33,7 @@ export interface FormPage extends OpenApp {
   pending(): TestRequest[];
   health(): TestRequest;
   question(): Promise<TestRequest>;
-  answer(request: TestRequest, body: Record<string, string>): Promise<void>;
+  answer(request: TestRequest, body: Record<string, unknown>): Promise<void>;
   refuse(request: TestRequest): Promise<void>;
   refuseShape(request: TestRequest): Promise<void>;
   start(): Promise<void>;
@@ -75,7 +75,7 @@ function answering(app: OpenApp) {
     return TestBed.inject(HttpTestingController).expectOne((request) => request.url === `${config.backendUrl}/quote`);
   }
 
-  async function answer(request: TestRequest, body: Record<string, string>): Promise<void> {
+  async function answer(request: TestRequest, body: Record<string, unknown>): Promise<void> {
     request.flush(body);
     await app.wait(0);
   }

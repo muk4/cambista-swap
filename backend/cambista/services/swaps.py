@@ -3,16 +3,20 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
+from cambista.db.chain_state import lock_chain_states
+from cambista.db.commitments import count_active_swaps, read_commitments
 from cambista.db.deposits import read_main_deposit
 from cambista.db.events import add_event, read_events
 from cambista.db.payments import read_main_payment
 from cambista.db.prices import read_prices
 from cambista.db.swaps import insert_swap, next_deposit_index, read_swap
+from cambista.domain.days import day_start
 from cambista.domain.events import opening_events
 from cambista.domain.fees import RateType
+from cambista.domain.funds import Funds
 from cambista.domain.payment import PaymentKind
 from cambista.domain.quote import make_quote
-from cambista.domain.refusal import BotCheckError, InvalidInputError, ProviderDownError, SwapNotFoundError
+from cambista.domain.refusal import BotCheckError, InvalidInputError, NoLiquidityError, SwapLimitError, SwapNotFoundError
 from cambista.domain.swap import Swap, SwapStatus, estimated_payout
 
 if TYPE_CHECKING:
@@ -23,12 +27,13 @@ if TYPE_CHECKING:
     from asyncpg.pool import PoolConnectionProxy
 
     from cambista.bot_check.base import BotCheck
-    from cambista.chains.base import ChainAdapter
     from cambista.config import Config
     from cambista.db.database import Database
     from cambista.domain.events import Event
-    from cambista.domain.quote import Quote
+    from cambista.domain.funds import Wallet
+    from cambista.domain.quote import Quote, QuoteRequest
     from cambista.domain.swap import SwapRequest
+    from cambista.services.wallets import Wallets
 
 
 @dataclass(frozen=True)
@@ -59,13 +64,13 @@ class Swaps:
         self,
         database: Database,
         config: Config,
-        networks: Mapping[str, ChainAdapter],
+        wallets: Wallets,
         bot_check: BotCheck,
         clock: Callable[[], datetime],
     ) -> None:
         self._database = database
         self._config = config
-        self._networks = networks
+        self._wallets = wallets
         self._bot_check = bot_check
         self._clock = clock
 
@@ -73,14 +78,18 @@ class Swaps:
         async with self._database.connection() as connection:
             prices_usd = await read_prices(connection)
 
-        quote = make_quote(self._config.offer, prices_usd, request.quote)
-        deposit_network = self._network(request.quote.deposit_asset)
-        self._check_addresses(request, deposit_network, self._network(request.quote.payout_asset))
+        make_quote(self._config.offer, prices_usd, request.quote)
+        self._check_addresses(request)
 
         if not await self._bot_check.passes(bot_token):
             raise BotCheckError
 
-        swap = await self._save(request, quote, deposit_network)
+        wallet = await self._wallets.ask(request.quote.payout_asset)
+
+        async with self._database.connection() as connection, connection.transaction():
+            await lock_chain_states(connection, (request.quote.deposit_asset, request.quote.payout_asset))
+            quote = await self._quote_within_limits(connection, prices_usd, request.quote, wallet)
+            swap = await self._save(connection, request, quote)
 
         return SwapView(swap, quote.payout_amount, swap.seconds_left(self._clock()))
 
@@ -139,15 +148,9 @@ class Swaps:
 
         return swap
 
-    def _network(self, asset: str) -> ChainAdapter:
-        network = self._networks.get(asset)
-
-        if network is None:
-            raise ProviderDownError(asset)
-
-        return network
-
-    def _check_addresses(self, request: SwapRequest, deposit_network: ChainAdapter, payout_network: ChainAdapter) -> None:
+    def _check_addresses(self, request: SwapRequest) -> None:
+        deposit_network = self._wallets.network(request.quote.deposit_asset)
+        payout_network = self._wallets.network(request.quote.payout_asset)
         checks = (
             ("payout_address", payout_network, request.payout_address),
             ("refund_address", deposit_network, request.refund_address),
@@ -157,32 +160,48 @@ class Swaps:
         if wrong:
             raise InvalidInputError(fields=wrong)
 
-    async def _save(self, request: SwapRequest, quote: Quote, deposit_network: ChainAdapter) -> Swap:
+    async def _quote_within_limits(
+        self,
+        connection: PoolConnectionProxy,
+        prices_usd: Mapping[str, Decimal],
+        asked: QuoteRequest,
+        wallet: Wallet,
+    ) -> Quote:
+        if await count_active_swaps(connection, asked.deposit_asset) >= self._config.offer.active_swaps:
+            raise SwapLimitError
+
+        commitments = await read_commitments(connection, asked.payout_asset, day_start(self._clock()), wallet)
+        quote = make_quote(self._config.offer, prices_usd, asked, Funds(commitments, wallet))
+
+        if quote.shortage is not None:
+            raise NoLiquidityError(quote.shortage.asset, quote.shortage.maximum)
+
+        return quote
+
+    async def _save(self, connection: PoolConnectionProxy, request: SwapRequest, quote: Quote) -> Swap:
         asked = request.quote
         is_fixed = asked.rate_type is RateType.FIXED
         now = self._clock()
+        index = await next_deposit_index(connection)
+        swap = Swap(
+            id=uuid.uuid4(),
+            deposit_asset=asked.deposit_asset,
+            payout_asset=asked.payout_asset,
+            rate_type=asked.rate_type,
+            status=SwapStatus.WAITING_DEPOSIT,
+            deposit_amount=quote.deposit_amount,
+            payout_amount=quote.payout_amount if is_fixed else None,
+            rate=quote.exact_rate if is_fixed else None,
+            fee=quote.fee,
+            payout_address=request.payout_address,
+            refund_address=request.refund_address,
+            deposit_index=index,
+            deposit_address=self._wallets.network(asked.deposit_asset).deposit_address(index),
+            expires_at=now + timedelta(seconds=self._config.deposit_window_seconds),
+        )
+        await insert_swap(connection, swap, quote.payout_amount, now)
 
-        async with self._database.connection() as connection, connection.transaction():
-            index = await next_deposit_index(connection)
-            swap = Swap(
-                id=uuid.uuid4(),
-                deposit_asset=asked.deposit_asset,
-                payout_asset=asked.payout_asset,
-                rate_type=asked.rate_type,
-                status=SwapStatus.WAITING_DEPOSIT,
-                deposit_amount=quote.deposit_amount,
-                payout_amount=quote.payout_amount if is_fixed else None,
-                rate=quote.exact_rate if is_fixed else None,
-                fee=quote.fee,
-                payout_address=request.payout_address,
-                refund_address=request.refund_address,
-                deposit_index=index,
-                deposit_address=deposit_network.deposit_address(index),
-                expires_at=now + timedelta(seconds=self._config.deposit_window_seconds),
-            )
-            await insert_swap(connection, swap)
-
-            for event in opening_events(swap.deposit_asset):
-                await add_event(connection, swap.id, event, now)
+        for event in opening_events(swap.deposit_asset):
+            await add_event(connection, swap.id, event, now)
 
         return swap

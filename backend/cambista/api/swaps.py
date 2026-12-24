@@ -99,7 +99,7 @@ def swaps_router(swaps: Swaps, offer: Offer, max_body_bytes: int) -> APIRouter:
     @router.post(
         "/swaps",
         status_code=status.HTTP_201_CREATED,
-        responses=error_responses(ErrorCode.VALIDATION, ErrorCode.BOT_CHECK, ErrorCode.PROVIDER_DOWN),
+        responses=error_responses(ErrorCode.VALIDATION, ErrorCode.BOT_CHECK, ErrorCode.PROVIDER_DOWN, ErrorCode.NO_LIQUIDITY, ErrorCode.SWAP_LIMIT),
         max_body_size=max_body_bytes,
     )
     async def post_swap(new: NewSwapBody) -> SwapBody:

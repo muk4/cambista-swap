@@ -32,6 +32,10 @@ async def running(database_url: str, networks: Mapping[str, ChainAdapter], confi
         yield client
 
 
+def calls_of_the_loops(network: InterferingNetwork) -> list[str]:
+    return [call for call in network.calls if call != "balance"]
+
+
 async def is_completed(client: AsyncClient, swap: Mapping[str, str]) -> bool:
     return (await client.get(f"/swaps/{swap['id']}")).json()["status"] == "completed"
 
@@ -107,9 +111,9 @@ async def test_the_network_loops_start_after_the_delay_while_the_api_and_the_pri
     async with running(database_url, networks, replace(QUICK, workers_start_delay_seconds=DELAY_SECONDS)) as client:
         assert (await create(client)).status_code == 201
         assert time.monotonic() - started_at < DELAY_SECONDS
-        assert [network.calls for network in networks.values()] == [[], []]
+        assert [calls_of_the_loops(network) for network in networks.values()] == [[], []]
 
-        await eventually(lambda: asyncio.sleep(0, all(network.calls for network in networks.values())))
+        await eventually(lambda: asyncio.sleep(0, all(calls_of_the_loops(network) for network in networks.values())))
 
     assert time.monotonic() - started_at >= DELAY_SECONDS
 
