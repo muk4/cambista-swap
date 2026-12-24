@@ -288,32 +288,17 @@ async def test_a_balance_raised_by_a_program_is_no_deposit(network: LocalSolana)
     assert (await network.find_deposits([address], cursor))[0] == [Deposit(address, tx_hash, AMOUNT)]
 
 
-async def test_a_second_deposit_is_found_also_when_the_balance_went_down(network: LocalSolana) -> None:
+@pytest.mark.parametrize("amount", [AMOUNT / 2, AMOUNT, AMOUNT * 2], ids=["balance down", "balance the same", "balance up"])
+async def test_a_second_deposit_after_a_refund_is_found_whatever_the_balance_did(network: LocalSolana, amount: Decimal) -> None:
     address = network.deposit_address(1)
     paid(network, address)
     _, cursor = await network.find_deposits([address], None)
 
     await sent(network, Transfer(1, new_address(), AMOUNT))
-    second = paid(network, address, AMOUNT / 2)
+    second = paid(network, address, amount)
     found, _ = await network.find_deposits([address], cursor)
 
-    assert found == [Deposit(address, second, AMOUNT / 2)]
-
-
-async def test_a_second_deposit_equal_to_what_went_out_is_found_at_the_next_full_read(network: LocalSolana) -> None:
-    async with another(network, full_read_slots=10) as often:
-        address = often.deposit_address(1)
-        paid(often, address)
-        _, cursor = await often.find_deposits([address], None)
-        await sent(often, Transfer(1, new_address(), AMOUNT))
-        second = paid(often, address)
-        found: list[Deposit] = []
-
-        async with asyncio.timeout(20):
-            while not found:
-                found, cursor = await often.find_deposits([address], cursor)
-
-        assert found == [Deposit(address, second, AMOUNT)]
+    assert found == [Deposit(address, second, amount)]
 
 
 async def test_a_long_history_is_read_in_parts_and_loses_nothing(network: LocalSolana) -> None:

@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import sys
 from dataclasses import dataclass, field
 from itertools import batched
 from typing import TYPE_CHECKING
@@ -21,6 +22,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 UNSETTLED = -1
+STILL_OPEN = sys.maxsize
 ONLY_BALANCES = {**FINALIZED, "encoding": "base64", "dataSlice": {"offset": 0, "length": 0}}
 
 
@@ -61,8 +63,8 @@ class _Unread:
 
 class _Progress:
     def __init__(self, start: _Saved, now: dict[str, _Account]) -> None:
-        self._now = now
         self._reached = dict(now)
+        self._is_behind: set[str] = set()
         self._slot = min((account.slot for account in now.values()), default=start.slot)
         self.has_read_any = False
         self.found: list[Deposit] = []
@@ -77,12 +79,18 @@ class _Progress:
 
     @property
     def reading(self) -> Reading:
-        return Reading(self.found, _Saved(self._slot, self._reached).cursor, is_complete=self._reached == self._now)
+        return Reading(self.found, _Saved(self._slot, self._reached).cursor, is_complete=not self._is_behind)
 
-    def add(self, address: str, reached: _Account, deposits: list[Deposit]) -> None:
+    def expect(self, due: list[_Unread]) -> None:
+        self._is_behind = {account.address for account in due}
+
+    def add(self, account: _Unread, reached: _Account, deposits: list[Deposit]) -> None:
         self.has_read_any = True
-        self._reached[address] = reached
+        self._reached[account.address] = reached
         self.found += deposits
+
+        if reached == account.now:
+            self._is_behind.remove(account.address)
 
 
 class DepositReader:
@@ -90,6 +98,13 @@ class DepositReader:
         self._provider = provider
         self._history = history
         self._config = config
+        self._moved_at: dict[str, int] = {}
+
+    def expect_money_to_leave(self, address: str) -> None:
+        self._moved_at[address] = STILL_OPEN
+
+    def no_more_money_leaves(self, address: str, last_slot: int) -> None:
+        self._moved_at[address] = last_slot
 
     async def read(self, addresses: Collection[str], cursor: Cursor | None) -> Reading:
         if cursor is not None and not addresses:
@@ -103,6 +118,7 @@ class DepositReader:
                 start = await self._first_start() if cursor is None else _Saved.read(cursor)
                 progress = _Progress(start, await self._balances(addresses, start))
                 due = self._due(progress.unread)
+                progress.expect(due)
 
                 for some in batched(due, self._config.histories_at_once, strict=False):
                     errors += await self._read_some(some, progress)
@@ -135,10 +151,12 @@ class DepositReader:
         return balances
 
     def _due(self, unread: list[_Unread]) -> list[_Unread]:
-        is_full_read = any(account.now.slot - account.known.slot >= self._config.full_read_slots for account in unread if not account.is_changed)
-        due = [account for account in unread if account.is_changed or is_full_read]
+        return sorted(filter(self._is_due, unread), key=lambda account: account.known.slot)
 
-        return sorted(due, key=lambda account: account.known.slot)
+    def _is_due(self, account: _Unread) -> bool:
+        has_moved = account.known.slot < self._moved_at.get(account.address, STILL_OPEN)
+
+        return account.is_changed or has_moved or account.now.slot - account.known.slot >= self._config.full_read_slots
 
     async def _read_some(self, some: Sequence[_Unread], progress: _Progress) -> list[BaseException]:
         errors: list[BaseException] = []
@@ -148,7 +166,8 @@ class DepositReader:
             if isinstance(history, BaseException):
                 errors.append(history)
             else:
-                progress.add(account.address, *history)
+                progress.add(account, *history)
+                self._moved_at.setdefault(account.address, 0)
 
         return errors
 

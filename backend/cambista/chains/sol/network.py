@@ -58,6 +58,7 @@ class SolanaNetwork(OwnAddresses["SolanaKeys"]):
         return await self._provider.in_time(self._known_state(deposit.tx_hash))
 
     async def broadcast(self, tx: SignedTx) -> None:
+        self._deposits.expect_money_to_leave(tx.chain_data["from"])
         settings = {"encoding": "base64", "preflightCommitment": "finalized", "minContextSlot": int(tx.chain_data["slot"])}
 
         try:
@@ -100,7 +101,10 @@ class SolanaNetwork(OwnAddresses["SolanaKeys"]):
         state = await self._known_state(chain_data["signature"])
 
         if state.kind is TxKind.UNKNOWN and await self._can_never_go_through(chain_data):
-            return TxState(TxKind.DEAD)
+            state = TxState(TxKind.DEAD)
+
+        if state.kind in {TxKind.CONFIRMED, TxKind.REVERTED, TxKind.DEAD}:
+            self._deposits.no_more_money_leaves(chain_data["from"], self._last_confirmed_slot)
 
         return state
 

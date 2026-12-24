@@ -2,6 +2,7 @@ import asyncio
 import json
 from base64 import b64decode
 from collections import Counter
+from dataclasses import replace
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -16,6 +17,7 @@ from cambista.chains.base import (
     AmountBelowFeeError,
     Deposit,
     ProviderUnavailableError,
+    Reading,
     RejectedError,
     SignedTx,
     Transfer,
@@ -23,7 +25,10 @@ from cambista.chains.base import (
     TxState,
     WrongNetworkError,
 )
+from cambista.chains.sol.deposit_reader import DepositReader
+from cambista.chains.sol.history import SolanaHistory
 from cambista.chains.sol.keys import SolanaKeys
+from cambista.chains.sol.provider import SolanaProvider
 from cambista.config import SOLANA
 from cambista.main import solana_network
 
@@ -87,6 +92,15 @@ def row(signature: str, slot: int, err: object = None) -> dict[str, object]:
     return {"signature": signature, "slot": slot, "err": err}
 
 
+def arrival(lamports: int, balance: int, address: str = DEPOSIT_ADDRESS) -> dict[str, object]:
+    transfer = {"program": "system", "parsed": {"type": "transfer", "info": {"source": PAYOUT_SOL, "destination": address, "lamports": lamports}}}
+
+    return {
+        "meta": {"err": None, "postBalances": [1, balance]},
+        "transaction": {"message": {"accountKeys": [{"pubkey": PAYOUT_SOL}, {"pubkey": address}], "instructions": [transfer]}},
+    }
+
+
 def refused(problem: object) -> Failure:
     return Failure(-32002, "Transaction simulation failed", {"err": problem, "logs": []})
 
@@ -115,6 +129,12 @@ def network_on(provider: ScriptedProvider, seconds: float = 0.3) -> SolanaNetwor
 async def provider() -> AsyncIterator[ScriptedProvider]:
     async with scripted_provider(ANSWERS) as provider:
         yield provider
+
+
+def reader(provider: ScriptedProvider, **settings: int) -> DepositReader:
+    asked = SolanaProvider(f"{provider.url}/{API_KEY}", SOLANA.call_seconds)
+
+    return DepositReader(asked, SolanaHistory(asked, SOLANA.signatures_at_once), replace(SOLANA, **settings))
 
 
 def settings_of(provider: ScriptedProvider, method: str) -> list[Any]:
@@ -360,21 +380,113 @@ async def test_calls_that_ran_out_of_time_do_not_stop_the_later_ones(provider: S
     await network.check_testnet()
 
 
-async def test_watching_costs_one_request_and_an_address_with_money_one_more_each_minute(provider: ScriptedProvider, network: SolanaNetwork) -> None:
+def watched(slot: int, *balances: int) -> dict[str, object]:
+    return at(slot, [{"lamports": balance} if balance else None for balance in balances])
+
+
+async def requests_for_a_read(provider: ScriptedProvider, network: SolanaNetwork, cursor: str) -> tuple[Counter[str], str]:
+    provider.asked.clear()
+    found, cursor = await network.find_deposits([DEPOSIT_ADDRESS, SENDER, PAYOUT_SOL], cursor)
+    assert found == []
+
+    return provider.asked.copy(), cursor
+
+
+async def test_watching_costs_nothing_without_addresses_and_one_request_for_all_of_them(provider: ScriptedProvider, network: SolanaNetwork) -> None:
     _, cursor = await network.find_deposits([], None)
     provider.asked.clear()
     assert await network.find_deposits([], cursor) == ([], cursor)
     assert provider.asked == Counter()
 
-    addresses = [DEPOSIT_ADDRESS, SENDER, PAYOUT_SOL]
-    provider.answers["getMultipleAccounts"] = at(SLOT, [None] * 3)
-    _, cursor = await network.find_deposits(addresses, cursor)
-    assert provider.asked == Counter({"getMultipleAccounts": 1})
+    provider.answers["getMultipleAccounts"] = watched(SLOT, 0, 0, 0)
+    asked, cursor = await requests_for_a_read(provider, network, cursor)
+    assert asked == Counter({"getMultipleAccounts": 1})
 
+
+async def test_an_address_with_money_is_read_after_a_start_after_money_left_it_and_once_an_hour(
+    provider: ScriptedProvider, network: SolanaNetwork
+) -> None:
+    refund = replace(TX, chain_data={**TX.chain_data, "from": DEPOSIT_ADDRESS})
     cursor = json.dumps({"slot": SLOT, "accounts": {DEPOSIT_ADDRESS: [5, SLOT], SENDER: [0, SLOT], PAYOUT_SOL: [0, SLOT]}})
 
-    for slot, histories in ((SLOT + SOLANA.full_read_slots - 1, 0), (SLOT + SOLANA.full_read_slots, 1)):
-        provider.answers["getMultipleAccounts"] = at(slot, [{"lamports": 5}, None, None])
-        provider.asked.clear()
-        await network.find_deposits(addresses, cursor)
-        assert provider.asked == Counter({"getMultipleAccounts": 1, "getSignaturesForAddress": histories})
+    async def is_read_at(slot: int) -> bool:
+        nonlocal cursor
+        provider.answers["getMultipleAccounts"] = watched(slot, 5, 0, 0)
+        asked, cursor = await requests_for_a_read(provider, network, cursor)
+        assert asked["getMultipleAccounts"] == 1
+
+        return asked["getSignaturesForAddress"] == 1
+
+    assert await is_read_at(SLOT + 1)
+    assert not await is_read_at(SLOT + 2)
+
+    await network.broadcast(refund)
+    assert await is_read_at(SLOT + 3)
+    assert await is_read_at(SLOT + 4)
+
+    provider.answers["getSignatureStatuses"] = status(slot=SLOT + 5)
+    await network.tx_state(refund)
+    assert await is_read_at(SLOT + 6)
+    assert not await is_read_at(SLOT + 7)
+    assert not await is_read_at(SLOT + 5 + SOLANA.full_read_slots)
+    assert await is_read_at(SLOT + 6 + SOLANA.full_read_slots)
+
+
+async def test_a_history_that_does_not_explain_the_balance_is_read_again(provider: ScriptedProvider, network: SolanaNetwork) -> None:
+    _, start = await network.find_deposits([DEPOSIT_ADDRESS], None)
+    provider.answers |= {"getMultipleAccounts": watched(SLOT + 5, 30), "getSignaturesForAddress": []}
+    found, cursor = await network.find_deposits([DEPOSIT_ADDRESS], start)
+    assert (found, json.loads(cursor)["accounts"]) == ([], {DEPOSIT_ADDRESS: [0, SLOT]})
+
+    provider.answers |= {"getSignaturesForAddress": [row(SIGNATURE, SLOT + 1)], "getTransaction": arrival(10, balance=10)}
+    found, cursor = await network.find_deposits([DEPOSIT_ADDRESS], cursor)
+    assert (found, json.loads(cursor)["accounts"]) == ([Deposit(DEPOSIT_ADDRESS, SIGNATURE, Decimal("1E-8"))], {DEPOSIT_ADDRESS: [0, SLOT]})
+
+    contents = iter([arrival(10, balance=10), arrival(20, balance=30)])
+    provider.answers |= {
+        "getSignaturesForAddress": [row(OTHER_SIGNATURE, SLOT + 4), row(SIGNATURE, SLOT + 1)],
+        "getTransaction": lambda: next(contents),
+    }
+    found, cursor = await network.find_deposits([DEPOSIT_ADDRESS], cursor)
+    assert [(deposit.tx_hash, deposit.amount) for deposit in found] == [(SIGNATURE, Decimal("1E-8")), (OTHER_SIGNATURE, Decimal("2E-8"))]
+    assert json.loads(cursor)["accounts"] == {DEPOSIT_ADDRESS: [30, SLOT + 5]}
+
+
+async def test_a_transaction_without_its_content_is_waited_for(provider: ScriptedProvider, network: SolanaNetwork) -> None:
+    provider.answers |= {
+        "getMultipleAccounts": watched(SLOT, 30),
+        "getSignaturesForAddress": [row(SIGNATURE, SLOT - 1)],
+        "getTransaction": None,
+    }
+
+    with pytest.raises(ProviderUnavailableError, match="content"):
+        await network.find_deposits([DEPOSIT_ADDRESS], None)
+
+
+async def test_one_unreadable_history_does_not_hold_back_the_deposits_of_the_others(provider: ScriptedProvider) -> None:
+    histories = iter([Failure(-32000, "Request timed out."), [row(SIGNATURE, SLOT - 1)]])
+    provider.answers |= {
+        "getMultipleAccounts": watched(SLOT, 5, 10),
+        "getSignaturesForAddress": lambda: next(histories),
+        "getTransaction": arrival(10, balance=10, address=SENDER),
+    }
+    reading = await reader(provider, histories_at_once=1).read([DEPOSIT_ADDRESS, SENDER], None)
+
+    assert ([deposit.address for deposit in reading.deposits], reading.is_complete) == ([SENDER], False)
+    assert json.loads(reading.cursor)["accounts"] == {DEPOSIT_ADDRESS: [-1, 0], SENDER: [10, SLOT]}
+
+
+async def test_a_read_is_complete_when_every_balance_is_explained(provider: ScriptedProvider) -> None:
+    deposits = reader(provider)
+    provider.answers |= {"getMultipleAccounts": watched(SLOT, 0, 10), "getSignaturesForAddress": [row(SIGNATURE, SLOT - 1)]}
+    provider.answers["getTransaction"] = arrival(9, balance=9, address=SENDER)
+    reading = await deposits.read([DEPOSIT_ADDRESS, SENDER], None)
+    assert not reading.is_complete
+
+    provider.answers["getTransaction"] = arrival(10, balance=10, address=SENDER)
+    reading = await deposits.read([DEPOSIT_ADDRESS, SENDER], reading.cursor)
+    assert reading.is_complete
+
+    provider.answers["getMultipleAccounts"] = watched(SLOT + 1, 0, 10)
+    assert (await deposits.read([DEPOSIT_ADDRESS, SENDER], reading.cursor)).is_complete
+    assert (await deposits.read([], reading.cursor)) == Reading([], reading.cursor, is_complete=True)
