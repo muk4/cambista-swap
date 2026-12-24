@@ -67,7 +67,7 @@ class SolanaNetwork(OwnAddresses["SolanaKeys"]):
                 raise RejectedError(str(error)) from None
 
             if error.problem != ALREADY_THERE:
-                raise ProviderUnavailableError(str(error)) from None
+                raise
 
     async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> tuple[list[Deposit], Cursor]:
         found = await self._deposits.read(addresses, cursor)
@@ -154,9 +154,11 @@ class SolanaNetwork(OwnAddresses["SolanaKeys"]):
             remainder = held - lamports
             lamports += (remainder if remainder < smallest else 0) - fee.lamports
 
-        if lamports <= 0:
-            message = f"The fee of {from_lamports(fee.lamports)} SOL takes all of {transfer.amount}"
-            raise AmountBelowFeeError(message)
+            if lamports <= 0 or held - fee.lamports < smallest:
+                message = (
+                    f"{sender} holds {from_lamports(held)} SOL, too little to pay the fee of {from_lamports(fee.lamports)} from {transfer.amount}"
+                )
+                raise AmountBelowFeeError(message)
 
         payment = Payment(sender, transfer.to_address, lamports, fee.unit_price)
         await self._signer.check(payment, lifetime)

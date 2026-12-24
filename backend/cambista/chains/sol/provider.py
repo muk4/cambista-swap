@@ -21,7 +21,7 @@ FAILURE = TypeAdapter(Simulation)
 FINALIZED = {"commitment": "finalized"}
 
 
-class FailedSimulationError(Exception):
+class FailedSimulationError(ProviderUnavailableError):
     def __init__(self, problem: object) -> None:
         super().__init__(f"The simulation failed: {problem}")
         self.problem = problem
@@ -79,7 +79,7 @@ class SolanaProvider:
 
         return answer.result
 
-    def _failure(self, method: str, error: JsonRpcErrorObject) -> ProviderUnavailableError | FailedSimulationError:
+    def _failure(self, method: str, error: JsonRpcErrorObject) -> ProviderUnavailableError:
         if error.code == FAILED_SIMULATION:
             try:
                 return FailedSimulationError(FAILURE.validate_python(error.data).err)
