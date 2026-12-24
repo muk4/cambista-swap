@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from cambista.domain.offer import Offer
 
 NEXT_STATUSES = {
-    SwapStatus.WAITING_DEPOSIT: {SwapStatus.CONFIRMING, SwapStatus.EXPIRED, SwapStatus.REFUNDING},
+    SwapStatus.WAITING_DEPOSIT: {SwapStatus.CONFIRMING, SwapStatus.EXPIRED, SwapStatus.REFUNDING, SwapStatus.FAILED},
     SwapStatus.EXPIRED: {SwapStatus.REFUNDING},
     SwapStatus.CONFIRMING: {SwapStatus.PAYING_OUT, SwapStatus.REFUNDING, SwapStatus.FAILED},
     SwapStatus.PAYING_OUT: {SwapStatus.COMPLETED, SwapStatus.FAILED},

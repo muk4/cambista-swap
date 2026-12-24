@@ -16,6 +16,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from decimal import Decimal
 
+    from solders.keypair import Keypair
+
     from cambista.chains.base import Cursor, Deposit, Reading, SignedTx, Transfer, WatchedAddresses
     from cambista.chains.sol.answers import Status
     from cambista.chains.sol.keys import SolanaKeys
@@ -54,6 +56,9 @@ class SolanaNetwork(OwnAddresses["SolanaKeys"]):
 
     async def tx_state(self, tx: SignedTx) -> TxState:
         return await self._provider.in_time(self._sent_state(Sent.read(tx.chain_data)))
+
+    async def transfer_fee(self, transfer: Transfer) -> Decimal:
+        return from_lamports(await self._provider.in_time(self._fee_of(transfer)))
 
     async def deposit_state(self, deposit: Deposit) -> TxState:
         return await self._provider.in_time(self._known_state(deposit.tx_hash))
@@ -134,11 +139,20 @@ class SolanaNetwork(OwnAddresses["SolanaKeys"]):
         message = f"The provider is behind: it does not know yet how {last.signature} ended"
         raise ProviderUnavailableError(message)
 
+    def _keypair(self, from_index: int | None) -> Keypair:
+        return self._payout_keys.keypair(0) if from_index is None else self._deposit_keys.keypair(from_index)
+
+    async def _fee_of(self, transfer: Transfer) -> int:
+        sender = str(self._keypair(transfer.from_index).pubkey())
+        lifetime = await self._signer.lifetime(self._last_confirmed_slot)
+
+        return (await self._signer.raised_fee(sender, self.payout_address(), lifetime)).lamports
+
     async def _sign(self, transfer: Transfer) -> SignedTx:
-        keypair = self._payout_keys.keypair(0) if transfer.from_index is None else self._deposit_keys.keypair(transfer.from_index)
+        keypair = self._keypair(transfer.from_index)
         sender = str(keypair.pubkey())
         lamports = to_lamports(transfer.amount)
-        level = FINALIZED if transfer.from_index is None else CONFIRMED
+        level = CONFIRMED if transfer.takes_fee_from_amount else FINALIZED
         lifetime = await self._signer.lifetime(max(self._last_confirmed_slot, await self._slot_of_the_last(transfer.after)))
         held, fee, smallest = await asyncio.gather(
             self._lamports(sender, lifetime.slot, level),
@@ -150,7 +164,7 @@ class SolanaNetwork(OwnAddresses["SolanaKeys"]):
             message = f"{sender} holds {from_lamports(held)} SOL, less than {transfer.amount}"
             raise RejectedError(message)
 
-        if transfer.from_index is not None:
+        if transfer.takes_fee_from_amount:
             remainder = held - lamports
             lamports += (remainder if remainder < smallest else 0) - fee.lamports
 

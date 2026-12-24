@@ -6,6 +6,7 @@ from cambista.domain.amounts import AmountFormat
 from cambista.domain.assets import Asset
 from cambista.domain.collection import CollectionLimits
 from cambista.domain.deposit_limits import DepositLimits
+from cambista.domain.example import ExampleLimits
 from cambista.domain.faucet import FaucetLimits
 from cambista.domain.fees import RateType
 from cambista.domain.offer import Offer
@@ -54,6 +55,8 @@ COLLECTION_LIMITS = CollectionLimits(tries=3, retry_seconds=86400, given_up_chec
 FAUCET_LIMITS = FaucetLimits(
     usd=Decimal(10), daily_usd=Decimal(100), claim_window_seconds=86400, answer_wait_seconds=8, check_seconds=0.5, forget_seconds=600
 )
+
+EXAMPLE_LIMITS = ExampleLimits(deposit_asset="ETH", payout_asset="SOL", usd=Decimal(2), daily=50)
 
 
 @dataclass(frozen=True)
@@ -125,6 +128,7 @@ class Config:
     payment_limits: PaymentLimits = PAYMENT_LIMITS
     collection_limits: CollectionLimits = COLLECTION_LIMITS
     faucet: FaucetLimits = FAUCET_LIMITS
+    example: ExampleLimits = EXAMPLE_LIMITS
     price_url: str = "https://api.kraken.com"
     price_refresh_seconds: float = 60
     price_timeout_seconds: float = 10

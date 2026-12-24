@@ -1,0 +1,32 @@
+.asset {
+  display: flex;
+  box-sizing: border-box;
+  align-items: center;
+  width: 9.375rem;
+  height: 2.75rem;
+  padding: 0 0.9375rem;
+  border: 1px solid var(--edge);
+  border-radius: 0.375rem;
+  background: var(--surface);
+}
+
+.hint {
+  margin: 0.75rem 0 0;
+  color: var(--faint-ink);
+  font-size: 0.875rem;
+}
+
+#example-worth {
+  min-height: 1.25rem;
+}
+
+textarea[readonly] {
+  border-color: var(--edge);
+  background: var(--surface);
+}
+
+@media (max-width: 30rem) {
+  .asset {
+    width: 6.5rem;
+  }
+}

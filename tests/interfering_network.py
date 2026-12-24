@@ -94,6 +94,9 @@ class InterferingNetwork:
     async def deposit_state(self, deposit: Deposit) -> TxState:
         return await self._around("deposit_state", lambda: self._network.deposit_state(deposit))
 
+    async def transfer_fee(self, transfer: Transfer) -> Decimal:
+        return await self._around("transfer_fee", lambda: self._network.transfer_fee(transfer))
+
     async def sign(self, transfer: Transfer) -> SignedTx:
         self.receivers.append(transfer.to_address)
 

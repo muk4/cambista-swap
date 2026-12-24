@@ -5,7 +5,7 @@ import httpx
 from containers import container, wait_until
 from json_rpc import JsonRpc
 
-from cambista.chains.base import ProviderUnavailableError
+from cambista.chains.base import TEST_WALLET_INDEX, ProviderUnavailableError
 from cambista.chains.eth.keys import EthereumKeys
 from cambista.chains.eth.network import EthereumNetwork
 from cambista.chains.eth.provider import EthereumProvider, is_record
@@ -146,6 +146,14 @@ class LocalEthereum(EthereumNetwork):
         self.anvil.ask("anvil_setBalance", self.payout_address(), hex(to_wei(funds)))
 
     @property
+    def test_funds(self) -> Decimal:
+        return self.held(self.deposit_address(TEST_WALLET_INDEX))
+
+    @test_funds.setter
+    def test_funds(self, funds: Decimal) -> None:
+        self.anvil.ask("anvil_setBalance", self.deposit_address(TEST_WALLET_INDEX), hex(to_wei(funds)))
+
+    @property
     def fee(self) -> Decimal:
         return from_wei(int(int(self.anvil.ask("eth_gasPrice"), 16) * SETTINGS.fee_multiplier) * PLAIN_TRANSFER_GAS)
 
@@ -226,7 +234,7 @@ async def local_ethereum(url: str, settings: EthereumConfig = SETTINGS) -> Async
     network = LocalEthereum(url, settings)
     network.anvil.ask("anvil_reset")
     network.funds = MEMORY_WALLET_FUNDS
-    network.anvil.ask("anvil_setBalance", network.deposit_address(0), hex(to_wei(MEMORY_WALLET_FUNDS)))
+    network.test_funds = MEMORY_WALLET_FUNDS
     network.mine()
 
     try:

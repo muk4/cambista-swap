@@ -67,6 +67,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/swaps/example": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Example */
+        get: operations["get_example_swaps_example_get"];
+        put?: never;
+        /** Post Example */
+        post: operations["post_example_swaps_example_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/swaps/{guid}": {
         parameters: {
             query?: never;
@@ -144,7 +162,7 @@ export interface components {
          * ErrorCode
          * @enum {string}
          */
-        ErrorCode: "VALIDATION" | "BOT_CHECK" | "PROVIDER_DOWN" | "NO_LIQUIDITY" | "SWAP_LIMIT" | "NOT_FOUND" | "RATE_LIMITED" | "FAUCET_LIMIT" | "FAUCET_EMPTY";
+        ErrorCode: "VALIDATION" | "BOT_CHECK" | "PROVIDER_DOWN" | "NO_LIQUIDITY" | "SWAP_LIMIT" | "NOT_FOUND" | "RATE_LIMITED" | "FAUCET_LIMIT" | "FAUCET_EMPTY" | "EXAMPLE_LIMIT";
         /** EventBody */
         EventBody: {
             /** Id */
@@ -165,6 +183,33 @@ export interface components {
          * @enum {string}
          */
         EventType: "swap_created" | "waiting_for_deposit" | "deposit_detected" | "confirmations" | "deposit_confirmed" | "rate_set" | "payout_sent" | "payout_retrying" | "payout_confirmed" | "swap_completed" | "amount_outside_tolerance" | "late_deposit" | "refund_sent" | "refund_confirmed" | "swap_expired" | "error";
+        /** ExampleBody */
+        ExampleBody: {
+            /**
+             * Deposit Asset
+             * @enum {string}
+             */
+            deposit_asset: "ETH" | "SOL";
+            /**
+             * Payout Asset
+             * @enum {string}
+             */
+            payout_asset: "ETH" | "SOL";
+            /** Deposit Amount */
+            deposit_amount: string;
+            /** Payout Amount */
+            payout_amount: string;
+            /** Usd */
+            usd: string;
+            /** Payout Address */
+            payout_address: string;
+            /** Refund Address */
+            refund_address: string;
+            /** Shortage */
+            shortage: boolean;
+            /** Down Network */
+            down_network: string | null;
+        };
         /** FaucetBody */
         FaucetBody: {
             /** Amounts */
@@ -198,6 +243,15 @@ export interface components {
             asset: "ETH" | "SOL";
             /** Address */
             address: string;
+            /**
+             * Turnstile Token
+             * @default
+             */
+            turnstile_token: string;
+        };
+        /** NewExampleBody */
+        NewExampleBody: {
+            rate_type: components["schemas"]["RateType"];
             /**
              * Turnstile Token
              * @default
@@ -309,6 +363,8 @@ export interface components {
             contact_email: string | null;
             /** Payment Tx Hash */
             payment_tx_hash: string | null;
+            /** Is Example */
+            is_example: boolean;
         };
         /**
          * SwapReason
@@ -485,6 +541,97 @@ export interface operations {
             };
             /** @description Unprocessable Content */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_example_swaps_example_get: {
+        parameters: {
+            query: {
+                rate_type: components["schemas"]["RateType"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExampleBody"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_example_swaps_example_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewExampleBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SwapBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

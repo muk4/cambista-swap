@@ -1,0 +1,47 @@
+@let form = texts.current().swapForm;
+@let example = texts.current().example;
+@let order = texts.current().swapOrder;
+<app-return-link />
+<div class="heading">
+  <h1>{{ form.title }}</h1>
+</div>
+<div class="example-note">
+  <p class="example-title">{{ example.title }}</p>
+  <p>{{ example.filledIn }}</p>
+  <a appPageLink class="text-link" href="/" routerLink="/">{{ example.own }}</a>
+</div>
+
+<label for="example-amount">{{ form.youSend }}</label>
+<div class="row">
+  <input
+    pInputText
+    id="example-amount"
+    type="text"
+    readonly
+    aria-describedby="example-asset-sent example-worth"
+    [value]="offered()?.deposit_amount ?? ''"
+  />
+  <span class="asset" id="example-asset-sent">{{ deposit() }}</span>
+</div>
+<p class="hint" id="example-worth">{{ offered() ? example.worth(offered()!.usd) : "" }}</p>
+
+<label for="example-payout">{{ form.youGet }}</label>
+<div class="row">
+  <input pInputText id="example-payout" type="text" readonly aria-describedby="example-asset-received" [value]="payoutText()" />
+  <span class="asset" id="example-asset-received">{{ payout() }}</span>
+</div>
+<app-server-notice />
+
+<app-rate-picker [(rateType)]="rateType" />
+
+<form novalidate (submit)="submit($event)">
+  <label for="example-payout-address">{{ order.payoutAddress(networks[payout()].name) }}</label>
+  <textarea id="example-payout-address" rows="1" readonly aria-describedby="example-payout-wallet" [value]="offered()?.payout_address ?? ''"></textarea>
+  <p class="hint" id="example-payout-wallet">{{ example.testWallet(payout()) }}</p>
+
+  <label for="example-refund-address">{{ order.refundAddress(networks[deposit()].name) }}</label>
+  <textarea id="example-refund-address" rows="1" readonly aria-describedby="example-refund-wallet" [value]="offered()?.refund_address ?? ''"></textarea>
+  <p class="hint" id="example-refund-wallet">{{ example.testWallet(deposit()) }}</p>
+
+  <app-send-swap [create]="create()" [question]="rateType()" [known]="known()" [deposit]="deposit()" />
+</form>

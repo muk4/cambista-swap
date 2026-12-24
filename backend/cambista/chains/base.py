@@ -16,6 +16,7 @@ TOO_MANY_REQUESTS = 429
 LIMIT_EXCEEDED_OR_NODE_BEHIND = -32005
 FIRST_SERVER_ERROR = 500
 TRY_LATER_CODES = (TOO_MANY_REQUESTS, LIMIT_EXCEEDED_OR_NODE_BEHIND)
+TEST_WALLET_INDEX = 0
 TRY_LATER_PHRASES = (
     "unable to complete request at this time",
     "client should retry",
@@ -66,6 +67,10 @@ class Transfer:
     to_address: str
     amount: Decimal
     after: Mapping[str, str] | None = None
+
+    @property
+    def takes_fee_from_amount(self) -> bool:
+        return self.from_index not in {None, TEST_WALLET_INDEX}
 
 
 @dataclass(frozen=True)
@@ -156,6 +161,8 @@ class ChainAdapter(Protocol):
     async def find_deposits(self, addresses: WatchedAddresses, cursor: Cursor | None) -> Reading: ...
 
     async def deposit_state(self, deposit: Deposit) -> TxState: ...
+
+    async def transfer_fee(self, transfer: Transfer) -> Decimal: ...
 
     async def sign(self, transfer: Transfer) -> SignedTx: ...
 

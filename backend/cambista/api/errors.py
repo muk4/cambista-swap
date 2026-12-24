@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from cambista.domain.amounts import plain
 from cambista.domain.refusal import (
     BotCheckError,
+    ExampleLimitError,
     FaucetEmptyError,
     FaucetLimitError,
     InvalidInputError,
@@ -32,6 +33,7 @@ class ErrorCode(StrEnum):
     RATE_LIMITED = "RATE_LIMITED"
     FAUCET_LIMIT = "FAUCET_LIMIT"
     FAUCET_EMPTY = "FAUCET_EMPTY"
+    EXAMPLE_LIMIT = "EXAMPLE_LIMIT"
 
 
 STATUSES = {
@@ -44,6 +46,17 @@ STATUSES = {
     ErrorCode.RATE_LIMITED: status.HTTP_429_TOO_MANY_REQUESTS,
     ErrorCode.FAUCET_LIMIT: status.HTTP_429_TOO_MANY_REQUESTS,
     ErrorCode.FAUCET_EMPTY: status.HTTP_503_SERVICE_UNAVAILABLE,
+    ErrorCode.EXAMPLE_LIMIT: status.HTTP_429_TOO_MANY_REQUESTS,
+}
+
+
+PLAIN_REFUSALS: dict[type[Exception], ErrorCode] = {
+    BotCheckError: ErrorCode.BOT_CHECK,
+    SwapLimitError: ErrorCode.SWAP_LIMIT,
+    SwapNotFoundError: ErrorCode.NOT_FOUND,
+    FaucetLimitError: ErrorCode.FAUCET_LIMIT,
+    FaucetEmptyError: ErrorCode.FAUCET_EMPTY,
+    ExampleLimitError: ErrorCode.EXAMPLE_LIMIT,
 }
 
 
@@ -73,21 +86,13 @@ def _refusal(error: Exception) -> tuple[ErrorCode, list[str], Mapping[str, str]]
         case RequestValidationError():
             names = [[part for part in detail["loc"] if isinstance(part, str)][-1] for detail in error.errors()]
             code, fields = ErrorCode.VALIDATION, list(dict.fromkeys(names))
-        case BotCheckError():
-            code = ErrorCode.BOT_CHECK
         case ProviderDownError():
             code, params = ErrorCode.PROVIDER_DOWN, {"asset": error.asset}
         case NoLiquidityError():
             most = {} if error.maximum is None else {"maximum": plain(error.maximum)}
             code, params = ErrorCode.NO_LIQUIDITY, {"asset": error.asset, **most}
-        case SwapLimitError():
-            code = ErrorCode.SWAP_LIMIT
-        case SwapNotFoundError():
-            code = ErrorCode.NOT_FOUND
-        case FaucetLimitError():
-            code = ErrorCode.FAUCET_LIMIT
-        case FaucetEmptyError():
-            code = ErrorCode.FAUCET_EMPTY
+        case _ if type(error) in PLAIN_REFUSALS:
+            code = PLAIN_REFUSALS[type(error)]
         case _:
             raise error
 
@@ -107,15 +112,5 @@ def add_error_handlers(app: FastAPI, note: Callable[[str, str], Awaitable[None]]
 
     app.add_exception_handler(status.HTTP_413_CONTENT_TOO_LARGE, _raise_past_the_body_limit)
 
-    for refusal in (
-        InvalidInputError,
-        RequestValidationError,
-        BotCheckError,
-        ProviderDownError,
-        NoLiquidityError,
-        SwapLimitError,
-        SwapNotFoundError,
-        FaucetLimitError,
-        FaucetEmptyError,
-    ):
+    for refusal in (InvalidInputError, RequestValidationError, ProviderDownError, NoLiquidityError, *PLAIN_REFUSALS):
         app.add_exception_handler(refusal, refuse)

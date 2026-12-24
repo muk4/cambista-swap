@@ -37,6 +37,7 @@ from cambista.domain.flow import (
 )
 from cambista.domain.health import HealthCode
 from cambista.domain.payment import PaymentKind, PaymentStatus
+from cambista.domain.swap import SwapStatus
 from cambista.services.network_context import NO_ANSWER
 
 if TYPE_CHECKING:
@@ -55,8 +56,14 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+ONE_A_PASS = (PaymentKind.FAUCET, PaymentKind.EXAMPLE_DEPOSIT)
+
 SENT_EVENT = {PaymentKind.PAYOUT: EventType.PAYOUT_SENT, PaymentKind.REFUND: EventType.REFUND_SENT}
-CONFIRMED_TRANSFER = {PaymentKind.PAYOUT: ConfirmedTransfer.PAYOUT, PaymentKind.REFUND: ConfirmedTransfer.REFUND}
+CONFIRMED_TRANSFER = {
+    PaymentKind.PAYOUT: ConfirmedTransfer.PAYOUT,
+    PaymentKind.REFUND: ConfirmedTransfer.REFUND,
+    PaymentKind.EXAMPLE_DEPOSIT: ConfirmedTransfer.DEPOSIT,
+}
 COMPLETION = {PaymentKind.PAYOUT: complete_swap, PaymentKind.REFUND: complete_refund}
 UNSENT_STATUSES = {PaymentStatus.QUEUED, PaymentStatus.RETRY_WAIT}
 
@@ -65,10 +72,10 @@ def _may_wait_for_a_block(state: TxState) -> bool:
     return state.kind in OPEN_KINDS and state.confirmations == 0
 
 
-def _with_one_from_the_faucet(ready: list[Payment]) -> list[Payment]:
-    later_claims = [payment for payment in ready if payment.kind is PaymentKind.FAUCET][1:]
+def _with_one_of_each_a_pass(ready: list[Payment]) -> list[Payment]:
+    later_ones = [payment for kind in ONE_A_PASS for payment in [one for one in ready if one.kind is kind][1:]]
 
-    return [payment for payment in ready if payment not in later_claims]
+    return [payment for payment in ready if payment not in later_ones]
 
 
 class Payments:
@@ -154,14 +161,14 @@ class Payments:
                 await save_answered_state(connection, payment.id, TxState(state.kind, counted), self._context.clock())
                 await save_payment_status(connection, payment.id, PaymentStatus.CONFIRMED)
 
-                if swap and not payment.is_collection:
+                if swap and payment.settles_its_swap:
                     completion = COMPLETION[payment.kind] if payment.is_main else confirm_further_refund
                     await save_step(connection, completion(self._context.offer, swap), self._context.clock())
 
                 return False
 
             if state.kind in OPEN_KINDS:
-                if swap and counted > known and not payment.is_collection:
+                if swap and counted > known and payment.settles_its_swap:
                     await add_event(connection, swap.id, self._confirmations(payment, counted), self._context.clock())
 
                 is_refused = was_refused and state.kind is TxKind.UNKNOWN and counted == 0
@@ -170,7 +177,7 @@ class Payments:
                     return True
 
             await save_tx_state(connection, payment.id, state)
-            await self._give_up(connection, payment, swap, f"its transaction is {state.kind}")
+            await self._give_up(connection, payment, swap, f"its transaction is {state.kind}", may_go_through=state.kind in OPEN_KINDS)
 
         return False
 
@@ -202,7 +209,7 @@ class Payments:
         return state
 
     async def _send_ready(self, ledger: Ledger, busy: set[int | None]) -> bool:
-        for payment in _with_one_from_the_faucet(ledger.ready):
+        for payment in _with_one_of_each_a_pass(ledger.ready):
             if payment.from_index in busy:
                 continue
 
@@ -280,7 +287,7 @@ class Payments:
             await self._count_failed_signing(payment)
 
     async def _leave_broken(self, payment: Payment, error: Exception) -> None:
-        if isinstance(error, NO_ANSWER) and payment.kind not in (PaymentKind.SWEEP, PaymentKind.FAUCET):
+        if isinstance(error, NO_ANSWER) and payment.kind not in (PaymentKind.SWEEP, *ONE_A_PASS):
             logger.warning("The %s payment %s was not signed and will be tried again: %r", self._context.asset, payment.id, error)
         else:
             logger.error("The %s payment %s was not signed", self._context.asset, payment.id, exc_info=error)
@@ -303,13 +310,17 @@ class Payments:
             else:
                 await self._give_up(connection, payment, swap, "no transaction could be made for it")
 
-    async def _give_up(self, connection: PoolConnectionProxy, payment: Payment, swap: Swap | None, reason: str) -> None:
+    async def _give_up(
+        self, connection: PoolConnectionProxy, payment: Payment, swap: Swap | None, reason: str, *, may_go_through: bool = False
+    ) -> None:
         logger.error("The %s payment %s failed because %s, so nothing more is sent for it", self._context.asset, payment.id, reason)
         await save_payment_status(connection, payment.id, PaymentStatus.FAILED)
 
-        if swap and not payment.is_collection:
+        if swap and payment.settles_its_swap:
             step = fail_payment(swap, CONFIRMED_TRANSFER[payment.kind]) if payment.is_main else give_up_further_refund(swap)
             await save_step(connection, step, self._context.clock())
+        elif swap and payment.kind is PaymentKind.EXAMPLE_DEPOSIT and swap.status is SwapStatus.WAITING_DEPOSIT and not may_go_through:
+            await save_step(connection, fail_payment(swap, CONFIRMED_TRANSFER[payment.kind]), self._context.clock())
 
     async def _note_retry(self, connection: PoolConnectionProxy, payment: Payment) -> None:
         if payment.swap_id and payment.attempts > 0 and not payment.is_collection:
@@ -329,7 +340,7 @@ class Payments:
             await self._note_retry(connection, payment)
             await save_payment_status(connection, payment.id, PaymentStatus.SENT)
 
-            if swap and not payment.is_collection:
+            if swap and payment.settles_its_swap:
                 for event in (NewEvent(SENT_EVENT[payment.kind]), self._confirmations(payment, 0)):
                     await add_event(connection, swap.id, event, self._context.clock())
 

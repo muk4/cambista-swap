@@ -1,6 +1,6 @@
 import { HttpClient, HttpErrorResponse, HttpParams } from "@angular/common/http";
 import { Injectable, inject } from "@angular/core";
-import { catchError, map, type Observable, of, repeat, retry, throwError, timeout, timer } from "rxjs";
+import { catchError, type MonoTypeOperatorFunction, map, type Observable, of, pipe, repeat, retry, throwError, timeout, timer } from "rxjs";
 import type { components, paths } from "../api/schema";
 import { config } from "../config";
 import { RateLimit } from "../rate-limit";
@@ -15,6 +15,7 @@ type LimitFields = Pick<QuoteBody, "minimum" | "maximum" | "minimum_usd" | "maxi
 export type AssetCode = Query["deposit_asset"];
 export type RateType = Query["rate_type"];
 export type Shortage = components["schemas"]["ShortageBody"];
+export type ExampleOffer = components["schemas"]["ExampleBody"];
 
 export interface Question {
   deposit: AssetCode;
@@ -76,7 +77,21 @@ export class Quotes {
       timeout(config.serverRequestTimeoutMs),
       map((body) => quoted(question, body)),
       catchError((error: unknown) => refused(question, error)),
-      this.rateLimit.noteAnswers(),
+      this.refreshed(),
+    );
+  }
+
+  watchExample(rateType: RateType): Observable<ExampleOffer> {
+    const params = new HttpParams().set("rate_type", rateType);
+
+    return this.http
+      .get<ExampleOffer>(`${config.backendUrl}/swaps/example`, { params })
+      .pipe(timeout(config.serverRequestTimeoutMs), this.refreshed());
+  }
+
+  private refreshed<Value>(): MonoTypeOperatorFunction<Value> {
+    return pipe(
+      this.rateLimit.noteAnswers<Value>(),
       retry({ delay: (error: unknown) => timer(retryDelayAfter(error)) }),
       repeat({ delay: config.quoteRefreshMs }),
     );

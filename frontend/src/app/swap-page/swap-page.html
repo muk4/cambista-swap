@@ -6,6 +6,12 @@
 } @else if (found(); as found) {
   @let swap = found.swap;
   @let isWaiting = swap.status === "waiting_deposit";
+  @if (swap.is_example && isWaiting) {
+    <div class="example-note">
+      <p class="example-title">{{ texts.current().example.depositing }}</p>
+      <p>{{ texts.current().example.watch }}</p>
+    </div>
+  }
   <div class="summary">
     <p class="pair">{{ swap.received_amount ?? swap.deposit_amount }} {{ swap.deposit_asset }} <span aria-hidden="true">→</span><span class="visually-hidden">{{ page.to }}</span> {{ isPayoutSet() ? "" : "≈ " }}{{ payout() }}</p>
     @if (isWaiting) {

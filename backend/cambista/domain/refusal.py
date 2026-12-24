@@ -41,5 +41,9 @@ class FaucetEmptyError(Exception):
     pass
 
 
+class ExampleLimitError(Exception):
+    pass
+
+
 class SwapNotFoundError(Exception):
     pass

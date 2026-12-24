@@ -30,13 +30,3 @@
   font-size: 0.9375rem;
   line-height: 1.25rem;
 }
-
-button {
-  margin-top: 2rem;
-}
-
-@media (max-width: 30rem) {
-  button {
-    width: 100%;
-  }
-}

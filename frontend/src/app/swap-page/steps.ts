@@ -46,7 +46,11 @@ export class Steps {
     return this.swap().refund ? page.refundSteps : page.steps;
   });
   protected readonly done = computed(() => {
-    const { status, refund, received_amount: paidFor } = this.swap();
+    const { status, refund, received_amount: paidFor, confirmations, is_example: isExample } = this.swap();
+
+    if (status === "failed" && isExample && confirmations === null) {
+      return 0;
+    }
 
     if (status === "failed" && refund) {
       return refundStep;

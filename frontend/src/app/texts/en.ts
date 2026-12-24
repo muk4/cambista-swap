@@ -130,8 +130,23 @@ export const en = {
     retrying: {
       payout: (progress: string): string => `Payout failed, retrying (${progress})`,
       refund: (progress: string): string => `Refund failed, retrying (${progress})`,
+      deposit: (progress: string): string => `Deposit failed, retrying (${progress})`,
     },
-    paymentFailed: { payout: "Payout failed", refund: "Refund failed" },
+    paymentFailed: { payout: "Payout failed", refund: "Refund failed", deposit: "Deposit failed" },
+  },
+  example: {
+    noWallet: "No wallet?",
+    show: "Show me an example",
+    title: "This is an example, you do not need a wallet",
+    filledIn: 'We have entered the addresses of our test wallets. Click "Create swap" and we will send the deposit for you.',
+    own: "Enter your own details",
+    worth: (usd: string): string => `About ${usd} USD`,
+    testWallet: (asset: string): string => `${asset} test wallet`,
+    used: "Today's examples are used up. Try again tomorrow.",
+    depositing: "We are making the deposit for you, you do not need to do anything",
+    watch:
+      "Wait for the network to confirm the deposit, usually 1-2 minutes. Below you see what a normal swap shows: the amount and the address to deposit to.",
+    notDeposited: "We could not make the deposit for this example, so nothing was swapped.",
   },
   howItWorks: {
     title: "How it works",

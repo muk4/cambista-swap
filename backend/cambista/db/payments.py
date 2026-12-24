@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 import asyncpg
 
-from cambista.chains.base import OPEN_KINDS, SignedTx, TxKind
+from cambista.chains.base import OPEN_KINDS, TEST_WALLET_INDEX, SignedTx, TxKind
 from cambista.db.collections import owes_nothing
 from cambista.db.deposits import returned_deposits
 from cambista.domain.confirm_window import ConfirmWindow
@@ -27,7 +27,10 @@ if TYPE_CHECKING:
 
 PAYMENTS = "payments LEFT JOIN swaps ON swaps.id = payments.swap_id LEFT JOIN deposits ON deposits.id = payments.deposit_id"
 LEAVES_A_DEPOSIT_ADDRESS = "payments.kind IN ('refund', 'sweep')"
-FROM_INDEX = f"CASE WHEN {LEAVES_A_DEPOSIT_ADDRESS} THEN swaps.deposit_index END AS from_index"
+FROM_INDEX = f"""
+    CASE WHEN {LEAVES_A_DEPOSIT_ADDRESS} THEN swaps.deposit_index
+        WHEN payments.kind = 'example_deposit' THEN {TEST_WALLET_INDEX} END AS from_index
+"""
 IS_MAIN = "coalesce(deposits.is_main, false) AS is_main"
 COLUMNS = f"payments.id, payments.kind, payments.swap_id, {FROM_INDEX}, payments.to_address, payments.amount, payments.attempts, {IS_MAIN}"
 TXS = f"""
@@ -138,6 +141,11 @@ async def insert_faucet_payment(connection: PoolConnectionProxy, asset: str, to_
     return await _queue_payment(connection, PaymentKind.FAUCET, None, None, asset, to_address, amount)
 
 
+async def insert_example_deposit(connection: PoolConnectionProxy, swap: Swap) -> None:
+    values = (swap.id, None, swap.deposit_asset, swap.deposit_address, swap.deposit_amount)
+    await _queue_payment(connection, PaymentKind.EXAMPLE_DEPOSIT, *values)
+
+
 async def read_signing(connection: PoolConnectionProxy, payment_id: int) -> Signing:
     query = """
         SELECT payments.status, payment_txs.tx_hash FROM payments LEFT JOIN payment_txs ON payment_txs.payment_id = payments.id
@@ -167,12 +175,13 @@ async def read_payments_from(connection: PoolConnectionProxy, asset: str, addres
         f"""
         SELECT swaps.deposit_address, array_agg(payment_txs.tx_hash) AS tx_hashes
         FROM {PAYMENTS} JOIN payment_txs ON payment_txs.payment_id = payments.id
-        WHERE payments.asset = $1 AND swaps.deposit_address = ANY($2) AND payment_txs.state <> $3
+        WHERE payments.asset = $1 AND swaps.deposit_address = ANY($2) AND payment_txs.state <> $3 AND payments.kind <> $4
         GROUP BY swaps.deposit_address
         """,  # noqa: S608 - fixed parts of the query
         asset,
         list(addresses),
         TxKind.DEAD,
+        PaymentKind.EXAMPLE_DEPOSIT,
     )
 
     return {record["deposit_address"]: set(record["tx_hashes"]) for record in records}

@@ -48,7 +48,7 @@ describe("How it works", () => {
     const page = await openExplanation("en-US", "/how-it-works");
 
     expect(page.text("main .coins")).toBe("Free test coins: Sepolia ETH faucets on ethereum.org, devnet SOL from the Solana Faucet.");
-    expect(page.links("main a")).toEqual(["https://ethereum.org/developers/docs/networks/#sepolia", "https://faucet.solana.com/"]);
+    expect(page.links("main .coins a")).toEqual(["https://ethereum.org/developers/docs/networks/#sepolia", "https://faucet.solana.com/"]);
   });
 });
 

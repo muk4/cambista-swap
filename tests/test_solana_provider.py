@@ -817,8 +817,8 @@ async def test_only_a_plain_transfer_that_went_through_is_a_deposit(
     assert (await network.find_deposits(unpaid(DEPOSIT_ADDRESS), None)).deposits == []
 
 
-@pytest.mark.parametrize(("from_index", "level"), [(None, "finalized"), (1, "confirmed")])
-async def test_a_refund_counts_what_arrived_a_moment_ago_and_a_payout_only_what_is_final(
+@pytest.mark.parametrize(("from_index", "level"), [(None, "finalized"), (0, "finalized"), (1, "confirmed")])
+async def test_a_refund_counts_what_arrived_a_moment_ago_and_a_payout_and_an_example_deposit_only_what_is_final(
     provider: ScriptedProvider, network: SolanaNetwork, from_index: int | None, level: str
 ) -> None:
     await network.sign(Transfer(from_index, PAYOUT_SOL, AMOUNT))

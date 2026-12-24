@@ -11,7 +11,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.anyio
 
-KINDS_OF_A_NEWER_VERSION = ["example_deposit"]
+KINDS_OF_A_NEWER_VERSION = ["kind_of_a_newer_version"]
 
 
 async def save_as_a_newer_version(stage: Stage, kind: str, status: str, tx_state: str | None = None) -> None:
@@ -66,7 +66,7 @@ async def test_nothing_is_signed_beside_an_open_transaction_of_an_unknown_kind(
 
 @pytest.mark.parametrize("tx_state", ["dead", "reverted"])
 async def test_a_failed_payment_of_an_unknown_kind_that_can_never_go_through_stops_nobody(stage: Stage, copy: Copy, tx_state: str) -> None:
-    await save_as_a_newer_version(stage, "example_deposit", "failed", tx_state)
+    await save_as_a_newer_version(stage, KINDS_OF_A_NEWER_VERSION[0], "failed", tx_state)
     swap = await stage.queue_payout(copy, **TO_OTHER_ETH)
     await stage.finish(copy)
 

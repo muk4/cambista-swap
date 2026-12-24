@@ -1,17 +1,18 @@
 import { Component, computed, inject, linkedSignal, signal } from "@angular/core";
 import { toObservable, toSignal } from "@angular/core/rxjs-interop";
-import { FormsModule } from "@angular/forms";
+import { RouterLink } from "@angular/router";
 import { InputText } from "primeng/inputtext";
-import { SelectButton } from "primeng/selectbutton";
 import { switchMap, tap } from "rxjs";
 import { readAmount, shortenAmount, withDots } from "../amount";
 import { offer } from "../api/schema";
 import { config } from "../config";
 import { Faucet } from "../faucet/faucet";
+import { PageLink } from "../page-link";
 import { ServerNotice } from "../server-notice/server-notice";
 import { Texts } from "../texts/texts";
 import type { Limits } from "./limits";
 import { type Answer, type AssetCode, type Question, Quotes, type RateType } from "./quotes";
+import { RatePicker } from "./rate-picker";
 import { ReturnLink } from "./return-link";
 import { SwapOrder } from "./swap-order";
 
@@ -39,7 +40,7 @@ function pairOf(deposit: AssetCode, payout: AssetCode): string {
 
 @Component({
   selector: "app-swap-form",
-  imports: [Faucet, FormsModule, InputText, ReturnLink, SelectButton, ServerNotice, SwapOrder],
+  imports: [Faucet, InputText, PageLink, RatePicker, ReturnLink, RouterLink, ServerNotice, SwapOrder],
   templateUrl: "./swap-form.html",
   styleUrls: ["./fields.css", "./field-box.css", "./swap-form.css"],
 })
@@ -58,14 +59,6 @@ export class SwapForm {
     const suggested = this.suggestion();
 
     return this.typed() ?? (suggested?.asset === this.deposit() ? suggested.amount : "");
-  });
-  protected readonly rates = computed(() => {
-    const form = this.texts.current().swapForm;
-
-    return [
-      { value: "floating", label: form.floating(offer.feePercent.floating) },
-      { value: "fixed", label: form.fixed(offer.feePercent.fixed) },
-    ];
   });
 
   protected readonly amount = computed(() => readAmount(this.amountText()));

@@ -10,6 +10,7 @@ import { retryDelayAfter } from "./too-many-requests";
 export type Swap = components["schemas"]["SwapBody"];
 export type SwapEvent = components["schemas"]["EventBody"];
 export type NewSwap = components["schemas"]["NewSwapBody"];
+export type NewExample = components["schemas"]["NewExampleBody"];
 
 export type Watched = { kind: "found"; swap: Swap; events: SwapEvent[]; isLive: boolean } | { kind: "missing" };
 
@@ -34,7 +35,15 @@ export class Swaps {
   private readonly lastSwap = inject(LastSwap);
 
   create(swap: NewSwap): Observable<Swap> {
-    return this.http.post<Swap>(`${config.backendUrl}/swaps`, swap).pipe(
+    return this.post("/swaps", swap);
+  }
+
+  createExample(example: NewExample): Observable<Swap> {
+    return this.post("/swaps/example", example);
+  }
+
+  private post(path: string, body: NewSwap | NewExample): Observable<Swap> {
+    return this.http.post<Swap>(`${config.backendUrl}${path}`, body).pipe(
       timeout(config.serverRequestTimeoutMs),
       tap((created) => this.lastSwap.remember(created.id)),
     );

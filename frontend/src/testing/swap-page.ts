@@ -33,6 +33,7 @@ export function swapBody(changes: Partial<Swap> = {}): Swap {
       ["seconds_left", 7092],
       ["refund_until", null],
       ["payment_tx_hash", null],
+      ["is_example", false],
     ]) as Swap),
     ...changes,
   };

@@ -4,6 +4,7 @@ import logging
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
+from cambista.chains.base import TEST_WALLET_INDEX
 from cambista.domain.funds import Wallet
 from cambista.domain.refusal import ProviderDownError
 from cambista.domain.service_wallet import ServiceWallet
@@ -45,10 +46,13 @@ class Wallets:
     def address(self, wallet: ServiceWallet) -> str:
         network = self.network(wallet.asset)
 
-        return network.deposit_address(0) if wallet.is_test else network.payout_address()
+        return network.deposit_address(TEST_WALLET_INDEX) if wallet.is_test else network.payout_address()
 
     async def ask(self, asset: str) -> Wallet:
         return await self._ask(ServiceWallet(asset))
+
+    async def ask_test(self, asset: str) -> Wallet:
+        return await self._ask(ServiceWallet(asset, is_test=True))
 
     async def shown(self, asset: str) -> Wallet | None:
         if asset not in self._networks:

@@ -4,6 +4,10 @@
   <h1>{{ form.title }}</h1>
   <app-faucet [asset]="deposit()" />
 </div>
+<p class="example">
+  {{ texts.current().example.noWallet }}
+  <a appPageLink href="/example" routerLink="/example">{{ texts.current().example.show }}</a>
+</p>
 
 <label for="amount">{{ form.youSend }}</label>
 <div class="row">
@@ -38,17 +42,7 @@
 </div>
 <app-server-notice />
 
-<span class="label" id="rate-label">{{ form.rate }}</span>
-<p-selectbutton
-  ariaLabelledBy="rate-label"
-  optionLabel="label"
-  optionValue="value"
-  [fluid]="true"
-  [options]="rates()"
-  [allowEmpty]="false"
-  [ngModel]="rateType()"
-  (ngModelChange)="rateType.set($event)"
-/>
+<app-rate-picker [(rateType)]="rateType" />
 
 <app-swap-order
   [deposit]="deposit()"

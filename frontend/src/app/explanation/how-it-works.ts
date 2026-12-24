@@ -1,11 +1,13 @@
 import { ViewportScroller } from "@angular/common";
 import { afterNextRender, Component, inject } from "@angular/core";
-import { ActivatedRoute } from "@angular/router";
+import { ActivatedRoute, RouterLink } from "@angular/router";
 import { config } from "../config";
+import { PageLink } from "../page-link";
 import { Texts } from "../texts/texts";
 
 @Component({
   selector: "app-how-it-works",
+  imports: [PageLink, RouterLink],
   templateUrl: "./how-it-works.html",
   styleUrls: ["./page.css", "./how-it-works.css"],
 })

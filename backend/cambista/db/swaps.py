@@ -18,6 +18,10 @@ COLUMNS = ", ".join(column.name for column in fields(Swap))
 PLACEHOLDERS = ", ".join(f"${number}" for number in range(3, len(fields(Swap)) + 3))
 
 
+async def read_unused_deposit_index(connection: PoolConnectionProxy) -> int:
+    return await connection.fetchval("SELECT last_value + 1 FROM deposit_indexes")
+
+
 async def next_deposit_index(connection: PoolConnectionProxy) -> int:
     return await connection.fetchval("SELECT nextval('deposit_indexes')")
 
@@ -46,6 +50,7 @@ def _swap(record: Record) -> Swap:
         reason=None if record["reason"] is None else SwapReason(record["reason"]),
         watch_until=record["watch_until"],
         is_deposit_limit_reached=record["is_deposit_limit_reached"],
+        is_example=record["is_example"],
     )
 
 

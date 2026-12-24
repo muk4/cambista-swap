@@ -1,32 +1,13 @@
-import { HttpErrorResponse } from "@angular/common/http";
-import {
-  afterNextRender,
-  Component,
-  computed,
-  DestroyRef,
-  ElementRef,
-  Injector,
-  inject,
-  input,
-  linkedSignal,
-  output,
-  signal,
-  viewChild,
-} from "@angular/core";
-import { takeUntilDestroyed, toObservable } from "@angular/core/rxjs-interop";
-import { Router } from "@angular/router";
-import { concatMap, defaultIfEmpty, EMPTY, filter, type Observable, of, takeUntil, throwError, timeout } from "rxjs";
+import { afterNextRender, Component, computed, ElementRef, Injector, inject, input, linkedSignal, output, signal, viewChild } from "@angular/core";
 import { takeAddress } from "../address";
-import { type components, offer } from "../api/schema";
+import { offer } from "../api/schema";
 import { config } from "../config";
-import { RateLimit } from "../rate-limit";
-import { ServerStatus } from "../server-status";
-import { type NewSwap, type Swap, Swaps } from "../swaps";
+import { type NewSwap, Swaps } from "../swaps";
 import { Texts } from "../texts/texts";
-import { Turnstile } from "../turnstile/turnstile";
 import type { AssetCode, RateType, Shortage } from "./quotes";
+import type { Refusal } from "./refusal";
+import { type CreateSwap, SendSwap } from "./send-swap";
 
-type ErrorBody = components["schemas"]["ErrorBody"];
 type Side = "payout" | "refund";
 type AddressError = "missing" | "invalid" | null;
 
@@ -37,45 +18,18 @@ interface Errors {
 }
 
 type Order = Omit<NewSwap, "turnstile_token">;
-type Refusal =
-  | { code: "BOT_CHECK" | "NO_ANSWER" | "RATE_LIMITED" | "SWAP_LIMIT" }
-  | { code: "PROVIDER_DOWN"; asset: AssetCode }
-  | { code: "NO_LIQUIDITY"; shortage: Shortage };
-
-const noToken: Partial<ErrorBody> = { code: "BOT_CHECK" };
-
-function refusalFrom(body: Partial<ErrorBody> | null): Refusal {
-  const { asset = "", maximum = null } = body?.params ?? {};
-
-  switch (body?.code) {
-    case "BOT_CHECK":
-    case "RATE_LIMITED":
-    case "SWAP_LIMIT":
-      return { code: body.code };
-    case "PROVIDER_DOWN":
-      return { code: "PROVIDER_DOWN", asset: asset as AssetCode };
-    case "NO_LIQUIDITY":
-      return { code: "NO_LIQUIDITY", shortage: { asset, maximum } };
-    default:
-      return { code: "NO_ANSWER" };
-  }
-}
 
 @Component({
   selector: "app-swap-order",
-  imports: [Turnstile],
+  imports: [SendSwap],
   templateUrl: "./swap-order.html",
   styleUrls: ["./fields.css", "../address-field.css", "../send-form.css", "./swap-order.css"],
 })
 export class SwapOrder {
   private readonly swaps = inject(Swaps);
-  private readonly router = inject(Router);
-  private readonly server = inject(ServerStatus);
-  private readonly rateLimit = inject(RateLimit);
-  private readonly destroyed = inject(DestroyRef);
   private readonly injector = inject(Injector);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
-  private readonly turnstile = viewChild.required(Turnstile);
+  private readonly sender = viewChild.required(SendSwap);
   private readonly addresses = signal<Partial<Record<AssetCode, string>>>({});
 
   readonly deposit = input.required<AssetCode>();
@@ -99,49 +53,26 @@ export class SwapOrder {
       ["refund_address", this.addresses()[this.deposit()] ?? ""],
     ]) as Order,
   }));
-  private readonly orders = toObservable(this.order);
 
   protected readonly texts = inject(Texts);
   protected readonly networks = offer.networks;
   protected readonly addressMaxLength = config.addressMaxLength;
-  protected readonly isSending = signal(false);
   protected readonly isConfirmed = linkedSignal({ source: this.deposit, computation: () => false });
   protected readonly errors = linkedSignal<string, Errors>({
     source: this.pair,
     computation: () => ({ payout: null, refund: null, network: false }),
   });
-  private readonly refusal = linkedSignal<string, Refusal | null>({
-    source: () => [this.pair(), this.rateType(), this.amount()].join(),
-    computation: () => null,
-  });
-
   protected readonly payoutAddress = computed(() => this.addresses()[this.payout()] ?? "");
   protected readonly refundAddress = computed(() => this.addresses()[this.deposit()] ?? "");
   protected readonly payoutError = computed(() => this.addressError("payout", this.payout()));
   protected readonly refundError = computed(() => this.addressError("refund", this.deposit()));
-  protected readonly message = computed(() => {
-    const refusal: Refusal | null = this.rateLimit.isReached()
-      ? { code: "RATE_LIMITED" }
-      : (this.refusal() ?? this.knownOutage() ?? this.knownShortage());
-    const texts = this.texts.current();
+  protected readonly create = computed<CreateSwap>(() => {
+    const { body } = this.order();
 
-    switch (refusal?.code) {
-      case "RATE_LIMITED":
-        return texts.tooManyAttempts;
-      case "PROVIDER_DOWN":
-        return texts.swapOrder.providerDown(this.networks[refusal.asset].chain);
-      case "BOT_CHECK":
-        return texts.swapOrder.botCheck;
-      case "NO_ANSWER":
-        return this.server.isStarting() ? "" : texts.serverStarting;
-      case "SWAP_LIMIT":
-        return texts.swapOrder.swapLimit;
-      case "NO_LIQUIDITY":
-        return this.shortageText(refusal.shortage);
-      default:
-        return "";
-    }
+    return (token) => this.swaps.create({ ...body, ...(Object.fromEntries([["turnstile_token", token]]) as Pick<NewSwap, "turnstile_token">) });
   });
+  protected readonly question = computed(() => [this.pair(), this.rateType(), this.amount()].join());
+  protected readonly known = computed(() => this.knownOutage() ?? this.knownShortage());
 
   protected typeAddress(field: HTMLTextAreaElement, asset: AssetCode, side: Side): void {
     const address = takeAddress(field);
@@ -158,7 +89,7 @@ export class SwapOrder {
   protected submit(event: Event): void {
     event.preventDefault();
 
-    if (this.isSending()) {
+    if (this.sender().isSending()) {
       return;
     }
 
@@ -168,7 +99,7 @@ export class SwapOrder {
       network: !this.isConfirmed(),
     };
 
-    this.refusal.set(null);
+    this.sender().forgetRefusal();
     this.errors.set(errors);
 
     if (this.amount() === undefined) {
@@ -177,63 +108,13 @@ export class SwapOrder {
     } else if (errors.payout || errors.refund || errors.network) {
       this.focusFirstError();
     } else {
-      this.send();
+      this.sender().send();
     }
   }
 
-  private send(): void {
-    const order = this.order();
-
-    this.isSending.set(true);
-    this.turnstile()
-      .nextToken()
-      .pipe(
-        timeout({ first: config.turnstileTimeoutMs, with: () => of(null) }),
-        takeUntil(this.orders.pipe(filter((current) => current !== order))),
-        defaultIfEmpty(undefined),
-        concatMap((token) => this.create(order.body, token)),
-        takeUntilDestroyed(this.destroyed),
-      )
-      .subscribe({
-        next: (swap) => this.router.navigate(["/swap", swap.id]),
-        error: (error: unknown) => this.refused(error instanceof HttpErrorResponse ? error.error : error),
-      });
-  }
-
-  private create(order: Order, token: string | null | undefined): Observable<Swap> {
-    if (token === undefined) {
-      this.isSending.set(false);
-
-      return EMPTY;
-    }
-
-    if (token === null) {
-      return throwError(() => noToken);
-    }
-
-    return this.swaps.create({ ...order, ...(Object.fromEntries([["turnstile_token", token]]) as Pick<NewSwap, "turnstile_token">) });
-  }
-
-  private refused(answer: unknown): void {
-    const body = answer as Partial<ErrorBody> | null;
-
-    this.isSending.set(false);
-    this.turnstile().reset();
-
-    if (body?.code === "VALIDATION") {
-      this.markFields(body.fields ?? []);
-      this.focusFirstError();
-
-      return;
-    }
-
-    const refusal = refusalFrom(body);
-
-    if (refusal.code === "NO_ANSWER") {
-      this.server.check();
-    }
-
-    this.refusal.set(refusal);
+  protected markRefused(fields: string[]): void {
+    this.markFields(fields);
+    this.focusFirstError();
   }
 
   private focusFirstError(): void {
@@ -264,12 +145,6 @@ export class SwapOrder {
     const shortage = this.shortage();
 
     return shortage && { code: "NO_LIQUIDITY", shortage };
-  }
-
-  private shortageText({ asset, maximum }: Shortage): string {
-    const order = this.texts.current().swapOrder;
-
-    return maximum === null ? order.outOfFunds(asset) : order.notEnoughFunds(asset, `${maximum} ${this.deposit()}`);
   }
 
   private addressError(side: Side, asset: AssetCode): string {
