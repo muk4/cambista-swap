@@ -95,7 +95,7 @@ def background_loops(database: Database, config: Config, outside: Outside) -> li
         loops.append(Loop("memory block loop", mine, config.memory_block_seconds))
 
     for name, work in network_work(database, config, outside).items():
-        loops.append(Loop(name, work, config.network_loop_seconds, config.workers_start_delay_seconds))
+        loops.append(Loop(name, work, config.network_loop_seconds, config.workers_start_delay_seconds, config.loop_stop_grace_seconds))
 
     return loops
 

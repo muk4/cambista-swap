@@ -41,6 +41,7 @@ class Config:
     database_connect_timeout_seconds: float = 2
     database_lock_timeout_seconds: float = 5
     database_statement_timeout_seconds: float = 15
+    database_idle_in_transaction_timeout_seconds: float = 15
     database_command_timeout_seconds: float = 20
     health_timeout_seconds: float = 2.5
     migration_startup_wait_seconds: float = 10
@@ -50,6 +51,7 @@ class Config:
     price_refresh_seconds: float = 60
     price_timeout_seconds: float = 10
     loop_restart_delay_seconds: float = 5
+    loop_stop_grace_seconds: float = 10
     deposit_window_seconds: float = 7200
     watch_window_seconds: float = 21600
     network_loop_seconds: float = 5

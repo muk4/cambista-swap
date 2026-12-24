@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING
@@ -16,6 +17,7 @@ class Loop:
     work: Callable[[], Awaitable[None]]
     interval_seconds: float
     start_delay_seconds: float = 0
+    stop_grace_seconds: float = 0
 
 
 class Loops:
@@ -23,23 +25,33 @@ class Loops:
         self._loops = loops
         self._wait_until_ready = wait_until_ready
         self._restart_delay_seconds = restart_delay_seconds
-        self._tasks: set[asyncio.Task[None]] = set()
+        self._passes = {loop.name: asyncio.Lock() for loop in loops}
+        self._tasks: dict[str, asyncio.Task[None]] = {}
 
     def start(self) -> None:
         now = asyncio.get_running_loop().time()
 
         for loop in self._loops:
             run = partial(self._run, loop, now + loop.start_delay_seconds)
-            self._tasks.add(asyncio.create_task(keep_running(loop.name, run, self._restart_delay_seconds)))
+            self._tasks[loop.name] = asyncio.create_task(keep_running(loop.name, run, self._restart_delay_seconds))
 
     async def stop(self, wait_seconds: float) -> None:
-        for task in self._tasks:
-            task.cancel()
+        await asyncio.gather(*(self._stop(loop, wait_seconds) for loop in self._loops if loop.name in self._tasks))
 
-        if self._tasks:
-            await asyncio.wait(self._tasks, timeout=wait_seconds)
+    async def _stop(self, loop: Loop, wait_seconds: float) -> None:
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(loop.stop_grace_seconds):
+                await self._passes[loop.name].acquire()
+
+        task = self._tasks[loop.name]
+        task.cancel()
+        await asyncio.wait({task}, timeout=wait_seconds)
 
     async def _run(self, loop: Loop, start_at: float) -> None:
         await self._wait_until_ready()
         await asyncio.sleep(max(0, start_at - asyncio.get_running_loop().time()))
-        await repeat_forever(loop.name, loop.work, loop.interval_seconds)
+        await repeat_forever(loop.name, partial(self._pass, loop), loop.interval_seconds)
+
+    async def _pass(self, loop: Loop) -> None:
+        async with self._passes[loop.name]:
+            await loop.work()
