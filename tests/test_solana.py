@@ -29,6 +29,7 @@ from cambista.chains.base import (
     TxState,
     WrongNetworkError,
 )
+from cambista.chains.sol import refusal
 from cambista.chains.sol.deposit_reader import CLOCK
 from cambista.chains.sol.keys import SolanaKeys
 from cambista.chains.sol.lamports import from_lamports, to_lamports
@@ -180,6 +181,17 @@ async def test_a_wallet_without_money_for_the_amount_and_the_fee_signs_nothing(n
 async def test_an_address_that_can_hold_no_money_is_refused_before_anything_is_signed(network: LocalSolana, address: str) -> None:
     with pytest.raises(RejectedError, match="ReadonlyLamportChange"):
         await network.sign(Transfer(None, address, AMOUNT))
+
+
+@pytest.mark.parametrize("from_index", [None, 1], ids=["payout", "refund"])
+async def test_an_address_refused_for_an_unlisted_reason_uses_up_an_attempt_too(
+    network: LocalSolana, monkeypatch: pytest.MonkeyPatch, from_index: int | None
+) -> None:
+    paid(network, network.deposit_address(1))
+    monkeypatch.setattr(refusal, "REFUSALS", set[str]())
+
+    with pytest.raises(RejectedError, match=f"Only a transfer to {CLOCK} cannot be checked"):
+        await network.sign(Transfer(from_index, CLOCK, AMOUNT))
 
 
 async def test_a_refund_empties_the_address_and_takes_along_what_could_not_stay(network: LocalSolana) -> None:

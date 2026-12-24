@@ -117,7 +117,7 @@ class EthereumNetwork(OwnAddresses["EthereumKeys"]):
             message = f"{account.address} holds {from_wei(balance)} ETH, less than {transfer.amount}"
             raise RejectedError(message)
 
-        fee = Fee(await self._signer.gas(account.address, transfer.to_address, value), gas_price)
+        fee = Fee(await self._signer.gas(account.address, transfer.to_address, value, self.payout_address()), gas_price)
 
         if transfer.from_index is not None:
             value -= fee.wei

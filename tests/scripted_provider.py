@@ -13,9 +13,10 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping
 
 API_KEY = "not-a-real-key-Zx81"
-NEVER = object()
-NEVER_SECONDS = 4
 DEVNET_GENESIS_HASH = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"
+
+SILENCE = object()
+PLENTY_SECONDS = 30
 
 
 @dataclass
@@ -24,25 +25,26 @@ class ScriptedProvider:
     answers: dict[str, object] = field(default_factory=lambda: {"eth_chainId": "0xaa36a7", "getGenesisHash": DEVNET_GENESIS_HASH})
     status: int = 200
     raw_answer: str | None = None
-    delay_seconds: float = 0
+    is_silent: bool = False
     asked: Counter[str] = field(default_factory=Counter[str])
     questions: list[tuple[str, list[object]]] = field(default_factory=list[tuple[str, list[object]]])
+    closing: asyncio.Event = field(default_factory=asyncio.Event)
 
     async def answer(self, request: web.Request) -> web.Response:
         question = await request.json()
         method = question["method"]
         self.asked[method] += 1
         self.questions.append((method, question["params"]))
-        await asyncio.sleep(self.delay_seconds)
+        found = self.answers.get(method)
+
+        if callable(found):
+            found = found(*question["params"])
+
+        if self.is_silent or found is SILENCE:
+            await self.closing.wait()
 
         if self.raw_answer is not None:
             return web.Response(text=self.raw_answer, status=self.status, content_type="application/json")
-
-        found = self.answers[method]
-        found = found(question["params"]) if callable(found) else found
-
-        if found is NEVER:
-            await asyncio.sleep(NEVER_SECONDS)
 
         answer = {"error": found.content} if isinstance(found, Failure) else {"result": found}
 
@@ -60,12 +62,12 @@ class Failure:
         return {"code": self.code, "message": self.message, "data": self.data}
 
 
-def config_on(provider: ScriptedProvider, seconds: float, check_seconds: float = 2) -> Config:
+def config_on(provider: ScriptedProvider, seconds: float = PLENTY_SECONDS, check_seconds: float = PLENTY_SECONDS) -> Config:
     config = Config(database_url="", alchemy_api_key=API_KEY, payout_seed=PAYOUT_SEED, deposit_seed=DEPOSIT_SEED)
 
     return replace(
         config,
-        ethereum=replace(config.ethereum, provider_url=provider.url, call_seconds=seconds),
+        ethereum=replace(config.ethereum, provider_url=provider.url, call_seconds=seconds, estimate_seconds=check_seconds),
         solana=replace(config.solana, provider_url=provider.url, call_seconds=seconds, check_seconds=check_seconds),
     )
 
@@ -85,4 +87,5 @@ async def scripted_provider(answers: Mapping[str, object] | None = None) -> Asyn
     try:
         yield provider
     finally:
+        provider.closing.set()
         await runner.cleanup()

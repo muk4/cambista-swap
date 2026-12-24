@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from cambista.chains.base import ProviderUnavailableError
-from cambista.chains.eth.provider import has_text, is_list, is_record
+from cambista.chains.eth.provider import has_text, is_list, is_record, quantity
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -19,6 +19,7 @@ class Block:
     number: int
     hash: str
     parent_hash: str
+    time: int
     transactions: list[Mapping[str, Any]]
 
 
@@ -44,7 +45,7 @@ class EthereumBlocks:
             message = f"The provider answered with unreadable transactions of block {number}"
             raise ProviderUnavailableError(message)
 
-        return Block(number, found["hash"], found["parentHash"], transactions)
+        return Block(number, found["hash"], found["parentHash"], quantity(found["timestamp"]), transactions)
 
     async def are_built_on(self, number: int, block_hash: str) -> bool:
         numbers = range(number + 1, number + self.required_confirmations)
