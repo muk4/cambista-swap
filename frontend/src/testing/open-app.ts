@@ -4,7 +4,7 @@ import { Router } from "@angular/router";
 import { vi } from "vitest";
 import { App } from "../app/app";
 import { appConfig } from "../app/app.config";
-import { TURNSTILE } from "../app/turnstile/turnstile-api";
+import { IS_BOT_CHECK_ON, TURNSTILE } from "../app/turnstile/turnstile-api";
 import { type FakeTurnstile, fakeTurnstile } from "./fake-turnstile";
 
 export interface OpenApp {
@@ -19,7 +19,12 @@ export async function openApp(browserLanguage: string, path = "/"): Promise<Open
   const turnstile = fakeTurnstile();
 
   TestBed.configureTestingModule({
-    providers: [...appConfig.providers, provideHttpClientTesting(), { provide: TURNSTILE, useValue: () => turnstile.load() }],
+    providers: [
+      ...appConfig.providers,
+      provideHttpClientTesting(),
+      { provide: TURNSTILE, useValue: () => turnstile.load() },
+      { provide: IS_BOT_CHECK_ON, useValue: true },
+    ],
   });
 
   const fixture = TestBed.createComponent(App);

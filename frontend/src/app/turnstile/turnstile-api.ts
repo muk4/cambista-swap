@@ -43,6 +43,11 @@ export function loadTurnstile(page: Document): Promise<TurnstileApi> {
   return script;
 }
 
+export const IS_BOT_CHECK_ON = new InjectionToken<boolean>("Is the bot check on", {
+  providedIn: "root",
+  factory: () => config.isBotCheckOn,
+});
+
 export const TURNSTILE = new InjectionToken<() => Promise<TurnstileApi>>("Turnstile", {
   providedIn: "root",
   factory() {
