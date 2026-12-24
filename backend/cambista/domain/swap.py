@@ -28,7 +28,10 @@ class SwapStatus(StrEnum):
 
 class SwapReason(StrEnum):
     WRONG_AMOUNT = "wrong_amount"
+    LATE_DEPOSIT = "late_deposit"
     BELOW_FEE = "below_fee"
+    NO_CONFIRMATIONS = "no_confirmations"
+    PAYMENT_FAILED = "payment_failed"
 
 
 @dataclass(frozen=True)

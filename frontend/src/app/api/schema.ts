@@ -227,7 +227,7 @@ export interface components {
          * SwapReason
          * @enum {string}
          */
-        SwapReason: "wrong_amount" | "below_fee";
+        SwapReason: "wrong_amount" | "late_deposit" | "below_fee" | "no_confirmations" | "payment_failed";
         /**
          * SwapStatus
          * @enum {string}
