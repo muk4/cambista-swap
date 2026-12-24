@@ -76,7 +76,8 @@ class ChainAdapter(Protocol):
     async def tx_state(self, tx: SignedTx) -> TxState: ...
 
 Deposit(address, tx_hash, amount)
-Reading(deposits, cursor, is_complete, is_current)  # is_current False = the node stands still, None = it was not asked
+Reading(deposits, cursor, is_complete, is_current, failures)  # is_current False = the node stands still, None = it was not asked
+                                        # failures = what broke for one address while the others were read
 Transfer(from_index, to_address, amount, deposit, after)  # from_index None = payout wallet, after = chain_data of the last transaction from it
 SignedTx(tx_hash, raw_tx, chain_data, amount)
 TxState(kind, confirmations)
@@ -122,7 +123,28 @@ The database itself guarantees that at most one payout or refund comes out of on
 
 The `prices` table holds the last rate of every asset (`asset`, `price_usd`, `updated_at`). A migration inserts initial values, so there is always a rate, and swaps and the form take it only from there.
 
-For `GET /health`, the `health_events` table holds the time of the last event (`code`, `detail`, `last_seen`), one row per code and network: API error codes, swaps with the Failed status and unhandled exceptions. A restart does not clear it, and the response has only codes and networks, without details.
+For `GET /health`, the `health_events` table holds the time of the last event (`code`, `detail`, `last_seen`), one row per code and network (see "Health and alerts"). A restart does not clear it, two copies share it, and the response has only codes and networks, without details.
+
+### Health and alerts
+
+`GET /health` answers 503 with `DOWN` only when the database does not answer, because Render takes any other status than 2xx for a broken version. Everything else is 200: `OK`, or `LOW: ETH, ETH test`, `DEGRADED: ...`, or both joined with `; `. No other answer may contain "OK", because UptimeRobot looks for that word.
+
+- **Low.** A payout wallet or the ETH test wallet (`test_wallets`) is worth less than `low_balance_usd`. The page uses the same rule. Health asks no network for a balance before it has passed its check. Health asks a network for a balance at most every 5 minutes (`health_balance_max_age_seconds`), and takes a newer one when the page or the form has read it.
+- **Degraded for an hour** after the last event of its kind:
+
+| Code | When |
+|---|---|
+| every code from the API error table | it was answered to anybody, also to a stranger who asked for it on purpose |
+| `SWAP_FAILED` | a swap got the Failed status, saved in the same database transaction |
+| `UNHANDLED_ERROR` | an exception nothing expected, in a request or a background loop. A provider that does not answer and a database that asks to try again are no such exceptions |
+| `PROVIDER_DOWN` | also when a network is down (`chain_state.down_since`, see "Deadlines and outages"), or a payment has got no answer from the provider for 10 minutes (`unanswered_seconds`) |
+| `LOOP_STOPPED` | a loop crashed, or for 5 minutes past its interval has not ended a pass, or every pass failed for a reason other than a silent provider (`loop_silence_seconds`). A loop that waits for its network to pass the check is not watched |
+| `RATES_STALE` | a rate is older than an hour |
+| `BALANCE_UNKNOWN` | a balance could not be read for 15 minutes (`unreadable_balance_seconds`) |
+
+- `QUEUE_STUCK` is not saved: it is there exactly as long as the transaction is stuck.
+- The same event is saved at most every 10 seconds (`health_event_resolution_seconds`), so a flood of refused requests costs no writes. A copy also remembers its events, so one that could not be saved is still told. All events that are saved together have one limit of 1 second (`health_save_seconds`), so `/health` answers well within the 5 seconds that Render waits, also when nothing can be saved.
+- The page reads balances at most once a minute, and `/health` at most every 5 minutes. A read costs about 70 Alchemy compute units for all three wallets (`eth_blockNumber` and `eth_getBalance` for each of the two on Ethereum, `getBalance` on Solana), so about 0.6 million a month from health alone and at most 3 million with visitors all the time.
 
 ### Names
 
@@ -175,7 +197,7 @@ Free funds are 90% of the balance minus the reservations, minus the payouts comp
 
 An open faucet payment is one that is queued, sent or waiting for a retry, or one that failed while its transaction can still go through. A confirmed one gets the same margin of 10 minutes as a payout. The faucet neither counts towards the daily payout limit nor is it held back by it.
 
-`GET /wallets` shows free funds from the same formula, but locks nothing. We keep the balances for the page in memory for a minute, so the number of visitors does not increase the number of requests to network providers. A decision about a new swap always asks for the balance again, and the page gets that balance too. The form uses the same memory: when the provider fails or is slow, it gets the last known balance and does not wait for the provider longer than a second.
+`GET /wallets` shows free funds from the same formula, but locks nothing, and answers `PROVIDER_DOWN` when a balance has never been read. We keep the balances for the page in memory for a minute, so the number of visitors does not increase the number of requests to network providers. A decision about a new swap always asks for the balance again, and the page gets that balance too. The form uses the same memory: when the provider fails or is slow, it gets the last known balance and does not wait for the provider longer than a second.
 
 The test wallet is the first address (index 0) from the deposit seed, separate for ETH and SOL. Swaps get indexes from 1, so deposit finding and fund collection do not touch it. An example swap is a normal swap, and its deposit is an `example_deposit` payment from the ETH test wallet. It is created together with the swap, as long as the test wallet balance minus open example deposits is enough for the amount and the fee.
 
@@ -185,7 +207,7 @@ The test wallet is the first address (index 0) from the deposit seed, separate f
 
 - **50 a day.** A day is a UTC calendar day, as for the daily payout limit. Every saved example counts, also one whose deposit failed later. The count, the swap and the `example_deposit` payment are read and saved under the lock of the asset rows, in one database transaction, so two requests, two copies and a crash cannot pass the limit or leave a swap without its deposit.
 - **Room in the test wallet.** An open example deposit is one that is queued or waiting for a retry while its swap still waits for a deposit, one that is sent, one that failed while its transaction can still go through, or one confirmed within the margin of 10 minutes. Each one takes its amount and a fee at the price of the new one off the balance.
-- **The deposit** is sent only while the swap waits for a deposit, so never to an expired swap and never after somebody else paid it. It leaves from the test wallet with the fee on top, and everything in "Sending money" holds for that address on its own. When it can never arrive (no transaction could be signed, or the network returned `reverted` or `dead`) the swap fails with `payment_failed`. When its transaction may still go through, the swap goes on waiting: a deposit that arrives within the 2 hours is a normal one, and a later one goes back to the test wallet.
+- **The deposit** is sent only while the swap waits for a deposit, so never to an expired swap and never after somebody else paid it. It leaves from the test wallet with the fee on top, and everything in "Sending money" holds for that address on its own. A pass of the payment loop tries at most one example deposit, so refused ones do not delay a payout. When it can never arrive (no transaction could be signed, or the network returned `reverted` or `dead`) the swap fails with `payment_failed`. When its transaction may still go through, the swap goes on waiting: a deposit that arrives within the 2 hours is a normal one, and a later one goes back to the test wallet.
 - **A stranger** who sends coins to the address of an example is treated as in any swap: a wrong amount goes back to the refund address, which is the test wallet, and the right amount is exchanged to the SOL test wallet.
 - **It counts** in the 50 examples, the active swaps of the deposit network, the reservations and the daily payout limit of the payout asset, and in the requests per IP address. There is no other limit of swaps per IP address.
 - **Cost.** An example asks for the balance and for the fee, and then costs what a deposit, a payout and a collection cost: about 1,500 compute units for the deposit, 500 for the payout on Solana and 1,500 for the collection, about 4,000 in all. 50 a day are about 6 million a month.
@@ -251,4 +273,4 @@ How the system tells a failure from a delay:
 
 ### Two copies at once
 
-During a deployment the old and the new copy run side by side for a while. So that both do not send money at once, the loops, except prices, start with a delay of `WORKERS_START_DELAY_SECONDS`: 180 on Render (set in `render.yaml`), 0 locally and in tests. The API works right away. Migrations must not break the old copy, and each copy has at most 6 database connections, because Supabase Free allows 15 by default. We connect to Supabase through the pooler in session mode. A copy told to stop gives open requests, and then the current pass of each network loop, up to 10 seconds to finish, starts no new pass and closes its connections, all within the 30 seconds after which Render kills it. Do not roll back to a version before US-07 while further refunds are queued, waiting for a retry or sent, because that version fails a swap in `paying_out` when such a refund dies; fix forward instead. The same goes for a version before US-20 once a collection was queued, or before US-16 once a coin was claimed, because that version does not know this kind of payment and its payment loop stops at it. Nor to a version before US-17 once an example was run: it does not know `example_deposit`, its payment loop stops at it, and it would take its transaction for one of the payout wallet. An example created right after the start of a copy waits for its loops like a faucet claim, so that an older copy does not meet its payment.
+During a deployment the old and the new copy run side by side for a while. So that both do not send money at once, the loops, except prices, start with a delay of `WORKERS_START_DELAY_SECONDS`: 180 on Render (set in `render.yaml`), 0 locally and in tests. The API works right away. Migrations must not break the old copy, and each copy has at most 6 database connections, because Supabase Free allows 15 by default. We connect to Supabase through the pooler in session mode. A copy told to stop gives open requests, and then the current pass of each network loop, up to 10 seconds to finish, starts no new pass and closes its connections, all within the 30 seconds after which Render kills it. Do not roll back to a version before US-07 while further refunds are queued, waiting for a retry or sent, because that version fails a swap in `paying_out` when such a refund dies; fix forward instead. The same goes for a version before US-20 once a collection was queued, or before US-16 once a coin was claimed, because that version does not know this kind of payment and its payment loop stops at it. Nor to a version before US-17 once an example was run: it does not know `example_deposit` and would take a sent one for a transaction of the payout wallet.

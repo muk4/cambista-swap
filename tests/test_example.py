@@ -14,7 +14,7 @@ from serving import eventually, health, outside_world
 from swapping import GOOD_TOKEN, PAYOUT_SOL, SOL_TO_ETH, refusal, swapping, told
 from test_unstick import local, unstuck
 
-from cambista.chains.base import TEST_WALLET_INDEX, Transfer, TxKind, TxState
+from cambista.chains.base import TEST_WALLET_INDEX, RejectedError, Transfer, TxKind, TxState
 from cambista.config import EXAMPLE_LIMITS, OFFER, Config
 
 if TYPE_CHECKING:
@@ -27,9 +27,9 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.anyio
 
-HELD_SECONDS = 3600
 DAY = 86400
-SERVER = Config(database_url="", workers_start_delay_seconds=HELD_SECONDS)
+WORKERS_NOT_STARTED_SECONDS = 3600
+SERVER = Config(database_url="", workers_start_delay_seconds=WORKERS_NOT_STARTED_SECONDS)
 MARGIN_SECONDS = SERVER.settled_payout_margin_seconds
 AMOUNT = Decimal("0.00125")
 MOST_PASSES = 40
@@ -67,12 +67,10 @@ class Examples:
 
 
 @asynccontextmanager
-async def examples(stage: Stage, settings: Config = SERVER, /, *, has_waited: bool = True, **networks: ChainAdapter) -> AsyncGenerator[Examples]:
+async def examples(stage: Stage, settings: Config = SERVER, /, **networks: ChainAdapter) -> AsyncGenerator[Examples]:
     outside = replace(outside_world(), networks={**stage.networks, **networks}, clock=stage.clock)
 
     async with swapping(stage.database_url, outside=outside, config=settings) as client:
-        stage.clock.advance(settings.workers_start_delay_seconds if has_waited else 0)
-
         yield Examples(client, stage)
 
 
@@ -128,6 +126,11 @@ async def noted(stage: Stage) -> AsyncGenerator[tuple[Examples, Copy, NotedOrder
 
     async with examples(stage) as demo, stage.copy(ETH=eth) as copy:
         yield demo, copy, eth
+
+
+async def refuse_to_sign() -> None:
+    message = "the node refuses the transaction"
+    raise RejectedError(message)
 
 
 async def fail_the_signing(stage: Stage) -> None:
@@ -384,6 +387,26 @@ async def test_a_failed_deposit_whose_transaction_may_still_go_through_stays_tak
         assert await demo.told() == USED_UP
 
 
+async def test_other_swaps_do_not_count_among_the_examples_of_a_day(stage: Stage) -> None:
+    await stage.create()
+
+    async with examples(stage, config(daily=1)) as demo:
+        assert await demo.status_of() == 201
+
+
+async def test_a_deposit_waiting_for_a_retry_stays_taken_off(stage: Stage) -> None:
+    eth = InterferingNetwork(stage.networks["ETH"])
+    eth.before["sign"] = refuse_to_sign
+
+    async with one_of_two_places_used(stage) as demo:
+        async with stage.copy(ETH=eth) as copy:
+            await copy.pay_out("ETH")
+
+        assert await stage.column(EXAMPLE_STATUSES) == ["retry_wait"]
+        assert await demo.status_of() == 201
+        assert await demo.told() == USED_UP
+
+
 async def test_the_payout_is_reserved_as_in_any_swap_and_the_swap_limit_counts(stage: Stage) -> None:
     offer = replace(OFFER, active_swaps=1)
 
@@ -406,24 +429,6 @@ async def test_a_crash_while_saving_an_example_leaves_no_swap_and_no_payment(sta
 
         assert await stage.column(EXAMPLES) == []
         assert await demo.status_of() == 201
-
-
-async def test_an_example_made_while_an_older_copy_may_still_run_is_kept_out_of_its_queue(stage: Stage) -> None:
-    delay = 180
-
-    async with examples(stage, replace(SERVER, workers_start_delay_seconds=delay), has_waited=False) as demo:
-        await demo.create()
-
-        assert await stage.column(EXAMPLE_STATUSES) == ["retry_wait"]
-        stage.clock.advance(delay - 1)
-        await pay(stage)
-        assert await stage.tx_hashes() == []
-
-        stage.clock.advance(1)
-        await pay(stage)
-
-    assert len(await stage.tx_hashes()) == 1
-    assert await stage.column("SELECT attempts FROM payments") == [0]
 
 
 async def assert_deposited_once_and_paid_out(stage: Stage, swap: Mapping[str, str]) -> None:
@@ -506,6 +511,20 @@ async def test_a_stuck_example_deposit_holds_back_nothing_but_the_next_example(s
         [index] = await stage.column(f"SELECT deposit_index FROM swaps WHERE id = '{refunded['id']}'")  # noqa: S608 - an id from the server
 
     assert [transfer.from_index for transfer in eth.transfers] == [index, 0, None]
+
+
+async def test_a_pass_tries_one_example_deposit_also_when_it_is_refused(stage: Stage) -> None:
+    eth = InterferingNetwork(stage.networks["ETH"])
+
+    async with examples(stage) as demo, stage.copy(ETH=eth) as copy:
+        await demo.create()
+        await demo.create()
+        await stage.queue_payout(copy, **SOL_TO_ETH)
+        eth.before["sign"] = refuse_to_sign
+        await copy.pay_out("ETH")
+
+    assert len(eth.receivers) == 2
+    assert await stage.column("SELECT attempts FROM payments ORDER BY id") == [1, 0, 1]
 
 
 async def test_a_pending_payout_does_not_hold_back_an_example_deposit(stage: Stage) -> None:

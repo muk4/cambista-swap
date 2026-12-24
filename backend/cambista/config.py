@@ -45,7 +45,9 @@ DEPOSIT_LIMITS = DepositLimits(
     further_deposits=10,
 )
 
-PAYMENT_LIMITS = PaymentLimits(retry_waits_seconds=(60, 600, 3600), confirm_seconds=3600, counted_silence_seconds=60, refusals=120)
+PAYMENT_LIMITS = PaymentLimits(
+    retry_waits_seconds=(60, 600, 3600), confirm_seconds=3600, counted_silence_seconds=60, refusals=120, unanswered_seconds=600
+)
 
 COLLECTION_LIMITS = CollectionLimits(tries=3, retry_seconds=86400, given_up_check_seconds=600)
 
@@ -115,6 +117,7 @@ class Config:
     database_idle_in_transaction_timeout_seconds: float = 15
     database_command_timeout_seconds: float = 20
     health_timeout_seconds: float = 2.5
+    health_save_seconds: float = 1
     migration_startup_wait_seconds: float = 10
     migration_retry_seconds: float = 5
     offer: Offer = OFFER
@@ -139,6 +142,14 @@ class Config:
     workers_start_delay_seconds: float = 0
     memory_networks: bool = False
     memory_block_seconds: float = 3
+    low_balance_usd: Decimal = Decimal(100)
+    test_wallets: tuple[str, ...] = ("ETH",)
+    health_window_seconds: float = 3600
+    health_event_resolution_seconds: float = 10
+    health_balance_max_age_seconds: float = 300
+    unreadable_balance_seconds: float = 900
+    loop_silence_seconds: float = 300
+    stale_prices_seconds: float = 3600
     contact_email: str = ""
     turnstile_url: str = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
     turnstile_secret_key: str = field(default="", repr=False)

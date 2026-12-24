@@ -399,7 +399,7 @@ async def test_an_outage_at_the_start_closes_only_that_network_and_ends_by_itsel
 
         await eventually(lambda: is_told("ETH"))
         assert told(await create(client)) == refusal(503, "PROVIDER_DOWN", asset="ETH")
-        assert (await client.get("/health")).text == "OK"
+        assert (await client.get("/health")).text == "DEGRADED: PROVIDER_DOWN ETH"
 
         network.before.clear()
         await eventually(lambda: is_told(None))

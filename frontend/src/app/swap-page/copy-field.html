@@ -6,6 +6,7 @@
     </svg>
     {{ button() }}
   </button>
+  <ng-content select="[after]" />
 </div>
 <p class="outcome" role="status">
   @switch (outcome()) {

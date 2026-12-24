@@ -1,0 +1,42 @@
+@let page = texts.current().about.wallets;
+@let copying = texts.current().swapPage;
+@let list = wallets();
+<h2>{{ page.title }}</h2>
+@if (list === "checking") {
+  <p class="state" role="status">{{ page.checking }}</p>
+} @else if (list === "failed") {
+  <p class="state" role="alert">{{ page.failed }}</p>
+} @else {
+  <ul>
+    @for (wallet of list; track wallet.address) {
+      <li>
+        <div class="summary">
+          <h3>
+            {{ wallet.is_test ? page.testBalance(amount(wallet.balance), wallet.asset) : page.balance(amount(wallet.balance), wallet.asset) }}
+          </h3>
+          <p class="level" [class.low]="wallet.is_low">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path [attr.d]="wallet.is_low ? 'M12 4 3 20h18zM12 10v4M12 17v.01' : 'm5 13 4 4L19 7'" />
+            </svg>
+            {{ wallet.is_low ? page.low : page.ok }}
+          </p>
+        </div>
+        <p class="worth">
+          {{ wallet.free === null ? page.testWorth(wallet.value_usd) : page.worth(wallet.value_usd, amount(wallet.free), wallet.asset) }}
+        </p>
+        <app-copy-field
+          class="inline"
+          [value]="wallet.address"
+          [button]="copying.copy"
+          [buttonName]="wallet.is_test ? page.copyTestAddress(wallet.asset) : page.copyAddress(wallet.asset)"
+          [copied]="copying.addressCopied"
+          [refused]="copying.addressRefused"
+          [fieldName]="wallet.is_test ? page.testAddress(wallet.asset) : page.address(wallet.asset)"
+        >
+          <code [title]="wallet.address">{{ shortened(wallet.address) }}</code>
+          <app-explorer-link after page="address" [asset]="wallet.asset" [of]="wallet.address">{{ page.explorer }}</app-explorer-link>
+        </app-copy-field>
+      </li>
+    }
+  </ul>
+}

@@ -16,6 +16,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/wallets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Wallets */
+        get: operations["get_wallets_wallets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/quote": {
         parameters: {
             query?: never;
@@ -372,6 +389,26 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /** WalletBody */
+        WalletBody: {
+            /**
+             * Asset
+             * @enum {string}
+             */
+            asset: "ETH" | "SOL";
+            /** Is Test */
+            is_test: boolean;
+            /** Address */
+            address: string;
+            /** Balance */
+            balance: string;
+            /** Value Usd */
+            value_usd: string;
+            /** Free */
+            free: string | null;
+            /** Is Low */
+            is_low: boolean;
+        };
     };
     responses: never;
     parameters: never;
@@ -405,6 +442,35 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    get_wallets_wallets_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletBody"][];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
         };
     };

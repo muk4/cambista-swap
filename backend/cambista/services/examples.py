@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from datetime import timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -52,9 +51,6 @@ class Examples:
     swaps: Swaps
     quotes: Quotes
 
-    def __post_init__(self) -> None:
-        self._older_copy_gone_at = self.clock() + timedelta(seconds=self.config.workers_start_delay_seconds)
-
     async def offer(self, rate_type: RateType) -> ExampleOffer:
         limits = self.config.example
         asked = QuoteRequest(limits.deposit_asset, limits.payout_asset, rate_type, None)
@@ -104,8 +100,7 @@ class Examples:
                 raise ExampleLimitError
 
             view = await self.swaps.place(connection, prices_usd, request, wallet, index=index)
-            held_until = self._older_copy_gone_at if self.clock() < self._older_copy_gone_at else None
-            await insert_example_deposit(connection, view.swap, held_until)
+            await insert_example_deposit(connection, view.swap)
 
         return view
 

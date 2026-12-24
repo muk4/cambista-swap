@@ -198,6 +198,22 @@ export const en = {
     description:
       "Cambista Swap is a demo of crypto swaps. The transactions are real and you can see them in explorers, but the networks are test networks and the coins are worth nothing.",
     code: "Code on GitHub",
+    wallets: {
+      title: "Service wallets",
+      checking: "Checking balances...",
+      failed: "Could not check balances",
+      balance: (amount: string, asset: string): string => `${amount} ${asset}`,
+      testBalance: (amount: string, asset: string): string => `${amount} ${asset}, test wallet`,
+      worth: (usd: string, free: string, asset: string): string => `about ${usd} USD, free ${free} ${asset}`,
+      testWorth: (usd: string): string => `about ${usd} USD, examples are paid from it`,
+      ok: "OK",
+      low: "Low",
+      copyAddress: (asset: string): string => `Copy the ${asset} address`,
+      copyTestAddress: (asset: string): string => `Copy the ${asset} test wallet address`,
+      address: (asset: string): string => `${asset} address`,
+      testAddress: (asset: string): string => `${asset} test wallet address`,
+      explorer: "Explorer",
+    },
   },
 };
 

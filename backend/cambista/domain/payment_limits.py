@@ -7,3 +7,4 @@ class PaymentLimits:
     confirm_seconds: float
     counted_silence_seconds: float
     refusals: int
+    unanswered_seconds: float

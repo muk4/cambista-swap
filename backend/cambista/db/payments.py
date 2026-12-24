@@ -123,11 +123,6 @@ async def _queue_payment(connection: PoolConnectionProxy, *values: object) -> in
     return await connection.fetchval(query, *values, PaymentStatus.QUEUED)
 
 
-async def _hold(connection: PoolConnectionProxy, payment_id: int, held_until: datetime | None) -> None:
-    if held_until is not None:
-        await save_retry(connection, payment_id, 0, held_until)
-
-
 async def insert_payout(connection: PoolConnectionProxy, swap: Swap, deposit_id: int) -> None:
     await _queue_payment(connection, PaymentKind.PAYOUT, swap.id, deposit_id, swap.payout_asset, swap.payout_address, swap.payout_amount)
 
@@ -142,14 +137,16 @@ async def insert_collection(connection: PoolConnectionProxy, swap_id: UUID, asse
 
 async def insert_faucet_payment(connection: PoolConnectionProxy, asset: str, to_address: str, amount: Decimal, held_until: datetime | None) -> int:
     payment_id = await _queue_payment(connection, PaymentKind.FAUCET, None, None, asset, to_address, amount)
-    await _hold(connection, payment_id, held_until)
+
+    if held_until is not None:
+        await save_retry(connection, payment_id, 0, held_until)
 
     return payment_id
 
 
-async def insert_example_deposit(connection: PoolConnectionProxy, swap: Swap, held_until: datetime | None) -> None:
+async def insert_example_deposit(connection: PoolConnectionProxy, swap: Swap) -> None:
     values = (swap.id, None, swap.deposit_asset, swap.deposit_address, swap.deposit_amount)
-    await _hold(connection, await _queue_payment(connection, PaymentKind.EXAMPLE_DEPOSIT, *values), held_until)
+    await _queue_payment(connection, PaymentKind.EXAMPLE_DEPOSIT, *values)
 
 
 async def read_signing(connection: PoolConnectionProxy, payment_id: int) -> Signing:

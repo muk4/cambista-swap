@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from cambista.chains.base import TEST_WALLET_INDEX
 from cambista.domain.funds import Wallet
 from cambista.domain.refusal import ProviderDownError
+from cambista.domain.service_wallet import ServiceWallet
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -23,9 +24,10 @@ class Wallets:
         self._config = config
         self._networks = networks
         self._clock = clock
-        self._known: dict[str, Wallet] = {}
-        self._refreshed_at: dict[str, datetime] = {}
-        self._refreshes: dict[str, asyncio.Task[None]] = {}
+        self._known: dict[ServiceWallet, Wallet] = {}
+        self._refreshed_at: dict[ServiceWallet, datetime] = {}
+        self._refreshes: dict[ServiceWallet, asyncio.Task[None]] = {}
+        self._failing_since: dict[ServiceWallet, datetime] = {}
 
     def network(self, asset: str) -> ChainAdapter:
         network = self._networks.get(asset)
@@ -35,34 +37,46 @@ class Wallets:
 
         return network
 
+    def service_wallets(self) -> list[ServiceWallet]:
+        payouts = [ServiceWallet(asset) for asset in self._networks]
+        tests = [ServiceWallet(asset, is_test=True) for asset in self._config.test_wallets if asset in self._networks]
+
+        return payouts + tests
+
+    def address(self, wallet: ServiceWallet) -> str:
+        network = self.network(wallet.asset)
+
+        return network.deposit_address(TEST_WALLET_INDEX) if wallet.is_test else network.payout_address()
+
     async def ask(self, asset: str) -> Wallet:
-        asked_at = self._clock()
-        wallet = await self._read(asset, self.network(asset).payout_address(), asked_at)
-        known = self._known.get(asset)
-
-        if known is None or known.settled_before <= wallet.settled_before:
-            self._known[asset] = wallet
-            self._refreshed_at[asset] = asked_at
-
-        return wallet
+        return await self._ask(ServiceWallet(asset))
 
     async def ask_test(self, asset: str) -> Wallet:
-        return await self._read(asset, self.network(asset).deposit_address(TEST_WALLET_INDEX), self._clock())
+        return await self._ask(ServiceWallet(asset, is_test=True))
 
     async def shown(self, asset: str) -> Wallet | None:
         if asset not in self._networks:
             return None
 
-        starts_a_refresh = not self._is_refreshing(asset) and self._is_outdated(asset)
+        return await self.shown_wallet(ServiceWallet(asset), self._config.shown_balance_max_age_seconds, self._config.shown_balance_wait_seconds)
+
+    async def shown_wallet(self, wallet: ServiceWallet, max_age_seconds: float, first_wait_seconds: float) -> Wallet | None:
+        starts_a_refresh = not self._is_refreshing(wallet) and self._is_outdated(wallet, max_age_seconds)
 
         if starts_a_refresh:
-            self._refreshed_at[asset] = self._clock()
-            self._refreshes[asset] = asyncio.create_task(self._refresh(asset))
+            self._refreshed_at[wallet] = self._clock()
+            self._refreshes[wallet] = asyncio.create_task(self._refresh(wallet))
 
-        if starts_a_refresh or (asset not in self._known and self._is_refreshing(asset)):
-            await asyncio.wait({self._refreshes[asset]}, timeout=self._config.shown_balance_wait_seconds)
+        if starts_a_refresh or (wallet not in self._known and self._is_refreshing(wallet)):
+            wait_seconds = self._config.shown_balance_wait_seconds if wallet in self._known else first_wait_seconds
+            await asyncio.wait({self._refreshes[wallet]}, timeout=wait_seconds)
 
-        return self._known.get(asset)
+        return self._known.get(wallet)
+
+    def is_unreadable(self, wallet: ServiceWallet, seconds: float) -> bool:
+        since = self._failing_since.get(wallet)
+
+        return since is not None and self._clock() - since >= timedelta(seconds=seconds)
 
     async def stop(self, wait_seconds: float) -> None:
         refreshes = [refresh for refresh in self._refreshes.values() if not refresh.done()]
@@ -73,24 +87,37 @@ class Wallets:
         if refreshes:
             await asyncio.wait(refreshes, timeout=wait_seconds)
 
-    async def _read(self, asset: str, address: str, asked_at: datetime) -> Wallet:
+    async def _ask(self, wallet: ServiceWallet) -> Wallet:
+        network = self.network(wallet.asset)
+        address = self.address(wallet)
+        asked_at = self._clock()
+
         try:
             async with asyncio.timeout(self._config.network_timeout_seconds):
-                balance = await self.network(asset).balance(address)
+                balance = await network.balance(address)
         except Exception as error:
-            logger.exception("The balance of %s in %s was not read", address, asset)
-            raise ProviderDownError(asset) from error
+            self._failing_since.setdefault(wallet, asked_at)
+            logger.exception("The balance of the %s %s wallet was not read", wallet.asset, "test" if wallet.is_test else "payout")
+            raise ProviderDownError(wallet.asset) from error
 
-        return Wallet(balance, asked_at - timedelta(seconds=self._config.settled_payout_margin_seconds))
+        self._failing_since.pop(wallet, None)
+        read = Wallet(balance, asked_at - timedelta(seconds=self._config.settled_payout_margin_seconds))
+        known = self._known.get(wallet)
 
-    def _is_refreshing(self, asset: str) -> bool:
-        return asset in self._refreshes and not self._refreshes[asset].done()
+        if known is None or known.settled_before <= read.settled_before:
+            self._known[wallet] = read
+            self._refreshed_at[wallet] = asked_at
 
-    def _is_outdated(self, asset: str) -> bool:
-        refreshed_at = self._refreshed_at.get(asset)
+        return read
 
-        return refreshed_at is None or (self._clock() - refreshed_at).total_seconds() >= self._config.shown_balance_max_age_seconds
+    def _is_refreshing(self, wallet: ServiceWallet) -> bool:
+        return wallet in self._refreshes and not self._refreshes[wallet].done()
 
-    async def _refresh(self, asset: str) -> None:
+    def _is_outdated(self, wallet: ServiceWallet, max_age_seconds: float) -> bool:
+        refreshed_at = self._refreshed_at.get(wallet)
+
+        return refreshed_at is None or (self._clock() - refreshed_at).total_seconds() >= max_age_seconds
+
+    async def _refresh(self, wallet: ServiceWallet) -> None:
         with contextlib.suppress(ProviderDownError):
-            await self.ask(asset)
+            await self._ask(wallet)

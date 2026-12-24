@@ -58,6 +58,7 @@ class Reading:
     cursor: Cursor
     is_complete: bool
     is_current: bool | None = None
+    failures: tuple[Exception, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -20,7 +20,7 @@ from cambista.domain.refusal import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Awaitable, Callable, Mapping
 
 
 class ErrorCode(StrEnum):
@@ -76,7 +76,7 @@ def refusal_response(code: ErrorCode, fields: list[str] | None = None, params: M
     return JSONResponse(body.model_dump(mode="json"), status_code=STATUSES[code])
 
 
-async def _refuse(_request: Request, error: Exception) -> JSONResponse:
+def _refusal(error: Exception) -> tuple[ErrorCode, list[str], Mapping[str, str]]:
     fields: list[str] = []
     params: Mapping[str, str] = {}
 
@@ -96,15 +96,21 @@ async def _refuse(_request: Request, error: Exception) -> JSONResponse:
         case _:
             raise error
 
-    return refusal_response(code, fields, params)
+    return code, fields, params
 
 
 async def _raise_past_the_body_limit(_request: Request, error: Exception) -> NoReturn:
     raise InvalidInputError(fields=("body",)) from error
 
 
-def add_error_handlers(app: FastAPI) -> None:
+def add_error_handlers(app: FastAPI, note: Callable[[str, str], Awaitable[None]]) -> None:
+    async def refuse(_request: Request, error: Exception) -> JSONResponse:
+        code, fields, params = _refusal(error)
+        await note(code, params.get("asset", ""))
+
+        return refusal_response(code, fields, params)
+
     app.add_exception_handler(status.HTTP_413_CONTENT_TOO_LARGE, _raise_past_the_body_limit)
 
     for refusal in (InvalidInputError, RequestValidationError, ProviderDownError, NoLiquidityError, *PLAIN_REFUSALS):
-        app.add_exception_handler(refusal, _refuse)
+        app.add_exception_handler(refusal, refuse)
