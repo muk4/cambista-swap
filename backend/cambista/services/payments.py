@@ -15,6 +15,7 @@ from cambista.db.payments import (
     read_ledger,
     read_tx_confirmations,
     save_confirm_window,
+    save_given_up_state,
     save_payment_status,
     save_retry,
     save_tx_state,
@@ -145,8 +146,8 @@ class Payments:
     async def _watch_given_up(self, sent: SentPayment) -> TxState:
         state = await self._context.answer(self._context.network.tx_state(sent.tx))
 
-        async with self._context.database.connection() as connection:
-            await save_tx_state(connection, sent.payment.id, state)
+        async with self._context.database.connection() as connection, connection.transaction():
+            await save_given_up_state(connection, sent.payment.id, state, self._context.clock())
 
         if state.kind is TxKind.CONFIRMED:
             logger.error("The %s payment %s went through after it was given up, do not pay it again", self._context.asset, sent.payment.id)

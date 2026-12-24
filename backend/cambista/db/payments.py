@@ -26,7 +26,7 @@ TXS = f"""
     FROM {PAYMENTS} JOIN payment_txs ON payment_txs.payment_id = payments.id
     WHERE payments.asset = $1 AND payments.status = $2
 """  # noqa: S608 - fixed parts of the query
-WAITING_KINDS = [TxKind.UNKNOWN, TxKind.PENDING]
+OPEN_KINDS = [TxKind.UNKNOWN, TxKind.PENDING]
 
 
 @dataclass(frozen=True)
@@ -108,7 +108,7 @@ async def read_ledger(connection: PoolConnectionProxy, asset: str, now: datetime
         f"{TXS} AND payment_txs.state = ANY($3) ORDER BY payments.id",
         asset,
         PaymentStatus.FAILED,
-        WAITING_KINDS,
+        OPEN_KINDS,
     )
     ready = await connection.fetch(
         f"""
@@ -138,7 +138,7 @@ async def read_stuck_networks(connection: PoolConnectionProxy) -> list[str]:
         ORDER BY payments.asset
         """,
         PaymentStatus.FAILED,
-        WAITING_KINDS,
+        OPEN_KINDS,
     )
 
     return [record["asset"] for record in records]
@@ -210,6 +210,11 @@ async def save_tx_state(connection: PoolConnectionProxy, payment_id: int, state:
     await connection.execute(
         "UPDATE payment_txs SET state = $2, confirmations = $3 WHERE payment_id = $1", payment_id, state.kind, state.confirmations
     )
+
+
+async def save_given_up_state(connection: PoolConnectionProxy, payment_id: int, state: TxState, answered_at: datetime) -> None:
+    await save_tx_state(connection, payment_id, state)
+    await connection.execute("UPDATE payment_txs SET answered_at = $2 WHERE payment_id = $1", payment_id, answered_at)
 
 
 async def read_main_payment(connection: PoolConnectionProxy, swap_id: UUID) -> MainPayment | None:

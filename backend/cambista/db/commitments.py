@@ -1,8 +1,10 @@
 from typing import TYPE_CHECKING
 
 from cambista.chains.base import TxKind
+from cambista.db.payments import OPEN_KINDS
 from cambista.domain.events import EventType
 from cambista.domain.funds import Commitments
+from cambista.domain.payment import PaymentKind, PaymentStatus
 from cambista.domain.swap import ACTIVE_STATUSES, SwapReason, SwapStatus
 
 if TYPE_CHECKING:
@@ -25,18 +27,26 @@ async def read_commitments(connection: PoolConnectionProxy, payout_asset: str, d
             SELECT swaps.id FROM swaps LEFT JOIN deposits ON deposits.swap_id = swaps.id AND deposits.is_main
             WHERE swaps.status = $7 AND (swaps.reason = $8 OR deposits.state = $9)
         ),
+        given_up AS (
+            SELECT payments.swap_id, payment_txs.state = ANY($12) AS is_open, payment_txs.state = $9 AND payment_txs.answered_at >= $6 AS is_settling
+            FROM payments JOIN payment_txs ON payment_txs.payment_id = payments.id
+            WHERE payments.kind = $10 AND payments.status = $11 AND (payment_txs.state = ANY($12) OR payment_txs.state = $9)
+        ),
         payouts AS (
-            SELECT swaps.status = ANY($2) AS is_active, swaps.id IN (SELECT swap_id FROM settling) AS is_settling, swaps.created_at,
+            SELECT swaps.status = ANY($2) OR coalesce(given_up.is_open, false) AS is_reserved,
+                swaps.id IN (SELECT swap_id FROM settling) OR coalesce(given_up.is_settling, false) AS is_settling, swaps.created_at,
                 coalesce(swaps.payout_amount, swaps.reserved_amount, swaps.deposit_amount * sent.price_usd / received.price_usd) AS payout
             FROM swaps
                 LEFT JOIN prices AS sent ON sent.asset = swaps.deposit_asset
                 LEFT JOIN prices AS received ON received.asset = swaps.payout_asset
+                LEFT JOIN given_up ON given_up.swap_id = swaps.id
             WHERE swaps.payout_asset = $1 AND (
                 (swaps.status = ANY($2) AND swaps.id NOT IN (SELECT id FROM certain_refunds))
                 OR (swaps.status = $3 AND (swaps.created_at >= $4 OR swaps.id IN (SELECT swap_id FROM settling)))
+                OR given_up.swap_id IS NOT NULL
             )
         )
-        SELECT coalesce(sum(payout) FILTER (WHERE is_active), 0) AS reserved,
+        SELECT coalesce(sum(payout) FILTER (WHERE is_reserved), 0) AS reserved,
             coalesce(sum(payout) FILTER (WHERE is_settling), 0) AS settling,
             coalesce(sum(payout) FILTER (WHERE created_at >= $4), 0) AS today
         FROM payouts
@@ -50,6 +60,9 @@ async def read_commitments(connection: PoolConnectionProxy, payout_asset: str, d
         SwapStatus.REFUNDING,
         SwapReason.LATE_DEPOSIT,
         TxKind.CONFIRMED,
+        PaymentKind.PAYOUT,
+        PaymentStatus.FAILED,
+        OPEN_KINDS,
     )
 
     return Commitments(records[0]["reserved"], records[0]["settling"], records[0]["today"])

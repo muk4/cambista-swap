@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, override
 from interfering_network import InterferingNetwork
 from swapping import REFUND_ETH, SOL_TO_ETH
 
-from cambista.chains.base import ProviderUnavailableError
+from cambista.chains.base import ProviderUnavailableError, TxState
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -13,8 +13,10 @@ if TYPE_CHECKING:
     from interfering_network import Interference
     from stage import Copy, Stage
 
-    from cambista.chains.base import ChainAdapter, SignedTx, Transfer
+    from cambista.chains.base import ChainAdapter, SignedTx, Transfer, TxKind
 
+MINUTE = 60
+HOUR = 3600
 NETWORK_CALLS = ("check_testnet", "find_deposits", "deposit_state", "sign", "broadcast", "tx_state")
 OTHER_ETH = "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359"
 THIRD_ETH = "0xD1220A0cf47c7B9Be7A2E6BA89F429762e7b9aDb"
@@ -94,6 +96,24 @@ async def let_time_pass(stage: Stage, copy: Copy, seconds: int, step: int = 60) 
     for _ in range(seconds // step):
         stage.clock.advance(step)
         await copy.pay_out("ETH")
+
+
+async def send(stage: Stage, copy: Copy, direction: Direction) -> tuple[dict[str, str], str]:
+    swap = await direction.queue(stage, copy)
+    await copy.pay_out("ETH")
+
+    return swap, str((await stage.tx_hashes())[0])
+
+
+async def get_stuck(stage: Stage, copy: Copy, direction: Direction) -> str:
+    _, tx_hash = await send(stage, copy, direction)
+    await let_time_pass(stage, copy, HOUR + MINUTE)
+
+    return tx_hash
+
+
+def force(stage: Stage, tx_hash: str, kind: TxKind, confirmations: int = 0) -> None:
+    stage.networks["ETH"].forced_states[tx_hash] = TxState(kind, confirmations)
 
 
 async def assert_paid_out_once(stage: Stage, swap: dict[str, str]) -> None:

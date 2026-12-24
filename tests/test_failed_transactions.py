@@ -3,12 +3,27 @@ import logging
 from typing import TYPE_CHECKING
 
 import pytest
-from failing_payments import OTHER_ETH, PAYOUT, REFUND, TO_OTHER_ETH, BreakingNetwork, assert_paid_out_once, breaking, failing, let_time_pass
+from failing_payments import (
+    HOUR,
+    MINUTE,
+    OTHER_ETH,
+    PAYOUT,
+    REFUND,
+    TO_OTHER_ETH,
+    BreakingNetwork,
+    assert_paid_out_once,
+    breaking,
+    failing,
+    force,
+    get_stuck,
+    let_time_pass,
+    send,
+)
 from interfering_network import Crash, crash, meeting
 from serving import health
 from swapping import REFUND_ETH
 
-from cambista.chains.base import ProviderUnavailableError, RejectedError, TxKind, TxState
+from cambista.chains.base import ProviderUnavailableError, RejectedError, TxKind
 from cambista.config import PAYMENT_LIMITS
 
 if TYPE_CHECKING:
@@ -17,8 +32,6 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.anyio
 
-MINUTE = 60
-HOUR = 3600
 REFUSED = RejectedError("refused")
 STUCK = (200, "DEGRADED: QUEUE_STUCK ETH")
 PAYMENTS = "SELECT payments.status || ' ' || payment_txs.state FROM payments JOIN payment_txs ON payment_id = payments.id ORDER BY payments.id"
@@ -34,27 +47,9 @@ def failed(direction: Direction) -> tuple[object, ...]:
     return "failed", "payment_failed", f"error {direction.name} payment_failed"
 
 
-async def send(stage: Stage, copy: Copy, direction: Direction) -> tuple[dict[str, str], str]:
-    swap = await direction.queue(stage, copy)
-    await copy.pay_out("ETH")
-
-    return swap, str((await stage.tx_hashes())[0])
-
-
-async def get_stuck(stage: Stage, copy: Copy) -> str:
-    _, tx_hash = await send(stage, copy, PAYOUT)
-    await let_time_pass(stage, copy, HOUR + MINUTE)
-
-    return tx_hash
-
-
 async def assert_queue_moves_on(stage: Stage, copy: Copy) -> None:
     await copy.pay_out("ETH")
     assert (len(await stage.tx_hashes()), await health(stage.client)) == (2, (200, "OK"))
-
-
-def force(stage: Stage, tx_hash: str, kind: TxKind, confirmations: int = 0) -> None:
-    stage.networks["ETH"].forced_states[tx_hash] = TxState(kind, confirmations)
 
 
 @pytest.mark.parametrize("direction", [PAYOUT, REFUND], ids=str)
@@ -97,7 +92,7 @@ async def test_an_hour_without_a_block_fails_the_swap_and_nothing_more_is_sent(s
 
 async def test_a_stuck_transaction_holds_the_queue_until_the_owner_replaces_it(stage: Stage) -> None:
     async with stage.copy() as copy:
-        tx_hash = await get_stuck(stage, copy)
+        tx_hash = await get_stuck(stage, copy, PAYOUT)
         waiting = await stage.queue_payout(copy, **TO_OTHER_ETH)
         await let_time_pass(stage, copy, 5 * HOUR)
         assert (await stage.status(waiting), len(await stage.tx_hashes()), await health(stage.client)) == ("paying_out", 1, STUCK)
@@ -112,7 +107,7 @@ async def test_a_stuck_transaction_holds_the_queue_until_the_owner_replaces_it(s
 
 async def test_the_queue_waits_when_the_network_does_not_say_what_happened_to_a_stuck_transaction(stage: Stage) -> None:
     async with breaking(stage) as (network, copy):
-        await get_stuck(stage, copy)
+        await get_stuck(stage, copy, PAYOUT)
         await stage.queue_payout(copy, **TO_OTHER_ETH)
         network.before["tx_state"] = failing(ProviderUnavailableError("no answer"))
         await copy.pay_out("ETH")
@@ -169,7 +164,7 @@ async def test_a_transaction_confirmed_at_the_last_moment_completes_the_swap(sta
 
 async def test_a_given_up_transaction_that_got_into_a_block_lets_the_queue_move_on(stage: Stage) -> None:
     async with stage.copy() as copy:
-        await get_stuck(stage, copy)
+        await get_stuck(stage, copy, PAYOUT)
         stage.networks["ETH"].mine()
         await stage.queue_payout(copy, **TO_OTHER_ETH)
         await assert_queue_moves_on(stage, copy)

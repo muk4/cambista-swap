@@ -6,11 +6,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 from database_session import session
+from failing_payments import PAYOUT, REFUND, breaking, force, get_stuck, wait_out
 from interfering_network import InterferingNetwork, meeting, provider_down
 from serving import eventually, outside_world
 from stage import wait_until_blocked
-from swapping import SOL_TO_ETH, create, refusal, swapping, told
+from swapping import REFUND_ETH, SOL_TO_ETH, create, refusal, swapping, told
 
+from cambista.chains.base import RejectedError, TxKind
 from cambista.config import OFFER, Config
 from cambista.domain.swap import SwapStatus
 
@@ -415,6 +417,75 @@ async def test_money_on_its_way_is_counted_at_every_moment_and_also_for_a_while_
 
     stage.clock.advance(MARGIN_SECONDS)
     assert await free_eth(stage) == "0.2792"
+
+
+@pytest.mark.parametrize("kind", [TxKind.PENDING, TxKind.UNKNOWN])
+async def test_a_failed_payout_that_can_still_go_through_is_counted_until_its_success_is_in_the_balance(stage: Stage, kind: TxKind) -> None:
+    fund(stage, "0.02", "ETH")
+
+    async with stage.copy() as copy:
+        force(stage, await get_stuck(stage, copy, PAYOUT), kind)
+        await copy.pay_out("ETH")
+        stage.clock.advance(5 * MARGIN_SECONDS)
+        assert (await stage.column("SELECT status FROM swaps"), await free_eth(stage)) == (["failed"], "0.2711")
+
+        stage.networks["ETH"].forced_states.clear()
+
+        for _ in range(5):
+            stage.networks["ETH"].mine()
+            await copy.pay_out("ETH")
+            assert await free_eth(stage) == "0.2711"
+
+        stage.networks["ETH"].mine()
+        await copy.pay_out("ETH")
+        stage.clock.advance(MARGIN_SECONDS - 60)
+        assert await free_eth(stage) == "0.1792"
+        assert await free_eth(stage) == "0.2792"
+
+
+@pytest.mark.parametrize("kind", [TxKind.DEAD, TxKind.REVERTED])
+async def test_a_failed_payout_is_free_again_once_its_transaction_can_no_longer_go_through(stage: Stage, kind: TxKind) -> None:
+    fund(stage, "0.02", "ETH")
+
+    async with stage.copy() as copy:
+        tx_hash = await get_stuck(stage, copy, PAYOUT)
+        assert await free_eth(stage) == "0.2711"
+
+        force(stage, tx_hash, kind)
+        await copy.pay_out("ETH")
+        assert await free_eth(stage) == "0.3711"
+
+
+async def test_a_payout_that_was_never_signed_is_free_again_once_it_fails(stage: Stage) -> None:
+    fund(stage, "0.02", "ETH")
+
+    async with breaking(stage, **{REFUND_ETH: RejectedError("no funds")}) as (_network, copy):
+        await PAYOUT.queue(stage, copy)
+        assert await free_eth(stage) == "0.2711"
+
+        await wait_out(stage, copy, 60, 600, 3600)
+        assert (await stage.column("SELECT status FROM swaps"), await free_eth(stage)) == (["failed"], "0.3711")
+
+
+async def test_a_failed_refund_takes_nothing_from_the_payout_wallet(stage: Stage) -> None:
+    fund(stage, "0.4")
+
+    async with stage.copy() as copy:
+        await get_stuck(stage, copy, REFUND)
+
+    assert (await stage.column("SELECT status FROM swaps"), await free_after_a_minute(stage)) == (["failed"], "0.01855")
+
+
+@pytest.mark.parametrize(("kind", "counts"), [(TxKind.PENDING, True), (TxKind.CONFIRMED, True), (TxKind.DEAD, False)])
+async def test_a_failed_payout_counts_towards_the_day_unless_its_transaction_is_dead(stage: Stage, kind: TxKind, *, counts: bool) -> None:
+    async with stage.copy() as copy, server(stage, with_limits(daily_payout_usd=Decimal(20))) as client:
+        whole = await quoted(stage, client, deposit_asset="SOL", payout_asset="ETH")
+        force(stage, await get_stuck(stage, copy, PAYOUT), kind)
+        await copy.pay_out("ETH")
+        stage.clock.advance(2 * MARGIN_SECONDS)
+        left = await quoted(stage, client, deposit_asset="SOL", payout_asset="ETH")
+
+    assert (left["maximum"] != whole["maximum"]) is counts
 
 
 async def complete(stage: Stage, copy: Copy) -> None:
