@@ -179,7 +179,7 @@ The test wallet is the first address (index 0) from the deposit seed, separate f
 
 A payout, a refund, the faucet, an example deposit and a collection of funds all go the same way:
 
-1. The loop takes the oldest payment that is ready to send from `payments` and signs the transaction. A payment waiting for `next_attempt_at` does not block others; payouts and refunds go before the faucet.
+1. The loop takes the oldest payment that is ready to send from `payments` and signs the transaction. A payment waiting for `next_attempt_at` does not block others. Payouts and refunds of main deposits go before the refunds of further deposits, so a flood of one swap holds back nobody when the provider allows only a few requests, and all of them go before the faucet. Within each group the oldest goes first.
 2. It locks the payment row, checks that the payment has no transaction yet, saves it in `payment_txs` and only then sends it.
 3. It asks the network about every open transaction, also after a restart. `unknown` and `pending` are sent again unchanged, `confirmed` closes it.
 

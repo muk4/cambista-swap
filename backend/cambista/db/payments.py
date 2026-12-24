@@ -151,7 +151,7 @@ async def read_ledger(connection: PoolConnectionProxy, asset: str, now: datetime
             WHERE payments.asset = $1 AND (payments.status = $2 OR (payments.status = $3 AND payments.next_attempt_at <= $4))
         )
         SELECT * FROM ready WHERE is_main OR deposit_id IN ({returned_deposits("SELECT swap_id FROM ready", "$5")})
-        ORDER BY id
+        ORDER BY is_main DESC, id
         """,  # noqa: S608 - fixed parts of the query
         asset,
         PaymentStatus.QUEUED,
