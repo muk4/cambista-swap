@@ -323,6 +323,38 @@ async def test_a_swap_that_fails_while_its_further_deposit_is_checked_queues_no_
     assert (await stage.status(swap), await stage.column(PAYMENTS)) == ("failed", ["payout queued"])
 
 
+@pytest.mark.parametrize(
+    ("amount", "answer", "line"),
+    [
+        ("0.3", TxKind.CONFIRMED, "refund_confirmed 6 6"),
+        ("0.3", TxKind.DEAD, "error refund payment_failed"),
+        ("0.0001", None, "error below_fee"),
+    ],
+    ids=["confirmed", "given up", "below the fee"],
+)
+async def test_the_end_of_a_further_refund_keeps_what_the_payout_changed_meanwhile(
+    stage: Stage, amount: str, answer: TxKind | None, line: str
+) -> None:
+    async with stage.copy() as copy:
+        swap = await swap_at(stage, copy, PAYOUT_SENT)
+        stage.deposit(swap, amount)
+        await advance_to(stage, copy, swap, ["mine", "ETH deposits"])
+
+        if answer is not None:
+            await copy.pay_out("ETH")
+            stage.networks["ETH"].forced_states[str((await stage.tx_hashes())[-1])] = TxState(answer, 6)
+
+        async with session(stage.database_url) as other_copy:
+            async with other_copy.transaction():
+                await other_copy.execute("UPDATE swaps SET status = 'completed' WHERE id = $1", swap["id"])
+                ending = asyncio.create_task(copy.pay_out("ETH"))
+                await wait_until_blocked(other_copy, ending)
+
+            await ending
+
+    assert (await stage.status(swap), (await stage.log(swap))[-1]) == ("completed", line)
+
+
 async def test_the_page_shows_the_payout_although_a_further_refund_was_queued_before_it(stage: Stage) -> None:
     async with stage.copy() as copy:
         swap = await stage.create()
