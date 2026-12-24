@@ -11,7 +11,7 @@ from cambista.domain.amounts import plain
 from cambista.domain.events import EventType
 from cambista.domain.fees import RateType
 from cambista.domain.quote import QuoteRequest
-from cambista.domain.swap import SwapRequest, SwapStatus
+from cambista.domain.swap import SwapReason, SwapRequest, SwapStatus
 
 if TYPE_CHECKING:
     from cambista.domain.offer import Offer
@@ -32,6 +32,15 @@ class ConfirmationsBody(BaseModel):
     required: int
 
 
+class RefundBody(BaseModel):
+    received_amount: str
+    sent_amount: str | None
+
+
+def plain_or_none(amount: Decimal | None) -> str | None:
+    return None if amount is None else plain(amount)
+
+
 def swaps_router(swaps: Swaps, offer: Offer, max_body_bytes: int) -> APIRouter:
     router = APIRouter()
     offered = asset_choices(offer)
@@ -48,6 +57,7 @@ def swaps_router(swaps: Swaps, offer: Offer, max_body_bytes: int) -> APIRouter:
     class SwapBody(BaseModel):
         id: str
         status: SwapStatus
+        reason: SwapReason | None
         deposit_asset: Annotated[str, Field(json_schema_extra=offered)]
         payout_asset: Annotated[str, Field(json_schema_extra=offered)]
         rate_type: RateType
@@ -57,24 +67,30 @@ def swaps_router(swaps: Swaps, offer: Offer, max_body_bytes: int) -> APIRouter:
         deposit_address: str
         payout_address: str
         seconds_left: int
+        refund: RefundBody | None
         confirmations: ConfirmationsBody | None
 
     def body(view: SwapView) -> SwapBody:
         swap = view.swap
+        refund = view.refund
         confirmations = view.confirmations
 
         return SwapBody(
             id=str(swap.id),
             status=swap.status,
+            reason=swap.reason,
             deposit_asset=swap.deposit_asset,
             payout_asset=swap.payout_asset,
             rate_type=swap.rate_type,
             deposit_amount=plain(swap.deposit_amount),
             payout_amount=plain(view.payout_amount),
-            received_amount=None if view.received_amount is None else plain(view.received_amount),
+            received_amount=plain_or_none(view.received_amount),
             deposit_address=swap.deposit_address,
             payout_address=swap.payout_address,
             seconds_left=view.seconds_left,
+            refund=None
+            if refund is None
+            else RefundBody(received_amount=plain(refund.received_amount), sent_amount=plain_or_none(refund.sent_amount)),
             confirmations=None if confirmations is None else ConfirmationsBody(count=confirmations.count, required=confirmations.required),
         )
 

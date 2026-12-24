@@ -16,6 +16,11 @@ def exact_rate(deposit_price: Decimal, payout_price: Decimal) -> Decimal:
         return deposit_price / payout_price
 
 
+def after_network_fee(amount: Decimal, fee: Decimal) -> Decimal:
+    with localcontext(EXACT):
+        return amount - fee
+
+
 def payout_at_rate(deposit: Decimal, rate: Decimal, fee: Decimal, decimals: int) -> Decimal:
     with localcontext(EXACT):
         amount = deposit * rate * (1 - fee)

@@ -7,22 +7,40 @@ const stepsDone: Partial<Record<Swap["status"], number>> = Object.fromEntries([
   ["confirming", 1],
   ["paying_out", 2],
   ["completed", 4],
+  ["refunding", 1],
+  ["refunded", 3],
 ]);
+const refundStep = 1;
 
 @Component({
   selector: "app-steps",
   template: `
     <ol>
-      @for (step of texts.current().swapPage.steps; track $index) {
-        <li [class.done]="$index < done()" [attr.aria-current]="$index === done() ? 'step' : null">{{ step }}</li>
+      @for (step of names(); track $index) {
+        <li
+          [class.done]="$index < done()"
+          [class.failed]="$index === done() && swap().status === 'failed'"
+          [class.refunded]="$last && swap().status === 'refunded'"
+          [attr.aria-current]="$index === done() ? 'step' : null"
+        >{{ step }}</li>
       }
     </ol>
   `,
   styleUrl: "./steps.css",
 })
 export class Steps {
-  readonly status = input.required<Swap["status"]>();
+  readonly swap = input.required<Swap>();
 
-  protected readonly texts = inject(Texts);
-  protected readonly done = computed(() => stepsDone[this.status()] ?? Number.NaN);
+  private readonly texts = inject(Texts);
+
+  protected readonly names = computed(() => {
+    const page = this.texts.current().swapPage;
+
+    return this.swap().refund ? page.refundSteps : page.steps;
+  });
+  protected readonly done = computed(() => {
+    const { status, refund } = this.swap();
+
+    return status === "failed" && refund ? refundStep : (stepsDone[status] ?? Number.NaN);
+  });
 }

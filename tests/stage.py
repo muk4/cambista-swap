@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
@@ -5,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from database_session import first_column, session
 from serving import PRICES
-from swapping import GOOD_TOKEN, Clock, create, swapping
+from swapping import GOOD_TOKEN, PAYOUT_SOL, REFUND_ETH, Clock, create, swapping
 
 from cambista.bot_check.memory import MemoryBotCheck
 from cambista.config import Config
@@ -16,12 +17,16 @@ from cambista.prices.memory import MemoryPrices
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 
+    import asyncpg
     from httpx import AsyncClient
 
     from cambista.chains.base import ChainAdapter
     from cambista.chains.memory import MemoryNetwork
 
 NEVER_SECONDS = 3600
+IS_ANOTHER_SESSION_WAITING_FOR_THIS_ONE = """
+    SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))
+"""
 
 
 @dataclass(frozen=True)
@@ -80,9 +85,20 @@ class Stage:
     def paid_out(self, swap: Mapping[str, str]) -> list[str]:
         return [str(amount.normalize()) for amount in self.networks[swap["payout_asset"]].received(swap["payout_address"]).values()]
 
+    def refunded(self, swap: Mapping[str, str]) -> list[str]:
+        refund_address = REFUND_ETH if swap["deposit_asset"] == "ETH" else PAYOUT_SOL
+
+        return [format(amount.normalize(), "f") for amount in self.networks[swap["deposit_asset"]].received(refund_address).values()]
+
     async def queue_payout(self, copy: Copy, **changes: str) -> dict[str, str]:
+        return await self._queue_payment(copy, None, changes)
+
+    async def queue_refund(self, copy: Copy, received: str = "0.5", **changes: str) -> dict[str, str]:
+        return await self._queue_payment(copy, received, changes)
+
+    async def _queue_payment(self, copy: Copy, amount: str | None, changes: dict[str, str]) -> dict[str, str]:
         swap = await self.create(**changes)
-        self.deposit(swap)
+        self.deposit(swap, amount)
         self.networks[swap["deposit_asset"]].mine(6)
         await copy.find_deposits(swap["deposit_asset"])
 
@@ -109,8 +125,17 @@ class Stage:
         async with session(self.database_url) as owner:
             await owner.execute("UPDATE prices SET price_usd = $2 WHERE asset = $1", asset, Decimal(usd))
 
+    async def tx_hashes(self) -> list[object]:
+        return await self.column("SELECT tx_hash FROM payment_txs ORDER BY id")
+
     async def column(self, query: str) -> list[object]:
         return await first_column(self.database_url, query)
+
+
+async def wait_until_blocked(owner: asyncpg.Connection, waiting: asyncio.Task[object]) -> None:
+    async with asyncio.timeout(10):
+        while not waiting.done() and not await owner.fetchval(IS_ANOTHER_SESSION_WAITING_FOR_THIS_ONE):
+            pass
 
 
 @asynccontextmanager

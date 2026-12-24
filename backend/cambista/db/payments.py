@@ -16,6 +16,11 @@ if TYPE_CHECKING:
     from cambista.domain.swap import Swap
 
 
+PAYMENTS = "payments LEFT JOIN swaps ON swaps.id = payments.swap_id"
+FROM_INDEX = "CASE WHEN payments.kind = 'refund' THEN swaps.deposit_index END AS from_index"
+COLUMNS = f"payments.id, payments.kind, payments.swap_id, {FROM_INDEX}, payments.to_address, payments.amount"
+
+
 @dataclass(frozen=True)
 class SentPayment:
     payment: Payment
@@ -26,17 +31,25 @@ class SentPayment:
 class Ledger:
     sent: list[SentPayment]
     queued: list[Payment]
-    last_tx_id: int | None
+    last_tx_ids: dict[int | None, int]
 
 
 @dataclass(frozen=True)
-class Payout:
-    received_amount: Decimal
+class MainPayment:
+    kind: PaymentKind
+    sent_amount: Decimal | None
     confirmations: int
 
 
 def _payment(record: Record) -> Payment:
-    return Payment(record["id"], record["swap_id"], record["to_address"], record["amount"])
+    return Payment(
+        id=record["id"],
+        kind=PaymentKind(record["kind"]),
+        swap_id=record["swap_id"],
+        from_index=record["from_index"],
+        to_address=record["to_address"],
+        amount=record["amount"],
+    )
 
 
 def _sent_payment(record: Record) -> SentPayment:
@@ -45,43 +58,50 @@ def _sent_payment(record: Record) -> SentPayment:
     return SentPayment(_payment(record), tx)
 
 
+async def _queue_payment(connection: PoolConnectionProxy, *values: object) -> None:
+    query = "INSERT INTO payments (kind, swap_id, deposit_id, asset, to_address, amount, status) VALUES ($1, $2, $3, $4, $5, $6, $7)"
+
+    await connection.execute(query, *values, PaymentStatus.QUEUED)
+
+
 async def insert_payout(connection: PoolConnectionProxy, swap: Swap, deposit_id: int) -> None:
-    await connection.execute(
-        "INSERT INTO payments (kind, swap_id, deposit_id, asset, to_address, amount, status) VALUES ($1, $2, $3, $4, $5, $6, $7)",
-        PaymentKind.PAYOUT,
-        swap.id,
-        deposit_id,
-        swap.payout_asset,
-        swap.payout_address,
-        swap.payout_amount,
-        PaymentStatus.QUEUED,
+    await _queue_payment(connection, PaymentKind.PAYOUT, swap.id, deposit_id, swap.payout_asset, swap.payout_address, swap.payout_amount)
+
+
+async def insert_refund(connection: PoolConnectionProxy, swap: Swap, deposit_id: int, received: Decimal) -> None:
+    await _queue_payment(connection, PaymentKind.REFUND, swap.id, deposit_id, swap.deposit_asset, swap.refund_address, received)
+
+
+async def read_last_tx_ids(connection: PoolConnectionProxy, asset: str) -> dict[int | None, int]:
+    records = await connection.fetch(
+        f"""
+        SELECT {FROM_INDEX}, max(payment_txs.id) AS last_id
+        FROM {PAYMENTS} JOIN payment_txs ON payment_txs.payment_id = payments.id
+        WHERE payments.asset = $1 GROUP BY 1
+        """,  # noqa: S608 - fixed parts of the query
+        asset,
     )
 
-
-async def read_last_tx_id(connection: PoolConnectionProxy, asset: str) -> int | None:
-    query = "SELECT max(payment_txs.id) FROM payment_txs JOIN payments ON payments.id = payment_txs.payment_id WHERE payments.asset = $1"
-
-    return await connection.fetchval(query, asset)
+    return {record["from_index"]: record["last_id"] for record in records}
 
 
 async def read_ledger(connection: PoolConnectionProxy, asset: str) -> Ledger:
     sent = await connection.fetch(
-        """
-        SELECT payments.id, payments.swap_id, payments.to_address, payments.amount,
-            payment_txs.tx_hash, payment_txs.raw_tx, payment_txs.chain_data, payment_txs.amount AS tx_amount
-        FROM payments JOIN payment_txs ON payment_txs.payment_id = payments.id
+        f"""
+        SELECT {COLUMNS}, payment_txs.tx_hash, payment_txs.raw_tx, payment_txs.chain_data, payment_txs.amount AS tx_amount
+        FROM {PAYMENTS} JOIN payment_txs ON payment_txs.payment_id = payments.id
         WHERE payments.asset = $1 AND payments.status = $2 ORDER BY payments.id
-        """,
+        """,  # noqa: S608 - fixed parts of the query
         asset,
         PaymentStatus.SENT,
     )
     queued = await connection.fetch(
-        "SELECT id, swap_id, to_address, amount FROM payments WHERE asset = $1 AND status = $2 ORDER BY id",
+        f"SELECT {COLUMNS} FROM {PAYMENTS} WHERE payments.asset = $1 AND payments.status = $2 ORDER BY payments.id",  # noqa: S608 - fixed parts
         asset,
         PaymentStatus.QUEUED,
     )
 
-    return Ledger(list(map(_sent_payment, sent)), list(map(_payment, queued)), await read_last_tx_id(connection, asset))
+    return Ledger(list(map(_sent_payment, sent)), list(map(_payment, queued)), await read_last_tx_ids(connection, asset))
 
 
 async def lock_payment(connection: PoolConnectionProxy, payment_id: int) -> PaymentStatus:
@@ -116,15 +136,14 @@ async def save_tx_state(connection: PoolConnectionProxy, payment_id: int, state:
     )
 
 
-async def read_payout(connection: PoolConnectionProxy, swap_id: UUID) -> Payout | None:
+async def read_main_payment(connection: PoolConnectionProxy, swap_id: UUID) -> MainPayment | None:
     record = await connection.fetchrow(
         """
-        SELECT deposits.amount, coalesce(payment_txs.confirmations, 0) AS confirmations
+        SELECT payments.kind, payment_txs.amount, coalesce(payment_txs.confirmations, 0) AS confirmations
         FROM payments JOIN deposits ON deposits.id = payments.deposit_id LEFT JOIN payment_txs ON payment_txs.payment_id = payments.id
-        WHERE payments.swap_id = $1 AND payments.kind = $2
+        WHERE deposits.swap_id = $1 AND deposits.is_main
         """,
         swap_id,
-        PaymentKind.PAYOUT,
     )
 
-    return None if record is None else Payout(record["amount"], record["confirmations"])
+    return None if record is None else MainPayment(PaymentKind(record["kind"]), record["amount"], record["confirmations"])

@@ -19,7 +19,7 @@ from cambista.bot_check.turnstile import TurnstileCheck
 from cambista.chains.eth_address import is_eth_address
 from cambista.chains.memory import MemoryNetwork
 from cambista.chains.sol_address import is_sol_address
-from cambista.config import OFFER, Config, load_config
+from cambista.config import MEMORY_NETWORK_FEES, OFFER, Config, load_config
 from cambista.db.database import MIGRATIONS_DIRECTORY, Database
 from cambista.prices.kraken import KrakenPrices
 from cambista.services.deposits import Deposits
@@ -53,7 +53,10 @@ def utc_now() -> datetime:
 
 
 def memory_networks() -> dict[str, MemoryNetwork]:
-    return {asset.code: MemoryNetwork(asset.code, ADDRESS_CHECKS[asset.code], asset.confirmations) for asset in OFFER.assets}
+    return {
+        asset.code: MemoryNetwork(asset.code, ADDRESS_CHECKS[asset.code], asset.confirmations, MEMORY_NETWORK_FEES[asset.code])
+        for asset in OFFER.assets
+    }
 
 
 @dataclass(frozen=True)

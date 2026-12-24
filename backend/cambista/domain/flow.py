@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 from cambista.domain.amounts import plain
 from cambista.domain.events import ConfirmedTransfer, EventType, NewEvent, confirmations_event
 from cambista.domain.fees import exact_rate, payout_at_rate
-from cambista.domain.swap import Swap, SwapStatus, agreed_fee
+from cambista.domain.swap import Swap, SwapReason, SwapStatus, agreed_fee
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -13,9 +13,10 @@ if TYPE_CHECKING:
     from cambista.domain.offer import Offer
 
 NEXT_STATUSES = {
-    SwapStatus.WAITING_DEPOSIT: {SwapStatus.CONFIRMING},
+    SwapStatus.WAITING_DEPOSIT: {SwapStatus.CONFIRMING, SwapStatus.REFUNDING},
     SwapStatus.CONFIRMING: {SwapStatus.PAYING_OUT},
     SwapStatus.PAYING_OUT: {SwapStatus.COMPLETED},
+    SwapStatus.REFUNDING: {SwapStatus.REFUNDED, SwapStatus.FAILED},
 }
 
 
@@ -41,19 +42,31 @@ def _is_within_tolerance(offer: Offer, swap: Swap, received: Decimal) -> bool:
     return abs(received - swap.deposit_amount) <= swap.deposit_amount * offer.deposit_tolerance
 
 
-def _all_confirmed(event_type: EventType, required: int) -> NewEvent:
-    return NewEvent(event_type, {"count": str(required), "required": str(required)})
+def _first_deposit_confirmations(offer: Offer, swap: Swap) -> NewEvent:
+    return confirmations_event(ConfirmedTransfer.DEPOSIT, 0, offer.asset(swap.deposit_asset).confirmations)
+
+
+def _all_confirmed(offer: Offer, event_type: EventType, asset: str) -> NewEvent:
+    required = str(offer.asset(asset).confirmations)
+
+    return NewEvent(event_type, {"count": required, "required": required})
 
 
 def detect_deposit(offer: Offer, swap: Swap, received: Decimal) -> Step:
     detected = NewEvent(EventType.DEPOSIT_DETECTED, {"amount": plain(received), "asset": swap.deposit_asset})
 
-    if not _is_within_tolerance(offer, swap, received):
-        return Step(swap, (detected,))
+    if _is_within_tolerance(offer, swap, received):
+        return Step(move(swap, SwapStatus.CONFIRMING), (detected, _first_deposit_confirmations(offer, swap)))
 
-    required = offer.asset(swap.deposit_asset).confirmations
+    refunding = refund_wrong_amount(offer, swap)
 
-    return Step(move(swap, SwapStatus.CONFIRMING), (detected, confirmations_event(ConfirmedTransfer.DEPOSIT, 0, required)))
+    return Step(refunding.swap, (detected, *refunding.events))
+
+
+def refund_wrong_amount(offer: Offer, swap: Swap) -> Step:
+    refunding = replace(move(swap, SwapStatus.REFUNDING), reason=SwapReason.WRONG_AMOUNT)
+
+    return Step(refunding, (NewEvent(EventType.AMOUNT_OUTSIDE_TOLERANCE), _first_deposit_confirmations(offer, swap)))
 
 
 def confirm_deposit(offer: Offer, prices_usd: Mapping[str, Decimal], swap: Swap, received: Decimal) -> Step:
@@ -64,13 +77,27 @@ def confirm_deposit(offer: Offer, prices_usd: Mapping[str, Decimal], swap: Swap,
     return Step(
         paying_out,
         (
-            _all_confirmed(EventType.DEPOSIT_CONFIRMED, offer.asset(swap.deposit_asset).confirmations),
+            _all_confirmed(offer, EventType.DEPOSIT_CONFIRMED, swap.deposit_asset),
             NewEvent(EventType.RATE_SET, {"amount": plain(payout), "asset": swap.payout_asset}),
         ),
     )
 
 
+def confirm_deposit_to_refund(offer: Offer, swap: Swap) -> Step:
+    return Step(swap, (_all_confirmed(offer, EventType.DEPOSIT_CONFIRMED, swap.deposit_asset),))
+
+
 def complete_swap(offer: Offer, swap: Swap) -> Step:
-    confirmed = _all_confirmed(EventType.PAYOUT_CONFIRMED, offer.asset(swap.payout_asset).confirmations)
+    confirmed = _all_confirmed(offer, EventType.PAYOUT_CONFIRMED, swap.payout_asset)
 
     return Step(move(swap, SwapStatus.COMPLETED), (confirmed, NewEvent(EventType.SWAP_COMPLETED)))
+
+
+def complete_refund(offer: Offer, swap: Swap) -> Step:
+    return Step(move(swap, SwapStatus.REFUNDED), (_all_confirmed(offer, EventType.REFUND_CONFIRMED, swap.deposit_asset),))
+
+
+def fail_refund_below_fee(swap: Swap) -> Step:
+    failed = replace(move(swap, SwapStatus.FAILED), reason=SwapReason.BELOW_FEE)
+
+    return Step(failed, (NewEvent(EventType.ERROR, {"reason": SwapReason.BELOW_FEE}),))
