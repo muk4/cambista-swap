@@ -1,6 +1,5 @@
 import logging
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
 
 from httpx2 import HTTPStatusError, NetworkError, RemoteProtocolError
 from pydantic import TypeAdapter, ValidationError
@@ -8,7 +7,15 @@ from solana.exceptions import SolanaRpcException
 from solana.rpc.async_http_provider import AsyncHTTPProvider
 from solana.rpc.jsonrpc import JsonRpcRequest, JsonRpcResponseEnvelope
 
-from cambista.chains.base import ProviderUnavailableError, TryLaterError, WrongNetworkError, answer_within, failed_with_answer, failed_with_status
+from cambista.chains.base import (
+    ProviderKey,
+    ProviderUnavailableError,
+    TryLaterError,
+    WrongNetworkError,
+    answer_within,
+    failed_with_answer,
+    failed_with_status,
+)
 from cambista.chains.sol.answers import HASH, Seen, Simulation
 
 if TYPE_CHECKING:
@@ -36,7 +43,7 @@ class SolanaProvider:
         for name in TALKATIVE_LOGGERS:
             logging.getLogger(name).setLevel(logging.WARNING)
 
-        self._secret = urlsplit(url).path.strip("/").rpartition("/")[2]
+        self._key = ProviderKey(url)
         self._timeout_seconds = timeout_seconds
         self._http = AsyncHTTPProvider(url, timeout=timeout_seconds, http2=False, max_transport_retries=0)
 
@@ -89,9 +96,7 @@ class SolanaProvider:
             except ValidationError:
                 pass
 
-        reason = error.message.replace(self._secret, "...") if self._secret else error.message
-
-        message = f"{method} was not answered, code {error.code}: {reason}"
+        message = f"{method} was not answered, code {error.code}: {self._key.hidden_in(error.message)}"
 
         return TryLaterError(message) if error.code == SLOT_NOT_REACHED else failed_with_answer(message, error.code, error.message)
 

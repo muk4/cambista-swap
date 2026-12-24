@@ -3,6 +3,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol
+from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -104,6 +105,14 @@ class AmountBelowFeeError(Exception):
 class OtherNetworkDataError(Exception):
     def __init__(self, network: str) -> None:
         super().__init__(f"The database has data saved by the in-memory {network} network, so use an empty database")
+
+
+class ProviderKey:
+    def __init__(self, url: str) -> None:
+        self._key = urlsplit(url).path.strip("/").rpartition("/")[2]
+
+    def hidden_in(self, said: str) -> str:
+        return said.replace(self._key, "...") if self._key else said
 
 
 def failed_with_status(method: str, status: int) -> ProviderUnavailableError:
