@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 import pytest
 from failing_payments import HOUR, MINUTE, OTHER_ETH
 from interfering_network import Crash, InterferingNetwork, crash, signing_together
+from local_solana import LocalSolana
 from swapping import ETH_TO_SOL, SOL_TO_ETH
 
 from cambista.chains.base import TxKind
@@ -297,6 +298,9 @@ async def test_an_hour_without_a_block_fails_the_swap_and_its_transaction_is_not
 
 
 async def lose_the_deposit(stage: Stage, copy: Copy, way: Way) -> tuple[dict[str, str], str]:
+    if isinstance(way.deposits(stage), LocalSolana):
+        pytest.skip("Solana shows a deposit when it is finalized, so it cannot vanish")
+
     swap = await stage.create(**way.form)
     deposit = stage.deposit(swap)
 

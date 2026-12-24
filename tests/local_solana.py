@@ -123,6 +123,10 @@ class LocalSolana(SolanaNetwork):
     def forget(self, tx_hash: str) -> None:
         self.provider.waiting.pop(tx_hash, None)
 
+    def bring_back(self, tx_hash: str) -> None:
+        message = f"A deposit is found when it is finalized, so {tx_hash} cannot vanish and come back"
+        raise NotImplementedError(message)
+
     def fall_behind(self) -> None:
         latest = self.control.ask("getLatestBlockhash", FINALIZED)
         epoch = self.control.ask("getEpochInfo", {**FINALIZED, "minContextSlot": latest["context"]["slot"]})
