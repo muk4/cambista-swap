@@ -28,11 +28,11 @@ import { Turnstile } from "../turnstile/turnstile";
 import { Faucets, type Grant } from "./faucets";
 
 type ErrorBody = components["schemas"]["ErrorBody"];
-type Refusal = ErrorBody["code"] | "NO_ANSWER" | "MISSING_ADDRESS";
+type RefusalCode = ErrorBody["code"] | "NO_ANSWER" | "MISSING_ADDRESS";
 
 type Sent = Grant & { address: string };
 
-const addressRefusals: Refusal[] = ["VALIDATION", "MISSING_ADDRESS", "FAUCET_LIMIT"];
+const addressRefusals: RefusalCode[] = ["VALIDATION", "MISSING_ADDRESS", "FAUCET_LIMIT"];
 
 @Component({
   selector: "app-faucet-claim",
@@ -60,7 +60,7 @@ export class FaucetClaim {
   protected readonly amount = computed(() => this.amounts()?.[this.asset()] ?? "");
   readonly isSending = signal(false);
   protected readonly sent = signal<Sent | null>(null);
-  private readonly refusal = linkedSignal<string, { code: Refusal } | null>({
+  private readonly refusal = linkedSignal<string, { code: RefusalCode } | null>({
     source: () => [this.asset(), this.address()].join(),
     computation: () => null,
   });
@@ -172,7 +172,7 @@ export class FaucetClaim {
     this.refuse(refusal);
   }
 
-  private refuse(code: Refusal): void {
+  private refuse(code: RefusalCode): void {
     this.refusal.set({ code });
   }
 }
