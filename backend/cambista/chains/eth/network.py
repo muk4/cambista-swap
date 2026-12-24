@@ -15,6 +15,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Collection
     from decimal import Decimal
 
+    from eth_account.signers.local import LocalAccount
+
     from cambista.chains.base import Cursor, Deposit, Reading, SignedTx, Transfer
     from cambista.chains.eth.keys import EthereumKeys
     from cambista.chains.eth.provider import EthereumProvider
@@ -50,6 +52,9 @@ class EthereumNetwork(OwnAddresses["EthereumKeys"]):
 
     async def deposit_state(self, deposit: Deposit) -> TxState:
         return await self._provider.in_time(self._known_state(deposit.tx_hash))
+
+    async def transfer_fee(self, transfer: Transfer) -> Decimal:
+        return from_wei(await self._provider.in_time(self._fee_of(transfer)))
 
     async def sign(self, transfer: Transfer) -> SignedTx:
         return await self._provider.in_time(self._sign(transfer))
@@ -100,9 +105,19 @@ class EthereumNetwork(OwnAddresses["EthereumKeys"]):
 
         return TxState(TxKind.CONFIRMED if receipt["status"] == SUCCESS else TxKind.REVERTED, confirmations)
 
+    def _account(self, from_index: int | None) -> LocalAccount:
+        return self._payout_keys.account(0) if from_index is None else self._deposit_keys.account(from_index)
+
+    async def _fee_of(self, transfer: Transfer) -> int:
+        sender = self._account(transfer.from_index).address
+        trial = Trial(sender, transfer.to_address, to_wei(transfer.amount), await self._blocks.head())
+        gas, gas_price = await asyncio.gather(self._signer.gas(trial, self.payout_address()), self._signer.raised_gas_price())
+
+        return Fee(gas, gas_price).wei
+
     async def _sign(self, transfer: Transfer) -> SignedTx:
         used_nonce = None if transfer.after is None else read_sender_and_nonce(transfer.after)[1]
-        account = self._payout_keys.account(0) if transfer.from_index is None else self._deposit_keys.account(transfer.from_index)
+        account = self._account(transfer.from_index)
         value = to_wei(transfer.amount)
         block = await self._blocks.head()
 
@@ -128,7 +143,7 @@ class EthereumNetwork(OwnAddresses["EthereumKeys"]):
         trial = Trial(account.address, transfer.to_address, value, block)
         fee = Fee(await self._signer.gas(trial, self.payout_address()), gas_price)
 
-        if transfer.from_index is not None:
+        if transfer.takes_fee_from_amount:
             value -= fee.wei
 
         if value <= 0:

@@ -47,6 +47,7 @@ class SwapRequest:
     quote: QuoteRequest
     payout_address: str
     refund_address: str
+    is_example: bool = False
 
 
 @dataclass(frozen=True)
@@ -68,6 +69,7 @@ class Swap:
     reason: SwapReason | None = None
     watch_until: datetime | None = None
     is_deposit_limit_reached: bool = False
+    is_example: bool = False
 
     @property
     def leaves_further_deposits(self) -> bool:

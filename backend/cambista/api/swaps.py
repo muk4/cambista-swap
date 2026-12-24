@@ -6,6 +6,7 @@ from fastapi import APIRouter, Query, status
 from pydantic import BaseModel, Field
 
 from cambista.api.errors import ErrorCode, error_responses
+from cambista.api.examples import examples_router
 from cambista.api.offered import amount_shape, asset_choices
 from cambista.domain.amounts import plain, plain_or_none
 from cambista.domain.events import EventType
@@ -15,6 +16,7 @@ from cambista.domain.swap import SwapReason, SwapRequest, SwapStatus
 
 if TYPE_CHECKING:
     from cambista.domain.offer import Offer
+    from cambista.services.examples import Examples
     from cambista.services.swaps import Swaps, SwapView
 
 LARGEST_EVENT_ID = 2**63 - 1
@@ -37,7 +39,7 @@ class RefundBody(BaseModel):
     sent_amount: str | None
 
 
-def swaps_router(swaps: Swaps, offer: Offer, contact_email: str, max_body_bytes: int) -> APIRouter:
+def swaps_router(swaps: Swaps, examples: Examples, offer: Offer, contact_email: str, max_body_bytes: int) -> APIRouter:
     router = APIRouter()
     offered = asset_choices(offer)
 
@@ -69,6 +71,7 @@ def swaps_router(swaps: Swaps, offer: Offer, contact_email: str, max_body_bytes:
         leaves_further_deposits: bool
         contact_email: str | None
         payment_tx_hash: str | None
+        is_example: bool
 
     def body(view: SwapView) -> SwapBody:
         swap = view.swap
@@ -96,6 +99,7 @@ def swaps_router(swaps: Swaps, offer: Offer, contact_email: str, max_body_bytes:
             leaves_further_deposits=swap.leaves_further_deposits,
             contact_email=contact_email or None if swap.leaves_further_deposits else None,
             payment_tx_hash=view.payment_tx_hash,
+            is_example=swap.is_example,
         )
 
     @router.post(
@@ -108,6 +112,8 @@ def swaps_router(swaps: Swaps, offer: Offer, contact_email: str, max_body_bytes:
         quote = QuoteRequest(new.deposit_asset, new.payout_asset, new.rate_type, Decimal(new.amount))
 
         return body(await swaps.create(SwapRequest(quote, new.payout_address, new.refund_address), new.turnstile_token))
+
+    router.include_router(examples_router(examples, offered, SwapBody, body, max_body_bytes))
 
     @router.get("/swaps/{guid}", responses=error_responses(ErrorCode.NOT_FOUND))
     async def get_swap(guid: str) -> SwapBody:

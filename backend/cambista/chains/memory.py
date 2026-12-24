@@ -5,7 +5,7 @@ from decimal import Decimal, localcontext
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
-from cambista.chains.base import AmountBelowFeeError, Deposit, Reading, RejectedError, SignedTx, TxKind, TxState
+from cambista.chains.base import TEST_WALLET_INDEX, AmountBelowFeeError, Deposit, Reading, RejectedError, SignedTx, TxKind, TxState
 from cambista.domain.amounts import EXACT
 from cambista.domain.fees import after_network_fee
 
@@ -51,6 +51,7 @@ class MemoryNetwork:
         self._outdated_view: _View | None = None
         self.fee = fee
         self.funds = funds
+        self.test_funds = funds
         self.forced_states: dict[str, TxState] = {}
         self.refused_addresses: set[str] = set()
         self.read_limit: int | None = None
@@ -88,6 +89,9 @@ class MemoryNetwork:
     async def deposit_state(self, deposit: Deposit) -> TxState:
         return self._state(deposit.tx_hash)
 
+    async def transfer_fee(self, transfer: Transfer) -> Decimal:  # noqa: ARG002 - this network asks the same fee for every transfer
+        return self.fee
+
     async def sign(self, transfer: Transfer) -> SignedTx:
         if transfer.to_address in self.refused_addresses:
             message = f"{transfer.to_address} does not accept transfers"
@@ -98,7 +102,11 @@ class MemoryNetwork:
 
         if transfer.from_index is not None:
             sender = self.deposit_address(transfer.from_index)
+
+        if transfer.takes_fee_from_amount:
             amount = self._amount_left_after_fee(sender, transfer.amount)
+        elif transfer.from_index == TEST_WALLET_INDEX:
+            self._check_it_holds(sender, transfer.amount + self.fee)
 
         content = {"from": sender, "to": transfer.to_address, "amount": str(amount), "fee": str(self.fee), "salt": uuid.uuid4().hex}
         raw_tx = json.dumps(content).encode()
@@ -148,7 +156,8 @@ class MemoryNetwork:
         return self._left_after(self._transactions.values(), address)
 
     def _left_after(self, transactions: Iterable[_Transaction], address: str) -> Decimal:
-        left = self.funds if address == self.payout_address() else Decimal(0)
+        started_with = {self.payout_address(): self.funds, self.deposit_address(TEST_WALLET_INDEX): self.test_funds}
+        left = started_with.get(address, Decimal(0))
 
         with localcontext(EXACT):
             for transaction in transactions:
@@ -167,11 +176,14 @@ class MemoryNetwork:
             message = f"The fee of {self.fee} {self._asset} takes all of {amount}"
             raise AmountBelowFeeError(message)
 
+        self._check_it_holds(address, amount)
+
+        return left
+
+    def _check_it_holds(self, address: str, amount: Decimal) -> None:
         if self.held(address) < amount:
             message = f"{address} does not hold {amount} {self._asset}"
             raise RejectedError(message)
-
-        return left
 
     def _add(self, tx_hash: str, address: str, amount: Decimal, from_address: str | None = None, fee: Decimal = Decimal(0)) -> None:
         self._last_number += 1

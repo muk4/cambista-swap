@@ -46,6 +46,7 @@ def _swap(record: Record) -> Swap:
         reason=None if record["reason"] is None else SwapReason(record["reason"]),
         watch_until=record["watch_until"],
         is_deposit_limit_reached=record["is_deposit_limit_reached"],
+        is_example=record["is_example"],
     )
 
 

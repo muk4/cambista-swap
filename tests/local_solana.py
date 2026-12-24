@@ -11,6 +11,7 @@ from solders.pubkey import Pubkey
 from solders.system_program import ID as SYSTEM_PROGRAM
 from solders.system_program import CreateAccountParams, TransferParams, create_account, transfer
 
+from cambista.chains.base import TEST_WALLET_INDEX
 from cambista.chains.sol.keys import SolanaKeys
 from cambista.chains.sol.lamports import from_lamports, to_lamports
 from cambista.chains.sol.network import SolanaNetwork
@@ -63,11 +64,22 @@ class LocalSolana(SolanaNetwork):
 
     @funds.setter
     def funds(self, funds: Decimal) -> None:
-        wallet = self.payout_keys.keypair(0)
-        missing = to_lamports(funds) - self.control.balance(self.payout_address())
+        self._set_balance(self.payout_keys.keypair(0), funds)
+
+    @property
+    def test_funds(self) -> Decimal:
+        return from_lamports(self.control.balance(self.deposit_address(TEST_WALLET_INDEX)))
+
+    @test_funds.setter
+    def test_funds(self, funds: Decimal) -> None:
+        self._set_balance(self.deposit_keys.keypair(TEST_WALLET_INDEX), funds)
+
+    def _set_balance(self, wallet: Keypair, funds: Decimal) -> None:
+        address = str(wallet.pubkey())
+        missing = to_lamports(funds) - self.control.balance(address)
 
         if missing > 0:
-            self.control.wait_for([self.control.airdrop(self.payout_address(), missing)])
+            self.control.wait_for([self.control.airdrop(address, missing)])
         elif missing < 0:
             away = TransferParams(from_pubkey=wallet.pubkey(), to_pubkey=self.somebody.pubkey(), lamports=-missing)
             self.control.send(bytes(self.control.sign([transfer(away)], [self.somebody, wallet])))
@@ -94,6 +106,7 @@ class LocalSolana(SolanaNetwork):
 
     def fund_somebody(self) -> None:
         self.funds = MEMORY_WALLET_FUNDS
+        self.test_funds = MEMORY_WALLET_FUNDS
         self.control.wait_for([self.control.airdrop(str(self.somebody.pubkey()), to_lamports(MEMORY_WALLET_FUNDS))])
 
     def pay(self, address: str, amount: Decimal) -> str:

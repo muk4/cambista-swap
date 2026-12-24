@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 import asyncpg
 
-from cambista.chains.base import OPEN_KINDS, SignedTx, TxKind
+from cambista.chains.base import OPEN_KINDS, TEST_WALLET_INDEX, SignedTx, TxKind
 from cambista.db.collections import owes_nothing
 from cambista.db.deposits import returned_deposits
 from cambista.domain.confirm_window import ConfirmWindow
@@ -25,7 +25,10 @@ if TYPE_CHECKING:
 
 
 PAYMENTS = "payments LEFT JOIN swaps ON swaps.id = payments.swap_id LEFT JOIN deposits ON deposits.id = payments.deposit_id"
-FROM_INDEX = "CASE WHEN payments.kind IN ('refund', 'sweep') THEN swaps.deposit_index END AS from_index"
+FROM_INDEX = f"""
+    CASE WHEN payments.kind IN ('refund', 'sweep') THEN swaps.deposit_index
+        WHEN payments.kind = 'example_deposit' THEN {TEST_WALLET_INDEX} END AS from_index
+"""
 IS_MAIN = "coalesce(deposits.is_main, false) AS is_main"
 COLUMNS = f"payments.id, payments.kind, payments.swap_id, {FROM_INDEX}, payments.to_address, payments.amount, payments.attempts, {IS_MAIN}"
 TXS = f"""
@@ -120,6 +123,11 @@ async def _queue_payment(connection: PoolConnectionProxy, *values: object) -> in
     return await connection.fetchval(query, *values, PaymentStatus.QUEUED)
 
 
+async def _hold(connection: PoolConnectionProxy, payment_id: int, held_until: datetime | None) -> None:
+    if held_until is not None:
+        await save_retry(connection, payment_id, 0, held_until)
+
+
 async def insert_payout(connection: PoolConnectionProxy, swap: Swap, deposit_id: int) -> None:
     await _queue_payment(connection, PaymentKind.PAYOUT, swap.id, deposit_id, swap.payout_asset, swap.payout_address, swap.payout_amount)
 
@@ -134,11 +142,14 @@ async def insert_collection(connection: PoolConnectionProxy, swap_id: UUID, asse
 
 async def insert_faucet_payment(connection: PoolConnectionProxy, asset: str, to_address: str, amount: Decimal, held_until: datetime | None) -> int:
     payment_id = await _queue_payment(connection, PaymentKind.FAUCET, None, None, asset, to_address, amount)
-
-    if held_until is not None:
-        await save_retry(connection, payment_id, 0, held_until)
+    await _hold(connection, payment_id, held_until)
 
     return payment_id
+
+
+async def insert_example_deposit(connection: PoolConnectionProxy, swap: Swap, held_until: datetime | None) -> None:
+    values = (swap.id, None, swap.deposit_asset, swap.deposit_address, swap.deposit_amount)
+    await _hold(connection, await _queue_payment(connection, PaymentKind.EXAMPLE_DEPOSIT, *values), held_until)
 
 
 async def read_signing(connection: PoolConnectionProxy, payment_id: int) -> Signing:
@@ -169,12 +180,13 @@ async def read_payments_from(connection: PoolConnectionProxy, asset: str, addres
         f"""
         SELECT swaps.deposit_address, array_agg(payment_txs.tx_hash) AS tx_hashes
         FROM {PAYMENTS} JOIN payment_txs ON payment_txs.payment_id = payments.id
-        WHERE payments.asset = $1 AND swaps.deposit_address = ANY($2) AND payment_txs.state <> $3
+        WHERE payments.asset = $1 AND swaps.deposit_address = ANY($2) AND payment_txs.state <> $3 AND payments.kind <> $4
         GROUP BY swaps.deposit_address
         """,  # noqa: S608 - fixed parts of the query
         asset,
         list(addresses),
         TxKind.DEAD,
+        PaymentKind.EXAMPLE_DEPOSIT,
     )
 
     return {record["deposit_address"]: set(record["tx_hashes"]) for record in records}

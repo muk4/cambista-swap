@@ -4,6 +4,7 @@ import logging
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
+from cambista.chains.base import TEST_WALLET_INDEX
 from cambista.domain.funds import Wallet
 from cambista.domain.refusal import ProviderDownError
 
@@ -35,17 +36,8 @@ class Wallets:
         return network
 
     async def ask(self, asset: str) -> Wallet:
-        network = self.network(asset)
         asked_at = self._clock()
-
-        try:
-            async with asyncio.timeout(self._config.network_timeout_seconds):
-                balance = await network.balance(network.payout_address())
-        except Exception as error:
-            logger.exception("The balance of the %s payout wallet was not read", asset)
-            raise ProviderDownError(asset) from error
-
-        wallet = Wallet(balance, asked_at - timedelta(seconds=self._config.settled_payout_margin_seconds))
+        wallet = await self._read(asset, self.network(asset).payout_address(), asked_at)
         known = self._known.get(asset)
 
         if known is None or known.settled_before <= wallet.settled_before:
@@ -53,6 +45,9 @@ class Wallets:
             self._refreshed_at[asset] = asked_at
 
         return wallet
+
+    async def ask_test(self, asset: str) -> Wallet:
+        return await self._read(asset, self.network(asset).deposit_address(TEST_WALLET_INDEX), self._clock())
 
     async def shown(self, asset: str) -> Wallet | None:
         if asset not in self._networks:
@@ -77,6 +72,16 @@ class Wallets:
 
         if refreshes:
             await asyncio.wait(refreshes, timeout=wait_seconds)
+
+    async def _read(self, asset: str, address: str, asked_at: datetime) -> Wallet:
+        try:
+            async with asyncio.timeout(self._config.network_timeout_seconds):
+                balance = await self.network(asset).balance(address)
+        except Exception as error:
+            logger.exception("The balance of %s in %s was not read", address, asset)
+            raise ProviderDownError(asset) from error
+
+        return Wallet(balance, asked_at - timedelta(seconds=self._config.settled_payout_margin_seconds))
 
     def _is_refreshing(self, asset: str) -> bool:
         return asset in self._refreshes and not self._refreshes[asset].done()

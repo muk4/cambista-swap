@@ -189,7 +189,7 @@ class Deposits:
             if await read_swaps_at_the_limit(connection, [swap_id], self._limits.further_deposits):
                 return
 
-            is_first = await read_main_deposit(connection, swap_id) is None
+            is_first = swap.status is not SwapStatus.FAILED and await read_main_deposit(connection, swap_id) is None
             now = self._context.clock()
 
             if await insert_deposit(connection, swap_id, deposit, is_main=is_first, at=now):

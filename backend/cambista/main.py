@@ -36,6 +36,7 @@ from cambista.own_log import show_own_log
 from cambista.prices.kraken import KrakenPrices
 from cambista.services.collections import Collections
 from cambista.services.deposits import Deposits
+from cambista.services.examples import Examples
 from cambista.services.faucet import Faucet
 from cambista.services.health import Health
 from cambista.services.migrations import Migrations
@@ -192,8 +193,10 @@ def add_rate_limit(app: FastAPI, config: Config, clock: Callable[[], datetime]) 
 
 def add_swap_routes(app: FastAPI, config: Config, outside: Outside, database: Database, wallets: Wallets) -> None:
     swaps = Swaps(database, config, wallets, outside.bot_check, outside.clock)
-    app.include_router(quote_router(Quotes(database, config.offer, wallets, outside.clock), config.offer))
-    app.include_router(swaps_router(swaps, config.offer, config.contact_email, config.max_request_body_bytes))
+    quotes = Quotes(database, config.offer, wallets, outside.clock)
+    examples = Examples(database, config, wallets, outside.bot_check, outside.clock, swaps, quotes)
+    app.include_router(quote_router(quotes, config.offer))
+    app.include_router(swaps_router(swaps, examples, config.offer, config.contact_email, config.max_request_body_bytes))
 
     if payers := {asset: network.pay for asset, network in in_memory_networks(outside).items()}:
         app.include_router(memory_deposits_router(payers, config.offer.amount_format, config.max_request_body_bytes))

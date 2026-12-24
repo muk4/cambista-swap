@@ -153,6 +153,7 @@ The values are in configuration, not in code.
 |---|---|
 | `GET /quote` | quote and limits for a pair |
 | `POST /swaps` | create a swap |
+| `GET /swaps/example` | what the example swap will exchange, for its form |
 | `POST /swaps/example` | example swap |
 | `GET /swaps/{guid}` | swap state |
 | `GET /swaps/{guid}/events?after={id}` | new events |

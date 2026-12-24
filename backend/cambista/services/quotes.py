@@ -9,8 +9,9 @@ from cambista.domain.funds import Funds
 from cambista.domain.quote import Quote, QuoteRequest, make_quote
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
     from datetime import datetime
+    from decimal import Decimal
 
     from cambista.db.database import Database
     from cambista.domain.offer import Offer
@@ -24,11 +25,15 @@ class Quotes:
         self._wallets = wallets
         self._clock = clock
 
-    async def quote(self, request: QuoteRequest) -> Quote:
+    async def quote(self, request: QuoteRequest, amount_at: Callable[[Mapping[str, Decimal]], Decimal] | None = None) -> Quote:
         wallet = await self._wallets.shown(request.payout_asset)
 
         async with self._database.connection() as connection:
             prices_usd = await read_prices(connection)
+
+            if amount_at is not None:
+                request = replace(request, amount=amount_at(prices_usd))
+
             commitments = await read_commitments(connection, request.payout_asset, day_start(self._clock()), wallet)
             down = request.first_of(await read_down_networks(connection))
 
