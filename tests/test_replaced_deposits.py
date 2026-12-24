@@ -8,6 +8,7 @@ import pytest
 from database_session import session
 from failing_payments import force
 from interfering_network import InterferingNetwork, meeting, provider_down, two_meeting_networks
+from partial_reads import limit_reads
 from stage import staged
 from stopping_at_a_step import is_stopped_at
 from together import together
@@ -31,8 +32,8 @@ MAIN = "SELECT is_main FROM deposits ORDER BY id"
 
 
 @pytest.fixture
-async def copy(stage: Stage, network: InterferingNetwork) -> AsyncIterator[Copy]:
-    async with stage.copy(ETH=network) as running:
+async def copy(stage: Stage, eth: InterferingNetwork) -> AsyncIterator[Copy]:
+    async with stage.copy(ETH=eth) as running:
         yield running
 
 
@@ -359,7 +360,7 @@ async def test_a_partial_read_replaces_only_a_deposit_that_is_really_gone(stage:
     there, gone = await stage.create(), await stage.create()
     await detected(stage, copy, there)
     await lost(stage, copy, gone)
-    stage.networks["ETH"].read_limit = 1
+    limit_reads(stage, 1)
     stage.deposit(there, "0.3")
     stage.deposit(gone, "0.3")
     stage.networks["ETH"].pay("memory-eth-someone-else", Decimal(1))
@@ -371,17 +372,17 @@ async def test_a_partial_read_replaces_only_a_deposit_that_is_really_gone(stage:
 
 
 async def test_a_further_deposit_waits_while_the_network_does_not_answer_about_the_first_one(
-    stage: Stage, copy: Copy, swap: dict[str, str], network: InterferingNetwork
+    stage: Stage, copy: Copy, swap: dict[str, str], eth: InterferingNetwork
 ) -> None:
     first = await lost(stage, copy, swap)
     stage.deposit(swap)
     stage.networks["ETH"].mine(6)
 
     async def fail_about_the_first_one() -> None:
-        network.before.clear()
+        eth.before.clear()
         await provider_down()
 
-    network.before["deposit_state"] = fail_about_the_first_one
+    eth.before["deposit_state"] = fail_about_the_first_one
     await copy.find_deposits()
     assert (await stage.status(swap), await stage.column(PAYMENTS)) == ("confirming", [])
 
@@ -393,14 +394,14 @@ async def test_a_further_deposit_waits_while_the_network_does_not_answer_about_t
 
 
 async def test_a_crash_between_noting_the_new_deposit_and_handing_over_the_place_loses_nothing(
-    stage: Stage, copy: Copy, network: InterferingNetwork
+    stage: Stage, copy: Copy, eth: InterferingNetwork
 ) -> None:
     swap, _ = await lose_the_first_and_pay_again(stage, copy)
-    network.before["deposit_state"] = provider_down
+    eth.before["deposit_state"] = provider_down
     await copy.find_deposits()
     assert (await stage.column(MAIN), await stage.status(swap)) == ([True, False], "confirming")
 
-    network.before.clear()
+    eth.before.clear()
     await stage.finish(copy)
 
     await assert_paid_out_and_nothing_returned(stage, swap)
@@ -518,19 +519,19 @@ async def test_two_copies_that_disagree_about_the_first_deposit_pay_for_each_dep
 
 
 async def test_a_deposit_replaced_by_another_copy_after_it_was_asked_about_is_not_settled_from_the_old_answer(
-    stage: Stage, copy: Copy, swap: dict[str, str], network: InterferingNetwork
+    stage: Stage, copy: Copy, swap: dict[str, str], eth: InterferingNetwork
 ) -> None:
     first = await detected(stage, copy, swap)
 
     async with stage.copy() as other:
 
         async def let_the_other_copy_replace_it() -> None:
-            network.after.clear()
+            eth.after.clear()
             force(stage, first, TxKind.UNKNOWN)
             await detected(stage, other, swap)
 
         stage.networks["ETH"].mine(6)
-        network.after["deposit_state"] = let_the_other_copy_replace_it
+        eth.after["deposit_state"] = let_the_other_copy_replace_it
         await copy.find_deposits()
 
     assert (await stage.status(swap), await stage.column(MAIN), await stage.column(PAYMENTS)) == ("confirming", [False, True], [])
@@ -550,14 +551,14 @@ async def test_a_deposit_an_older_copy_noted_as_a_further_one_takes_the_place_of
     await assert_paid_out_and_nothing_returned(stage, swap)
 
 
-async def test_a_swap_that_ended_while_its_deposits_were_asked_about_is_left_alone(stage: Stage, copy: Copy, network: InterferingNetwork) -> None:
+async def test_a_swap_that_ended_while_its_deposits_were_asked_about_is_left_alone(stage: Stage, copy: Copy, eth: InterferingNetwork) -> None:
     async def fail_the_swap() -> None:
         async with session(stage.database_url) as owner:
             await owner.execute("UPDATE swaps SET status = 'failed'")
 
     swap, _ = await lose_the_first_and_pay_again(stage, copy)
     stage.networks["ETH"].mine(6)
-    network.after["deposit_state"] = fail_the_swap
+    eth.after["deposit_state"] = fail_the_swap
     await copy.find_deposits()
 
     assert (await stage.status(swap), await stage.column(MAIN), await stage.column(PAYMENTS)) == ("failed", [True, False], [])

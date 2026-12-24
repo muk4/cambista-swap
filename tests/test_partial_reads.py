@@ -2,6 +2,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import pytest
+from partial_reads import limit_reads
 
 from cambista.config import Config
 
@@ -33,10 +34,10 @@ async def read_in_parts(stage: Stage, copy: Copy, swap: dict[str, str]) -> list[
 async def pay_behind_a_backlog_read_after_the_watch_ran_out(stage: Stage, copy: Copy, swap: dict[str, str], amount: str | None = None) -> None:
     bury(stage)
     stage.deposit(swap, amount)
-    stage.networks["ETH"].read_limit = 1
+    limit_reads(stage, 1)
     stage.clock.advance(WINDOW + 86400)
     await read_in_parts(stage, copy, swap)
-    stage.networks["ETH"].read_limit = None
+    limit_reads(stage, None)
     await stage.finish(copy)
 
 
@@ -45,7 +46,7 @@ async def test_a_deposit_made_on_time_at_the_end_of_a_long_backlog_does_not_expi
         swap = await stage.create()
         bury(stage)
         stage.deposit(swap)
-        stage.networks["ETH"].read_limit = 1
+        limit_reads(stage, 1)
         stage.clock.advance(86400)
         seen = await read_in_parts(stage, copy, swap)
         await stage.finish(copy)
@@ -59,7 +60,7 @@ async def test_a_swap_with_no_deposit_is_closed_only_by_the_read_that_ends_the_b
     async with stage.copy() as copy:
         swap = await stage.create()
         bury(stage)
-        stage.networks["ETH"].read_limit = 1
+        limit_reads(stage, 1)
         stage.clock.advance(DEADLINE)
         seen = await read_in_parts(stage, copy, swap)
 
@@ -87,14 +88,12 @@ async def test_an_expired_swap_keeps_its_late_deposit_through_a_long_backlog(sta
 
 
 async def test_the_deposits_of_a_partial_read_are_saved_and_not_read_again(stage: Stage) -> None:
-    network = stage.networks["ETH"]
-
     async with stage.copy() as copy:
         first, second = await stage.create(), await stage.create()
         stage.deposit(first)
         bury(stage)
         stage.deposit(second)
-        network.read_limit = 1
+        limit_reads(stage, 1)
         await copy.find_deposits()
 
         assert (await stage.status(first), await stage.status(second)) == ("confirming", "waiting_deposit")

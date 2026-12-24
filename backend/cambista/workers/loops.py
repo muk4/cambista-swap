@@ -18,6 +18,7 @@ class Loop:
     interval_seconds: float
     start_delay_seconds: float = 0
     stop_grace_seconds: float = 0
+    wait_until_allowed: Callable[[], Awaitable[None]] | None = None
 
 
 class Loops:
@@ -49,6 +50,10 @@ class Loops:
 
     async def _run(self, loop: Loop, start_at: float) -> None:
         await self._wait_until_ready()
+
+        if loop.wait_until_allowed is not None:
+            await loop.wait_until_allowed()
+
         await asyncio.sleep(max(0, start_at - asyncio.get_running_loop().time()))
         await repeat_forever(loop.name, partial(self._pass, loop), loop.interval_seconds)
 

@@ -96,7 +96,7 @@ def test_a_stop_fits_in_the_time_render_gives_it() -> None:
     flags = start_flags()
     requests = int(flags[flags.index("--timeout-graceful-shutdown") + 1])
     config = Config(database_url="")
-    loops_and_migrations_and_pool = config.loop_stop_grace_seconds + 3 * config.database_connect_timeout_seconds
+    loops_and_migrations_and_pool = config.loop_stop_grace_seconds + 4 * config.database_connect_timeout_seconds
 
     assert requests + loops_and_migrations_and_pool < SECONDS_BEFORE_RENDER_KILLS
 

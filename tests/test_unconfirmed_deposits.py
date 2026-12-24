@@ -9,6 +9,7 @@ import pytest
 from database_session import session
 from failing_payments import failing
 from interfering_network import InterferingNetwork, provider_down, two_meeting_networks
+from partial_reads import limit_reads
 from vanishing_deposits import DAY, FIRST, PAYMENTS, assert_paid_out_and_nothing_returned, detected, lose_the_first_and_pay_again, lost
 
 from cambista.chains.base import ProviderUnavailableError, TxKind, TxState
@@ -36,8 +37,8 @@ async def swap(stage: Stage) -> dict[str, str]:
 
 
 @pytest.fixture
-async def copy(stage: Stage, network: InterferingNetwork) -> AsyncIterator[Copy]:
-    async with stage.copy(RARELY_ASKED, ETH=network) as running:
+async def copy(stage: Stage, eth: InterferingNetwork) -> AsyncIterator[Copy]:
+    async with stage.copy(RARELY_ASKED, ETH=eth) as running:
         yield running
 
 
@@ -94,7 +95,7 @@ async def test_the_page_shows_a_failed_swap_without_a_payment(stage: Stage, copy
     assert await stage.log(swap) == [*FIRST, FAILED]
 
 
-async def test_after_the_failure_nothing_is_sent_for_any_deposit(stage: Stage, copy: Copy, swap: dict[str, str], network: InterferingNetwork) -> None:
+async def test_after_the_failure_nothing_is_sent_for_any_deposit(stage: Stage, copy: Copy, swap: dict[str, str], eth: InterferingNetwork) -> None:
     first = await detected(stage, copy, swap, "0.5")
     stage.networks["ETH"].forced_states[first] = TxState(TxKind.PENDING)
     stage.deposit(swap, "0.3")
@@ -104,27 +105,27 @@ async def test_after_the_failure_nothing_is_sent_for_any_deposit(stage: Stage, c
 
     stage.networks["ETH"].forced_states.clear()
     stage.deposit(swap)
-    network.calls.clear()
+    eth.calls.clear()
     await stage.finish(copy)
 
-    assert set(network.calls) == {"find_deposits"}
+    assert set(eth.calls) == {"find_deposits"}
     assert (await stage.column(PAYMENTS), stage.refunded(swap)) == ([], [])
 
 
 async def test_a_deposit_found_by_a_read_that_was_under_way_when_the_swap_failed_is_noted_and_never_sent_back(
-    stage: Stage, copy: Copy, swap: dict[str, str], network: InterferingNetwork
+    stage: Stage, copy: Copy, swap: dict[str, str], eth: InterferingNetwork
 ) -> None:
     async with stage.copy(RARELY_ASKED) as other:
         await lost(stage, copy, swap)
         stage.clock.advance(DAY)
 
         async def fail_in_the_other_copy() -> None:
-            network.before.clear()
+            eth.before.clear()
             await other.find_deposits()
             assert await stage.status(swap) == "failed"
             stage.deposit(swap, "0.3")
 
-        network.before["find_deposits"] = fail_in_the_other_copy
+        eth.before["find_deposits"] = fail_in_the_other_copy
         await stage.finish(copy)
 
     assert await stage.log(swap) == [*FIRST, FAILED, "deposit_detected 0.3 ETH no"]
@@ -207,15 +208,13 @@ async def test_an_outage_does_not_count_towards_the_24_hours(stage: Stage, silen
 
 
 async def test_a_swap_fails_only_after_a_read_that_reached_the_last_block(stage: Stage, copy: Copy, swap: dict[str, str]) -> None:
-    network = stage.networks["ETH"]
-
     await lost(stage, copy, swap)
 
     for _ in range(3):
-        network.pay("memory-eth-someone-else", Decimal(1))
+        stage.networks["ETH"].pay("memory-eth-someone-else", Decimal(1))
 
     stage.deposit(swap)
-    network.read_limit = 1
+    limit_reads(stage, 1)
     stage.clock.advance(DAY)
 
     for _ in range(3):
@@ -227,18 +226,16 @@ async def test_a_swap_fails_only_after_a_read_that_reached_the_last_block(stage:
     await assert_paid_out_and_nothing_returned(stage, swap)
 
 
-async def test_the_24_hours_are_compared_with_the_start_of_the_read(
-    stage: Stage, copy: Copy, swap: dict[str, str], network: InterferingNetwork
-) -> None:
+async def test_the_24_hours_are_compared_with_the_start_of_the_read(stage: Stage, copy: Copy, swap: dict[str, str], eth: InterferingNetwork) -> None:
     await lost(stage, copy, swap)
     stage.clock.advance(DAY - 1)
 
     async def pay_while_the_answer_is_on_its_way() -> None:
-        network.after.clear()
+        eth.after.clear()
         stage.deposit(swap)
         stage.clock.advance(HOUR)
 
-    network.after["find_deposits"] = pay_while_the_answer_is_on_its_way
+    eth.after["find_deposits"] = pay_while_the_answer_is_on_its_way
     await copy.find_deposits()
     assert await stage.status(swap) == "confirming"
 
@@ -248,20 +245,20 @@ async def test_the_24_hours_are_compared_with_the_start_of_the_read(
 
 
 async def test_a_swap_does_not_fail_while_one_of_its_deposits_was_not_asked_about(
-    stage: Stage, copy: Copy, swap: dict[str, str], network: InterferingNetwork
+    stage: Stage, copy: Copy, swap: dict[str, str], eth: InterferingNetwork
 ) -> None:
     async def fail_about_the_second_one() -> None:
-        if network.calls[-2:] == ["deposit_state", "deposit_state"]:
+        if eth.calls[-2:] == ["deposit_state", "deposit_state"]:
             await provider_down()
 
     await lost(stage, copy, swap)
     stage.deposit(swap)
     stage.clock.advance(DAY)
-    network.before["deposit_state"] = fail_about_the_second_one
+    eth.before["deposit_state"] = fail_about_the_second_one
     await copy.find_deposits()
     assert await stage.status(swap) == "confirming"
 
-    network.before.clear()
+    eth.before.clear()
     await stage.finish(copy)
 
     assert await stage.status(swap) == "completed"
@@ -304,24 +301,24 @@ async def completed_with_a_lost_deposit(stage: Stage, copy: Copy) -> tuple[dict[
 
 
 async def test_a_lost_deposit_is_asked_about_on_every_pass_for_24_hours_and_then_once_an_hour(
-    stage: Stage, copy: Copy, network: InterferingNetwork
+    stage: Stage, copy: Copy, eth: InterferingNetwork
 ) -> None:
     await completed_with_a_lost_deposit(stage, copy)
-    network.calls.clear()
+    eth.calls.clear()
 
     for _ in range(23):
         await wait(stage, copy, HOUR)
         await copy.find_deposits()
 
-    assert network.calls.count("deposit_state") == 46
+    assert eth.calls.count("deposit_state") == 46
 
     await wait(stage, copy, 30 * DAY)
-    network.calls.clear()
+    eth.calls.clear()
 
     for _ in range(3 * 6):
         await wait(stage, copy, 10 * MINUTE)
 
-    assert network.calls.count("deposit_state") == 3
+    assert eth.calls.count("deposit_state") == 3
 
 
 @pytest.mark.parametrize("days", [2, 30])
