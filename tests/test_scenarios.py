@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 pytestmark = [pytest.mark.anyio, pytest.mark.both_modes]
 
-OTHER_ADDRESSES = {"ETH": OTHER_ETH, "SOL": "Sysvar1111111111111111111111111111111111111"}
+OTHER_ADDRESSES = {"ETH": OTHER_ETH, "SOL": "5F86TNSTre3CYwZd1wELsGQGhqG2HkN3d8zxhbyBSnzm"}
 MOST_PASSES = 20
 
 
