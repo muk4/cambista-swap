@@ -2,7 +2,7 @@ import asyncio
 from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING
 
 import pytest
 from collecting import COLLECTIONS, DAY, WATCH, collected, collection_sent, end_the_watch, watched_to_the_end
@@ -22,7 +22,7 @@ from cambista.domain.funds import Wallet
 if TYPE_CHECKING:
     from stage import Copy, Stage
 
-    from cambista.chains.base import ChainAdapter, SignedTx, Transfer, TxState
+    from cambista.chains.base import ChainAdapter
 
 pytestmark = pytest.mark.anyio
 
@@ -33,32 +33,8 @@ RETRIES = (MINUTE, 10 * MINUTE, HOUR)
 WHILE_LOST = DAY + 2 * HOUR
 
 
-class NotedNetwork(InterferingNetwork):
-    def __init__(self, network: ChainAdapter) -> None:
-        super().__init__(network)
-        self.signed: list[str] = []
-        self.asked: list[str] = []
-
-    @override
-    async def sign(self, transfer: Transfer) -> SignedTx:
-        self.signed.append(transfer.to_address)
-
-        return await super().sign(transfer)
-
-    @override
-    async def tx_state(self, tx: SignedTx) -> TxState:
-        self.asked.append(tx.tx_hash)
-
-        return await super().tx_state(tx)
-
-
-@pytest.fixture
-def eth(stage: Stage) -> NotedNetwork:
-    return NotedNetwork(stage.networks["ETH"])
-
-
-def signed_collections(stage: Stage, eth: NotedNetwork) -> int:
-    return eth.signed.count(stage.networks["ETH"].payout_address())
+def signed_collections(stage: Stage, eth: InterferingNetwork) -> int:
+    return eth.receivers.count(stage.networks["ETH"].payout_address())
 
 
 async def shown_to_the_user(stage: Stage, swap: dict[str, str]) -> tuple[object, ...]:
@@ -83,6 +59,22 @@ async def return_deposits_up_to_the_limit(stage: Stage, copy: Copy, swap: dict[s
     assert stage.refunded(swap) == ["0.2999"] * DEPOSIT_LIMITS.further_deposits
 
 
+def bring_back(stage: Stage, lost: str) -> None:
+    stage.networks["ETH"].bring_back(lost)
+    stage.networks["ETH"].mine(6)
+    stage.clock.advance(HOUR)
+
+
+async def assert_returned_and_collected(stage: Stage, copy: Copy, swap: dict[str, str]) -> None:
+    await stage.finish(copy, passes=6)
+    assert (stage.refunded(swap), collected(stage)) == (["0.2999"], [WHOLE])
+
+
+async def assert_collected_once(stage: Stage, copy: Copy) -> None:
+    await stage.finish(copy)
+    assert (await stage.column(COLLECTIONS), collected(stage)) == (["confirmed"], [WHOLE])
+
+
 async def wait_until_given_up(stage: Stage, network: ChainAdapter | None = None) -> None:
     async with stage.copy(RARELY_ASKED, ETH=network or stage.networks["ETH"]) as copy:
         for _ in range(WHILE_LOST // HOUR):
@@ -91,6 +83,12 @@ async def wait_until_given_up(stage: Stage, network: ChainAdapter | None = None)
 
             if await stage.column(COLLECTIONS):
                 return
+
+
+async def queue_a_collection_and_then_a_payout(stage: Stage, copy: Copy, eth: InterferingNetwork) -> None:
+    await watched_to_the_end(stage, copy)
+    await stage.queue_payout(copy, **TO_OTHER_ETH)
+    eth.receivers.clear()
 
 
 async def use_up_the_retries(stage: Stage, copy: Copy) -> None:
@@ -116,16 +114,14 @@ async def test_the_whole_balance_is_collected_once_after_six_hours_and_the_page_
     assert await stage.column(COLLECTIONS) == []
 
     stage.clock.advance(1)
-    await stage.finish(copy)
-    assert (await stage.column(COLLECTIONS), collected(stage)) == (["confirmed"], [WHOLE])
+    await assert_collected_once(stage, copy)
     assert stage.networks["ETH"].held(swap["deposit_address"]) == 0
     assert await shown_to_the_user(stage, swap) == shown
 
     stage.deposit(swap, "0.002")
     stage.networks["ETH"].mine(6)
     stage.clock.advance(3 * DAY)
-    await stage.finish(copy)
-    assert (await stage.column(COLLECTIONS), collected(stage)) == (["confirmed"], [WHOLE])
+    await assert_collected_once(stage, copy)
 
 
 @pytest.mark.parametrize("status", ["refunded", "expired", "failed", "refunding"])
@@ -154,8 +150,7 @@ async def test_a_read_that_is_not_complete_does_not_start_a_collection(stage: St
     assert (await stage.column(COLLECTIONS), len(await stage.column("SELECT id FROM deposits"))) == ([], 1)
 
     network.read_limit = None
-    await stage.finish(copy, passes=6)
-    assert (stage.refunded(swap), collected(stage)) == (["0.2999"], [WHOLE])
+    await assert_returned_and_collected(stage, copy, swap)
 
 
 async def test_a_deposit_just_before_the_end_of_watching_goes_back_and_only_the_rest_is_collected(stage: Stage, copy: Copy) -> None:
@@ -180,8 +175,7 @@ async def test_a_deposit_just_before_the_end_of_watching_goes_back_and_only_the_
     await copy.find_deposits()
     assert await stage.column(PAYMENTS) == ["payout confirmed", "refund sent"]
 
-    await stage.finish(copy)
-    assert (stage.refunded(swap), collected(stage)) == (["0.2999"], [WHOLE])
+    await assert_returned_and_collected(stage, copy, swap)
 
 
 async def test_money_that_is_not_confirmed_when_the_watch_ends_stays_on_the_address(stage: Stage, copy: Copy) -> None:
@@ -206,9 +200,7 @@ async def test_a_deposit_that_will_never_go_through_does_not_hold_back_the_colle
     _, lost = await lose_a_further_deposit(stage, copy)
     force(stage, lost, kind, 6 if kind is TxKind.REVERTED else 0)
     await end_the_watch(stage, copy)
-    await stage.finish(copy)
-
-    assert (await stage.column(COLLECTIONS), collected(stage)) == (["confirmed"], [WHOLE])
+    await assert_collected_once(stage, copy)
 
 
 async def test_a_vanished_deposit_holds_back_the_collection_for_a_day(stage: Stage, copy: Copy) -> None:
@@ -220,11 +212,8 @@ async def test_a_vanished_deposit_holds_back_the_collection_for_a_day(stage: Sta
     await stage.finish(copy)
     assert collected(stage) == [WHOLE]
 
-    stage.networks["ETH"].bring_back(lost)
-    stage.networks["ETH"].mine(6)
-    stage.clock.advance(HOUR)
-    await stage.finish(copy)
-    assert (stage.refunded(swap), collected(stage)) == (["0.2999"], [WHOLE])
+    bring_back(stage, lost)
+    await assert_returned_and_collected(stage, copy, swap)
 
 
 async def test_a_deposit_with_a_confirmation_is_waited_for_however_long_it_takes(stage: Stage, copy: Copy) -> None:
@@ -261,17 +250,14 @@ async def test_a_vanished_deposit_that_is_back_unnoticed_is_not_collected(stage:
 async def test_a_collection_waits_for_the_refund_of_a_deposit_that_came_back(stage: Stage, copy: Copy) -> None:
     swap, lost = await lose_a_further_deposit(stage, copy)
     await wait_until_given_up(stage)
-    stage.networks["ETH"].bring_back(lost)
-    stage.networks["ETH"].mine(6)
-    stage.clock.advance(HOUR)
+    bring_back(stage, lost)
     await copy.find_deposits()
     assert await stage.column(PAYMENTS) == ["payout confirmed", "sweep queued", "refund queued"]
 
     await copy.pay_out("ETH")
     assert await stage.column(PAYMENTS) == ["payout confirmed", "sweep queued", "refund sent"]
 
-    await stage.finish(copy)
-    assert (stage.refunded(swap), collected(stage)) == (["0.2999"], [WHOLE])
+    await assert_returned_and_collected(stage, copy, swap)
 
 
 async def test_an_address_the_owner_emptied_is_left_alone_while_a_deposit_may_come_back(stage: Stage, copy: Copy) -> None:
@@ -339,7 +325,7 @@ async def test_an_address_an_older_copy_flooded_without_a_limit_is_skipped(stage
     assert await stage.column(COLLECTIONS) == []
 
 
-async def test_a_balance_smaller_than_the_fee_is_tried_a_few_times_and_then_left(stage: Stage, copy: Copy, eth: NotedNetwork) -> None:
+async def test_a_balance_smaller_than_the_fee_is_tried_a_few_times_and_then_left(stage: Stage, copy: Copy, eth: InterferingNetwork) -> None:
     await watched_to_the_end(stage, copy)
     stage.networks["ETH"].fee = Decimal(1)
 
@@ -362,7 +348,7 @@ async def test_a_balance_smaller_than_the_fee_is_tried_a_few_times_and_then_left
     assert await stage.column("SELECT status FROM swaps") == ["completed"]
 
 
-async def test_an_empty_address_is_looked_at_a_few_times_and_then_left(stage: Stage, copy: Copy, eth: NotedNetwork) -> None:
+async def test_an_empty_address_is_looked_at_a_few_times_and_then_left(stage: Stage, copy: Copy, eth: InterferingNetwork) -> None:
     await finished(stage, copy)
     eth.outdated_balance = Decimal(0)
     await end_the_watch(stage, copy)
@@ -390,7 +376,9 @@ async def test_a_failed_collection_is_tried_again_the_next_day_and_the_swap_does
 
 
 @pytest.mark.parametrize("ending", [TxKind.UNKNOWN, TxKind.PENDING, TxKind.CONFIRMED])
-async def test_a_collection_that_can_still_go_through_is_never_signed_again(stage: Stage, copy: Copy, eth: NotedNetwork, ending: TxKind) -> None:
+async def test_a_collection_that_can_still_go_through_is_never_signed_again(
+    stage: Stage, copy: Copy, eth: InterferingNetwork, ending: TxKind
+) -> None:
     swap, tx_hash = await collection_sent(stage, copy)
     force(stage, tx_hash, TxKind.UNKNOWN)
     await let_time_pass(stage, copy, HOUR + 2 * MINUTE)
@@ -411,14 +399,14 @@ async def test_a_collection_that_can_still_go_through_is_never_signed_again(stag
     assert signed_collections(stage, eth) == (1 if ending is TxKind.CONFIRMED else 2)
 
 
-async def test_a_given_up_collection_is_asked_about_only_now_and_then(stage: Stage, copy: Copy, eth: NotedNetwork) -> None:
+async def test_a_given_up_collection_is_asked_about_only_now_and_then(stage: Stage, copy: Copy, eth: InterferingNetwork) -> None:
     _, tx_hash = await collection_sent(stage, copy)
     force(stage, tx_hash, TxKind.UNKNOWN)
     await let_time_pass(stage, copy, HOUR + 2 * MINUTE)
-    eth.asked.clear()
+    eth.calls.clear()
     await let_time_pass(stage, copy, HOUR)
 
-    assert len(eth.asked) == HOUR // COLLECTION_LIMITS.given_up_check_seconds
+    assert eth.calls.count("tx_state") == HOUR // COLLECTION_LIMITS.given_up_check_seconds
 
 
 async def test_a_refund_never_leaves_beside_a_given_up_collection(stage: Stage, copy: Copy) -> None:
@@ -428,9 +416,7 @@ async def test_a_refund_never_leaves_beside_a_given_up_collection(stage: Stage, 
     [*_, tx_hash] = await stage.tx_hashes()
     force(stage, str(tx_hash), TxKind.UNKNOWN)
     await let_time_pass(stage, copy, HOUR + 2 * MINUTE)
-    stage.networks["ETH"].bring_back(lost)
-    stage.networks["ETH"].mine(6)
-    stage.clock.advance(HOUR)
+    bring_back(stage, lost)
     await copy.find_deposits()
     await let_time_pass(stage, copy, 20 * MINUTE)
     assert await stage.column(PAYMENTS) == ["payout confirmed", "sweep failed", "refund queued"]
@@ -440,16 +426,14 @@ async def test_a_refund_never_leaves_beside_a_given_up_collection(stage: Stage, 
     assert await stage.column(PAYMENTS) == ["payout confirmed", "sweep failed", "refund sent"]
 
 
-async def test_a_users_payment_goes_before_a_collection_queued_earlier(stage: Stage, copy: Copy, eth: NotedNetwork) -> None:
-    await watched_to_the_end(stage, copy)
-    await stage.queue_payout(copy, **TO_OTHER_ETH)
-    eth.signed.clear()
+async def test_a_users_payment_goes_before_a_collection_queued_earlier(stage: Stage, copy: Copy, eth: InterferingNetwork) -> None:
+    await queue_a_collection_and_then_a_payout(stage, copy, eth)
     await copy.pay_out("ETH")
 
-    assert eth.signed == [OTHER_ETH, stage.networks["ETH"].payout_address()]
+    assert eth.receivers == [OTHER_ETH, stage.networks["ETH"].payout_address()]
 
 
-async def test_a_sent_collection_is_checked_after_the_payments_of_users_are_sent(stage: Stage, copy: Copy, eth: NotedNetwork) -> None:
+async def test_a_sent_collection_is_checked_after_the_payments_of_users_are_sent(stage: Stage, copy: Copy, eth: InterferingNetwork) -> None:
     await collection_sent(stage, copy)
     await stage.queue_payout(copy, **TO_OTHER_ETH)
     eth.calls.clear()
@@ -458,14 +442,64 @@ async def test_a_sent_collection_is_checked_after_the_payments_of_users_are_sent
     assert eth.calls == ["sign", "broadcast", "tx_state", "broadcast"]
 
 
-async def test_no_collection_is_signed_while_the_network_does_not_answer_about_a_user(stage: Stage, copy: Copy, eth: NotedNetwork) -> None:
-    await watched_to_the_end(stage, copy)
-    await stage.queue_payout(copy, **TO_OTHER_ETH)
-    eth.signed.clear()
+async def test_no_collection_is_signed_while_the_network_does_not_answer_about_a_user(stage: Stage, copy: Copy, eth: InterferingNetwork) -> None:
+    await queue_a_collection_and_then_a_payout(stage, copy, eth)
     eth.after["sign"] = eth.before["check_testnet"] = provider_down
     await copy.pay_out("ETH")
 
-    assert eth.signed == [OTHER_ETH]
+    assert eth.receivers == [OTHER_ETH]
+
+
+async def test_no_collection_is_queued_after_a_read_of_a_node_that_stands_still(stage: Stage, copy: Copy, eth: InterferingNetwork) -> None:
+    await finished(stage, copy)
+    await collection_sent(stage, copy)
+    stage.networks["ETH"].mine(6)
+    await copy.pay_out("ETH")
+    eth.stands_still = True
+    await copy.find_deposits()
+    assert (await stage.column(COLLECTIONS), eth.calls.count("balance")) == (["confirmed"], 1)
+
+    eth.stands_still = False
+    await copy.find_deposits()
+    assert await stage.column(COLLECTIONS) == ["confirmed", "queued"]
+
+
+async def test_an_outage_holds_back_a_collection_and_moves_its_next_attempt(stage: Stage, copy: Copy, eth: InterferingNetwork) -> None:
+    await watched_to_the_end(stage, copy)
+    stage.networks["ETH"].refused_addresses.add(stage.networks["ETH"].payout_address())
+    await copy.pay_out("ETH")
+    stage.networks["ETH"].refused_addresses.clear()
+    eth.stands_still = True
+
+    for _ in range(HOUR // MINUTE):
+        await copy.find_deposits()
+        await copy.pay_out("ETH")
+        stage.clock.advance(MINUTE)
+
+    assert (await stage.column(COLLECTIONS), signed_collections(stage, eth)) == (["retry_wait"], 1)
+
+    eth.stands_still = False
+    await copy.find_deposits()
+    await copy.pay_out("ETH")
+    assert signed_collections(stage, eth) == 1
+
+    stage.clock.advance(MINUTE)
+    await assert_collected_once(stage, copy)
+
+
+async def test_a_sent_collection_waits_for_the_end_of_an_outage(stage: Stage, copy: Copy, eth: InterferingNetwork) -> None:
+    await collection_sent(stage, copy)
+    eth.stands_still = True
+    await copy.find_deposits()
+    stage.clock.advance(2 * MINUTE)
+    await copy.find_deposits()
+    eth.calls.clear()
+    await let_time_pass(stage, copy, 2 * HOUR)
+    assert (await stage.column(COLLECTIONS), eth.calls) == (["sent"], [])
+
+    eth.stands_still = False
+    await copy.find_deposits()
+    await assert_collected_once(stage, copy)
 
 
 async def test_collections_go_one_at_a_time_and_a_refused_one_does_not_hold_back_the_next(stage: Stage, copy: Copy) -> None:
@@ -488,7 +522,7 @@ async def test_collections_go_one_at_a_time_and_a_refused_one_does_not_hold_back
     assert [stage.networks["ETH"].held(swap["deposit_address"]) for swap in (first, second, third)] == [0] * 3
 
 
-async def test_a_collection_that_waits_for_a_users_deposit_does_not_hold_back_the_next(stage: Stage, copy: Copy, eth: NotedNetwork) -> None:
+async def test_a_collection_that_waits_for_a_users_deposit_does_not_hold_back_the_next(stage: Stage, copy: Copy, eth: InterferingNetwork) -> None:
     _, returned = await lose_a_further_deposit(stage, copy)
     await wait_until_given_up(stage)
     force(stage, returned, TxKind.PENDING, 1)
@@ -536,8 +570,7 @@ async def test_a_crash_at_any_moment_never_collects_twice(stage: Stage, copy: Co
             with pytest.raises(Crash):
                 await stage.finish(crashing)
 
-    await stage.finish(copy)
-    assert (await stage.column(COLLECTIONS), collected(stage)) == (["confirmed"], [WHOLE])
+    await assert_collected_once(stage, copy)
 
 
 @pytest.mark.parametrize("table", ["collections", "payments"])
@@ -565,31 +598,27 @@ async def test_two_copies_collect_once(stage: Stage, copy: Copy) -> None:
     assert await stage.column("SELECT tries FROM collections") == [1]
 
 
-async def test_a_deposit_noted_by_another_copy_during_the_balance_check_stops_the_collection(stage: Stage, copy: Copy, eth: NotedNetwork) -> None:
-    swap = await finished(stage, copy)
-
-    async def note_a_deposit() -> None:
+def note_a_deposit_after(stage: Stage, eth: InterferingNetwork, swap: dict[str, str], call: str) -> None:
+    async def note() -> None:
         eth.after.clear()
         await stage.note_deposit_as_an_older_copy(swap, stage.deposit(swap, "0.3"), "0.3", is_main=False)
 
-    eth.after["balance"] = note_a_deposit
+    eth.after[call] = note
+
+
+async def test_a_deposit_another_copy_notes_during_the_balance_check_stops_the_collection(stage: Stage, copy: Copy, eth: InterferingNetwork) -> None:
+    note_a_deposit_after(stage, eth, await finished(stage, copy), "balance")
     await end_the_watch(stage, copy)
     assert await stage.column(COLLECTIONS) == []
 
 
-async def test_a_deposit_noted_by_another_copy_during_the_signing_stops_the_collection(stage: Stage, copy: Copy, eth: NotedNetwork) -> None:
+async def test_a_deposit_another_copy_notes_during_the_signing_stops_the_collection(stage: Stage, copy: Copy, eth: InterferingNetwork) -> None:
     swap = await watched_to_the_end(stage, copy)
-
-    async def note_a_deposit() -> None:
-        eth.after.clear()
-        await stage.note_deposit_as_an_older_copy(swap, stage.deposit(swap, "0.3"), "0.3", is_main=False)
-
-    eth.after["sign"] = note_a_deposit
+    note_a_deposit_after(stage, eth, swap, "sign")
     await copy.pay_out("ETH")
     assert (await stage.column(COLLECTIONS), collected(stage)) == (["queued"], [])
 
-    await stage.finish(copy, passes=6)
-    assert (stage.refunded(swap), collected(stage)) == (["0.2999"], [WHOLE])
+    await assert_returned_and_collected(stage, copy, swap)
 
 
 async def test_many_finished_swaps_are_collected_by_two_busy_copies_once_each(stage: Stage, copy: Copy) -> None:

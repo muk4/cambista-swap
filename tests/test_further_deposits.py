@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 import asyncpg
 import pytest
+from collecting import collected
 from database_session import session
 from deposit_steps import (
     CONFIRMING,
@@ -57,9 +58,10 @@ async def fail_every_swap(stage: Stage) -> None:
 async def assert_paid_and_the_rest_returned(stage: Stage, swap: dict[str, str]) -> None:
     assert await stage.status(swap) == "completed"
     assert (stage.paid_out(swap), stage.refunded(swap)) == (["0.194"], ["0.2999"])
-    assert held(stage, swap) == Decimal("0.01")
-    assert len(await stage.tx_hashes()) == 2
-    assert await stage.column("SELECT kind || ' ' || status FROM payments ORDER BY kind") == ["payout confirmed", "refund confirmed"]
+    assert held(stage, swap) + sum(collected(stage)) + len(collected(stage)) * stage.networks["ETH"].fee == Decimal("0.01")
+    assert len(await stage.tx_hashes_for_users()) == 2
+    payments = "SELECT kind || ' ' || status FROM payments WHERE kind <> 'sweep' ORDER BY kind"
+    assert await stage.column(payments) == ["payout confirmed", "refund confirmed"]
 
 
 @pytest.mark.parametrize("steps", [CONFIRMING, PAYING_OUT, PAYOUT_SENT, [*CONFIRMING, "end"]])
@@ -210,13 +212,13 @@ async def test_a_finished_swap_is_watched_for_6_more_hours(stage: Stage, finish:
 async def test_a_deposit_more_than_6_hours_after_the_end_is_left_alone(stage: Stage, finish: str) -> None:
     async with stage.copy() as copy:
         swap = await finished(stage, copy, finish)
-        sent = await stage.tx_hashes()
+        sent = await stage.tx_hashes_for_users()
         stage.clock.advance(WINDOW + 1)
         await copy.find_deposits()
         stage.deposit(swap, "0.3")
         await stage.finish(copy)
 
-    assert (await stage.tx_hashes(), await stage.column("SELECT count(*) FROM deposits")) == (sent, [1])
+    assert (await stage.tx_hashes_for_users(), await stage.column("SELECT count(*) FROM deposits")) == (sent, [1])
 
 
 async def test_a_deposit_within_the_6_hours_seen_after_a_long_break_goes_back(stage: Stage) -> None:

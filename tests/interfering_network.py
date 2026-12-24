@@ -61,6 +61,7 @@ class InterferingNetwork:
         self.before: dict[str, Interference] = {}
         self.after: dict[str, Interference] = {}
         self.calls: list[str] = []
+        self.receivers: list[str] = []
         self.outdated_balance: Decimal | None = None
         self.stands_still = False
 
@@ -90,6 +91,8 @@ class InterferingNetwork:
         return await self._around("deposit_state", lambda: self._network.deposit_state(deposit))
 
     async def sign(self, transfer: Transfer) -> SignedTx:
+        self.receivers.append(transfer.to_address)
+
         return await self._around("sign", lambda: self._network.sign(transfer))
 
     async def broadcast(self, tx: SignedTx) -> None:

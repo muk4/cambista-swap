@@ -189,6 +189,11 @@ class Stage:
     async def tx_hashes(self) -> list[object]:
         return await self.column("SELECT tx_hash FROM payment_txs ORDER BY id")
 
+    async def tx_hashes_for_users(self) -> list[object]:
+        query = "SELECT tx_hash FROM payment_txs JOIN payments ON payments.id = payment_id WHERE kind <> 'sweep' ORDER BY payment_txs.id"
+
+        return await self.column(query)
+
     async def column(self, query: str) -> list[object]:
         return await first_column(self.database_url, query)
 
