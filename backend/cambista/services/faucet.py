@@ -23,8 +23,6 @@ if TYPE_CHECKING:
     from datetime import datetime
     from decimal import Decimal
 
-    from asyncpg.pool import PoolConnectionProxy
-
     from cambista.bot_check.base import BotCheck
     from cambista.config import Config
     from cambista.db.database import Database
@@ -81,7 +79,8 @@ class Faucet:
             if await has_claim(connection, claim.ip, wallet_address):
                 raise FaucetLimitError
 
-            await self._keep_within_daily_total(connection, asset)
+            if not fits_daily_total(await count_claims(connection, asset.code), self.config.faucet):
+                raise FaucetEmptyError
 
         payment_id, amount = await self._save(asset, claim, await self.wallets.ask(asset.code))
 
@@ -96,14 +95,13 @@ class Faucet:
 
         return faucet_amount(self.config.faucet.usd, prices_usd[asset.code], digits=digits, decimals=asset.decimals)
 
-    async def _keep_within_daily_total(self, connection: PoolConnectionProxy, asset: Asset) -> None:
-        if not fits_daily_total(await count_claims(connection, asset.code), self.config.faucet):
-            raise FaucetEmptyError
-
     async def _save(self, asset: Asset, claim: Claim, wallet: Wallet) -> tuple[int, Decimal]:
         async with self.database.connection() as connection, connection.transaction():
             await lock_chain_state(connection, asset.code)
-            await self._keep_within_daily_total(connection, asset)
+
+            if not fits_daily_total(await count_claims(connection, asset.code), self.config.faucet):
+                raise FaucetEmptyError
+
             now = self.clock()
             amount = self._amount(asset, await read_prices(connection))
             commitments = await read_commitments(connection, asset.code, day_start(now), wallet)

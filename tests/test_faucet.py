@@ -440,8 +440,7 @@ async def test_all_claims_together_get_100_usd_of_a_coin_a_day(stage: Stage) -> 
     eth = InterferingNetwork(stage.networks["ETH"])
 
     async with faucet(stage, ETH=eth) as claims:
-        assert await claims.status_of("SOL", PAYOUT_SOL, THIRD_IP) == 201
-        assert await claim_in_turn(claims, 10) == [201] * 10
+        assert [await claims.status_of("SOL", PAYOUT_SOL, THIRD_IP), *await claim_in_turn(claims, 10)] == [201] * 11
 
         async with session(stage.database_url) as owner:
             await owner.execute("UPDATE payments SET status = 'failed' WHERE kind = 'faucet'")
@@ -472,13 +471,13 @@ async def test_two_claims_at_once_for_the_last_place_of_the_day_give_coins_once(
     async with faucet(stage) as first, faucet(stage) as other, session(stage.database_url) as owner:
         await claim_in_turn(first, 9)
         await hold_inserts(owner, "faucet_claims")
-        held = asyncio.create_task(first.told())
+        held = asyncio.create_task(first.claim())
         await until_waiting_in_the_database(owner, 1, held)
-        late = asyncio.create_task((other if copies == 2 else first).told(address=THIRD_ETH, ip=OTHER_IP))
+        late = asyncio.create_task((other if copies == 2 else first).claim(address=THIRD_ETH, ip=OTHER_IP))
         await until_waiting_in_the_database(owner, 2, late)
         await release_inserts(owner)
 
-        assert [status for status, _ in await asyncio.gather(held, late)] == [201, 503]
+        assert [answer.status_code for answer in await asyncio.gather(held, late)] == [201, 503]
 
     assert (len(await stage.column(CLAIMS)), len(await stage.column(STATUSES))) == (10, 10)
 
