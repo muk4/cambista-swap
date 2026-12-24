@@ -111,6 +111,26 @@ async def test_after_the_failure_nothing_is_sent_for_any_deposit(stage: Stage, c
     assert (await stage.column(PAYMENTS), stage.refunded(swap)) == ([], [])
 
 
+async def test_a_deposit_found_by_a_read_that_was_under_way_when_the_swap_failed_is_noted_and_never_sent_back(
+    stage: Stage, copy: Copy, swap: dict[str, str], network: InterferingNetwork
+) -> None:
+    async with stage.copy(RARELY_ASKED) as other:
+        await lost(stage, copy, swap)
+        stage.clock.advance(DAY)
+
+        async def fail_in_the_other_copy() -> None:
+            network.before.clear()
+            await other.find_deposits()
+            assert await stage.status(swap) == "failed"
+            stage.deposit(swap, "0.3")
+
+        network.before["find_deposits"] = fail_in_the_other_copy
+        await stage.finish(copy)
+
+    assert await stage.log(swap) == [*FIRST, FAILED, "deposit_detected 0.3 ETH no"]
+    assert (await stage.status(swap), await stage.column(PAYMENTS), stage.refunded(swap)) == ("failed", [], [])
+
+
 async def test_the_24_hours_are_counted_again_for_a_deposit_that_takes_the_place_of_a_lost_one(
     stage: Stage, copy: Copy, swap: dict[str, str]
 ) -> None:

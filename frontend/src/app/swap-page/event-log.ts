@@ -18,7 +18,7 @@ function describeError({ of = "", reason = "", hours = "" }: SwapEvent["data"], 
 }
 
 function describe(event: SwapEvent, log: Dictionary["eventLog"]): string | null {
-  const { amount = "", asset = "", count = "", required = "", of = "" } = event.data;
+  const { amount = "", asset = "", count = "", required = "", of = "", returned = "" } = event.data;
   const progress = `${count}/${required}`;
 
   switch (event.type) {
@@ -27,7 +27,7 @@ function describe(event: SwapEvent, log: Dictionary["eventLog"]): string | null 
     case "waiting_for_deposit":
       return log.waitingForDeposit(asset);
     case "deposit_detected":
-      return log.depositDetected(`${amount} ${asset}`);
+      return returned === "no" ? log.depositNotReturned(`${amount} ${asset}`) : log.depositDetected(`${amount} ${asset}`);
     case "confirmations":
       return log.confirmations[of as keyof typeof log.confirmations]?.(progress) ?? null;
     case "deposit_confirmed":

@@ -98,7 +98,12 @@ def expire(swap: Swap, watch_until: datetime) -> Step:
 
 
 def detect_further_deposit(swap: Swap, received: Decimal) -> Step:
-    return Step(swap, (_deposit_detected(swap, received),))
+    detected = _deposit_detected(swap, received)
+
+    if swap.status is SwapStatus.FAILED:
+        detected = replace(detected, data={**detected.data, "returned": "no"})
+
+    return Step(swap, (detected,))
 
 
 def confirm_further_refund(offer: Offer, swap: Swap) -> Step:
