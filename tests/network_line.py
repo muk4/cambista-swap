@@ -11,7 +11,7 @@ from cambista.chains.base import RejectedError
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Collection, Mapping
 
-    from cambista.chains.base import ChainAdapter, Cursor, Deposit, SignedTx, Transfer, TxState
+    from cambista.chains.base import ChainAdapter, Cursor, Deposit, Reading, SignedTx, Transfer, TxState
 
 HOST = "127.0.0.1"
 
@@ -53,7 +53,7 @@ class DistantNetwork(InterferingNetwork):
         self._port = port
 
     @override
-    async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> tuple[list[Deposit], Cursor]:
+    async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> Reading:
         return pickle.loads(await self._ask("find_deposits", list(addresses), cursor))  # noqa: S301 - written by network_line
 
     @override

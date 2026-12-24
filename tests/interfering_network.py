@@ -6,9 +6,12 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Collection
     from decimal import Decimal
 
-    from cambista.chains.base import ChainAdapter, Cursor, Deposit, SignedTx, Transfer, TxState
+    from cambista.chains.base import ChainAdapter, Cursor, Deposit, Reading, SignedTx, Transfer, TxState
 
 type Interference = Callable[[], Awaitable[None]]
+
+NETWORK_CALLS = ("find_deposits", "deposit_state", "sign", "broadcast", "tx_state")
+CRASH_POINTS = [(moment, call) for moment in ("before", "after") for call in NETWORK_CALLS]
 
 
 class Crash(BaseException):
@@ -33,6 +36,15 @@ def meeting(copies: int) -> Interference:
 async def provider_down() -> None:
     message = "the provider is down"
     raise ConnectionError(message)
+
+
+def two_meeting_networks(network: ChainAdapter) -> list[InterferingNetwork]:
+    networks = [InterferingNetwork(network) for _ in range(2)]
+
+    for call in NETWORK_CALLS:
+        networks[0].after[call] = networks[1].after[call] = meeting(2)
+
+    return networks
 
 
 class InterferingNetwork:
@@ -60,7 +72,7 @@ class InterferingNetwork:
 
         return balance if self.outdated_balance is None else self.outdated_balance
 
-    async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> tuple[list[Deposit], Cursor]:
+    async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> Reading:
         return await self._around("find_deposits", lambda: self._network.find_deposits(addresses, cursor))
 
     async def deposit_state(self, deposit: Deposit) -> TxState:

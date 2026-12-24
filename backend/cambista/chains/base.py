@@ -31,6 +31,13 @@ class Deposit:
 
 
 @dataclass(frozen=True)
+class Reading:
+    deposits: list[Deposit]
+    cursor: Cursor
+    is_complete: bool
+
+
+@dataclass(frozen=True)
 class Transfer:
     from_index: int | None
     to_address: str
@@ -68,7 +75,7 @@ class ChainAdapter(Protocol):
 
     async def balance(self, address: str) -> Decimal: ...
 
-    async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> tuple[list[Deposit], Cursor]: ...
+    async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> Reading: ...
 
     async def deposit_state(self, deposit: Deposit) -> TxState: ...
 

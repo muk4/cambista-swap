@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 import asyncpg
 import pytest
+from interfering_network import CRASH_POINTS, InterferingNetwork, crash
 from stage import Stage, staged
 from tcp_switch import TcpSwitch
 
@@ -132,6 +133,15 @@ async def database_url(new_database: Callable[[], Awaitable[str]]) -> str:
 async def stage(database_url: str) -> AsyncIterator[Stage]:
     async with staged(database_url) as ready:
         yield ready
+
+
+@pytest.fixture(params=CRASH_POINTS, ids="-".join)
+async def crashing_network(stage: Stage, request: pytest.FixtureRequest) -> InterferingNetwork:
+    moment, call = request.param
+    network = InterferingNetwork(stage.networks["ETH"])
+    getattr(network, moment)[call] = crash
+
+    return network
 
 
 @pytest.fixture

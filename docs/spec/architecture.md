@@ -68,7 +68,7 @@ class ChainAdapter(Protocol):
     def payout_address(self) -> str: ...               # payout wallet
     async def balance(self, address: str) -> Decimal: ...
 
-    async def find_deposits(self, addresses, cursor) -> tuple[list[Deposit], Cursor]: ...
+    async def find_deposits(self, addresses, cursor) -> Reading: ...
     async def deposit_state(self, deposit: Deposit) -> TxState: ...
 
     async def sign(self, transfer: Transfer) -> SignedTx: ...
@@ -76,6 +76,7 @@ class ChainAdapter(Protocol):
     async def tx_state(self, tx: SignedTx) -> TxState: ...
 
 Deposit(address, tx_hash, amount)
+Reading(deposits, cursor, is_complete)
 Transfer(from_index, to_address, amount, deposit)      # from_index None = payout wallet
 SignedTx(tx_hash, raw_tx, chain_data, amount)
 TxState(kind, confirmations)
@@ -90,6 +91,7 @@ TxState(kind, confirmations)
 
 - `balance` counts only transactions with all the required confirmations, so it changes at the same moment as `tx_state` becomes `confirmed`. The shared adapter tests check this.
 - `find_deposits` returns only transfers executed without an error, because a failed transfer is also in a block.
+- A read may stop before the newest block. `deposits` holds every deposit up to `cursor`, both are always saved, and the next read goes on from there. `is_complete` is true only when the read reached the newest block the network had when the read started. Only then does `read_through` move, do overdue swaps close and can a watch end. A read that leaves a gap raises instead.
 - `sign` asks the network whether the transfer will go through, and calculates the fee itself. For a refund and for collecting funds it subtracts the fee from the amount, for a payout it does not. It sets the fee 2-3 times higher than the market fee.
 - `broadcast` only sends. Only `tx_state` tells whether a transaction went through. When the network already has the transaction, waiting or in a block, `broadcast` returns normally, and the shared adapter tests check this. An answer that can also mean that it already went through, such as "already known", "nonce too low" or "already processed", is not a refusal either. The adapter counts confirmations in its own way: ETH and BTC in blocks, Solana gives 0, and 1 once the level is `finalized`. The rest of the system and the frontend see only x of N.
 - Errors: `ProviderDown` (the provider does not respond), `Rejected` (only a real refusal: no funds, or the network does not accept the transaction), `AmountBelowFee`.
@@ -109,7 +111,7 @@ TxState(kind, confirmations)
 | `payment_txs` | every signed transaction | `payment_id`, `tx_hash`, `raw_tx`, `chain_data`, `amount`, `state`, `answered_at`, `refusals` |
 | `events` | console entries | `id` (increasing), `swap_id`, `type`, `data`, `created_at` |
 | `faucet_claims` | who took coins and when | `ip`, `address`, `asset`, `payment_id`, `created_at` |
-| `chain_state` | state of each network | `asset`, `cursor`, `down_since` |
+| `chain_state` | state of each network | `asset`, `watch_cursor`, `read_through`, `down_since` |
 
 The database itself guarantees that at most one payout or refund comes out of one deposit, that a payment has at most one transaction, that a swap has at most one payout and one collection of funds, and that the pair `swap_id` and `tx_hash` in `deposits` does not repeat.
 
@@ -181,6 +183,8 @@ Rules that must not be broken:
 - **Before signing**, `sign` checks that the transfer will go through. When it will not, nothing is created, and the payment waits until `next_attempt_at`: 1, 10 and 60 minutes. Then `failed`.
 - **After signing** we send the same transaction on every loop pass until it is `confirmed`. `reverted`, `dead`, `Rejected` or an hour without confirmation (`confirm_deadline`) give `failed`. An "already known" kind of response is not `Rejected`: the network has the transaction, and `tx_state` tells the rest.
 - **After a `failed` payment** the system sends nothing for it (FR-29). Before a manual payout the owner checks in the explorer that the transaction did not go through.
+- **After `failed`** a swap sends nothing new, further deposits included. Where this meets FR-26, which returns every further deposit, FR-29 wins: the money stays on the deposit address. A further refund that was already signed and sent is followed to its end, like any sent transaction.
+- **Further refunds wait** while the swap is `refunding`, and go out once its own refund is confirmed. They never change the status, also when they fail: the swap records the error and the money stays on the address.
 - **Fund collection** takes the whole balance of the address of a `completed` swap, once `watch_until` has passed and no deposit is waiting for confirmation or refund. It skips addresses where a refund failed.
 
 How the system tells a failure from a delay:
@@ -194,7 +198,7 @@ How the system tells a failure from a delay:
 ### Deadlines and outages
 
 - We check deadlines only at the end of a read that reached the last block, and compare them with the time that read started. After a break we first catch up on deposits, and only then close swaps.
-- We save `cursor` together with the found deposits, in one database transaction.
+- We save `watch_cursor`, and `read_through`, the start of that read, together with the found deposits, in one database transaction. The older `cursor` is left to a copy from before the watching of finished swaps, so it cannot read past a deposit that the new copy has not seen.
 - `ProviderDown` records `down_since`. When the network comes back, `next_attempt_at` of that network is moved by the outage time. `confirm_deadline` moves on its own: the hour starts with the first answer about the transaction, and a break between two answers (`answered_at`) counts for at most a minute, also when the service itself was off. An outage does not block the application startup.
 
 ### Two copies at once

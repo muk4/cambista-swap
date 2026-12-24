@@ -4,7 +4,10 @@ from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
+import asyncpg
+import pytest
 from database_session import first_column, session
+from interfering_network import Crash
 from serving import PRICES
 from swapping import GOOD_TOKEN, PAYOUT_SOL, REFUND_ETH, Clock, create, swapping
 
@@ -15,9 +18,8 @@ from cambista.main import Outside, memory_networks, network_work
 from cambista.prices.memory import MemoryPrices
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 
-    import asyncpg
     from httpx import AsyncClient
 
     from cambista.chains.base import ChainAdapter
@@ -121,6 +123,52 @@ class Stage:
             yield
 
             await owner.execute("DROP FUNCTION crash CASCADE")
+
+    async def assert_a_read_crashes_on(self, copy: Copy, table: str) -> None:
+        async with self.crash_on_writing(table):
+            with pytest.raises(asyncpg.RaiseError):
+                await copy.find_deposits()
+
+    async def work_through_crashes(self, copy: Copy, table: str) -> None:
+        for loop in ("ETH deposit loop", "ETH deposit loop", "ETH payment loop", "ETH payment loop"):
+            async with self.crash_on_writing(table):
+                await asyncio.gather(copy.loops[loop](), return_exceptions=True)
+
+            await copy.loops[loop]()
+            self.networks["ETH"].mine(6)
+
+    async def crash_and_restart(self, network: ChainAdapter) -> list[object]:
+        async with self.copy(ETH=network) as crashing:
+            with pytest.raises(Crash):
+                await self.finish(crashing)
+
+        saved = await self.tx_hashes()
+
+        async with self.copy() as restarted:
+            await self.finish(restarted, passes=5)
+
+        return saved
+
+    async def work_in_two_copies(self, networks: Sequence[ChainAdapter]) -> None:
+        async with self.copy(ETH=networks[0]) as old, self.copy(ETH=networks[1]) as new:
+            for blocks in (0, 6, 0, 6):
+                self.networks["ETH"].mine(blocks)
+                await asyncio.gather(*(loop() for copy in (old, new) for loop in copy.loops.values()))
+
+            await asyncio.gather(old.work(), new.work())
+
+    async def note_deposit_as_an_older_copy(self, swap: Mapping[str, str], tx_hash: str, amount: str, *, is_main: bool) -> None:
+        async with session(self.database_url) as older_copy:
+            await older_copy.execute(
+                """
+                INSERT INTO deposits (swap_id, tx_hash, amount, is_main, state, confirmations, detected_at)
+                VALUES ($1, $2, $3, $4, 'pending', 0, now())
+                """,
+                swap["id"],
+                tx_hash,
+                Decimal(amount),
+                is_main,
+            )
 
     async def set_price(self, asset: str, usd: str) -> None:
         async with session(self.database_url) as owner:

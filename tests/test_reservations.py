@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.anyio
 
 MARGIN_SECONDS = Config(database_url="").settled_payout_margin_seconds
+DEADLINE_SECONDS = Config(database_url="").deposit_window_seconds
 IMPATIENT = Config(database_url="", shown_balance_wait_seconds=0.05)
 PATIENT = Config(database_url="", shown_balance_wait_seconds=3600)
 PATIENT_WITH_ONE_CONNECTION = replace(PATIENT, database_max_connections=1)
@@ -604,6 +605,62 @@ async def test_a_refund_of_a_late_deposit_needs_no_reservation(stage: Stage) -> 
         await owner.execute("UPDATE swaps SET status = 'refunding', reason = 'late_deposit'")
 
     assert await free_after_a_minute(stage) == "0.01855"
+
+
+async def test_a_swap_that_expires_by_itself_releases_its_reservation(stage: Stage) -> None:
+    fund(stage, "0.4")
+    swap = await stage.create()
+    reserved = await free_after_a_minute(stage)
+
+    async with stage.copy() as copy:
+        stage.clock.advance(DEADLINE_SECONDS)
+        await copy.find_deposits()
+
+    assert await stage.status(swap) == "expired"
+    assert (reserved, await free_after_a_minute(stage)) == ("0.008556", "0.01855")
+
+
+async def test_a_late_deposit_is_refunded_without_ever_reserving_its_payout_again(stage: Stage) -> None:
+    fund(stage, "0.4")
+    before = await payout_wallets(stage)
+    swap = await stage.create()
+    seen: list[tuple[object, object]] = []
+
+    async with stage.copy() as copy:
+        stage.clock.advance(DEADLINE_SECONDS)
+        await copy.find_deposits()
+        stage.deposit(swap)
+
+        for _ in range(16):
+            await copy.work()
+            seen.append((await stage.status(swap), await free_after_a_minute(stage)))
+            stage.networks["ETH"].mine()
+
+    assert dict(seen) == {"refunding": "0.01855", "refunded": "0.01855"}
+    assert len(set(seen)) == 2
+    assert await payout_wallets(stage) == before
+
+
+@pytest.mark.parametrize("daily_usd", [500, 20])
+@pytest.mark.parametrize("received", ["0.01", "0.5"])
+async def test_the_refund_of_a_further_deposit_is_no_payout(stage: Stage, received: str, daily_usd: int) -> None:
+    fund(stage, "0.4")
+    swap = await stage.create()
+    stage.deposit(swap, received)
+
+    async with stage.copy() as copy, server(stage, with_limits(daily_payout_usd=Decimal(daily_usd))) as client:
+        await stage.finish(copy)
+        stage.clock.advance(MARGIN_SECONDS + 60)
+        before = (await payout_wallets(stage), (await quoted(stage, client))["maximum"])
+        stage.deposit(swap, "0.3")
+
+        for _ in range(16):
+            await copy.work()
+            stage.clock.advance(60)
+            assert (await payout_wallets(stage), (await quoted(stage, client))["maximum"]) == before
+            stage.networks["ETH"].mine()
+
+    assert "0.2999" in stage.refunded(swap)
 
 
 async def pay_out_unseen(stage: Stage, balance: str, changes: dict[str, str], lagging: InterferingNetwork) -> None:
