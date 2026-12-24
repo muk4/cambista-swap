@@ -1,14 +1,14 @@
 import asyncio
 from typing import TYPE_CHECKING
 
-from cambista.chains.base import AmountBelowFeeError, OwnAddresses, ProviderUnavailableError, RejectedError, TxKind, TxState
+from cambista.chains.base import AmountBelowFeeError, OwnAddresses, RejectedError, TryLaterError, TxKind, TxState
 from cambista.chains.eth.blocks import EthereumBlocks
 from cambista.chains.eth.deposit_reader import SUCCESS, DepositReader
 from cambista.chains.eth.nonce import NonceHistory
 from cambista.chains.eth.provider import ProviderRefusalError, quantity
 from cambista.chains.eth.refusals import ALREADY_KNOWN, NONCE_USED, says
 from cambista.chains.eth.saved_data import read_sender_and_nonce
-from cambista.chains.eth.signer import EthereumSigner, Fee, Payment
+from cambista.chains.eth.signer import EthereumSigner, Fee, Payment, Trial
 from cambista.chains.eth.wei import from_wei, to_wei
 
 if TYPE_CHECKING:
@@ -37,6 +37,7 @@ class EthereumNetwork(OwnAddresses["EthereumKeys"]):
         self._deposits = DepositReader(provider, self._blocks, config)
         self._nonces = NonceHistory(provider, self._blocks)
         self._signer = EthereumSigner(provider, config)
+        self._last_confirmed_block = 0
 
     async def check_testnet(self) -> None:
         await self._provider.in_time(self._provider.check_chain(self._config.chain_id))
@@ -95,6 +96,8 @@ class EthereumNetwork(OwnAddresses["EthereumKeys"]):
         if not await self._blocks.are_built_on(block, receipt["blockHash"]):
             return TxState(TxKind.PENDING, required - 1)
 
+        self._last_confirmed_block = max(self._last_confirmed_block, block)
+
         return TxState(TxKind.CONFIRMED if receipt["status"] == SUCCESS else TxKind.REVERTED, confirmations)
 
     async def _sign(self, transfer: Transfer) -> SignedTx:
@@ -102,6 +105,11 @@ class EthereumNetwork(OwnAddresses["EthereumKeys"]):
         account = self._payout_keys.account(0) if transfer.from_index is None else self._deposit_keys.account(transfer.from_index)
         value = to_wei(transfer.amount)
         block = await self._blocks.head()
+
+        if block < self._last_confirmed_block:
+            message = f"The provider is behind: it is at block {block}, before block {self._last_confirmed_block}"
+            raise TryLaterError(message)
+
         nonce, waiting_nonce, balance, gas_price = await asyncio.gather(
             self._provider.number("eth_getTransactionCount", account.address, hex(block)),
             self._provider.number("eth_getTransactionCount", account.address, "pending"),
@@ -111,13 +119,14 @@ class EthereumNetwork(OwnAddresses["EthereumKeys"]):
 
         if used_nonce is not None and nonce <= used_nonce:
             message = f"The provider is behind: it still gives nonce {nonce} of {account.address}, which was used"
-            raise ProviderUnavailableError(message)
+            raise TryLaterError(message)
 
         if balance < value:
             message = f"{account.address} holds {from_wei(balance)} ETH, less than {transfer.amount}"
             raise RejectedError(message)
 
-        fee = Fee(await self._signer.gas(account.address, transfer.to_address, value, self.payout_address()), gas_price)
+        trial = Trial(account.address, transfer.to_address, value, block)
+        fee = Fee(await self._signer.gas(trial, self.payout_address()), gas_price)
 
         if transfer.from_index is not None:
             value -= fee.wei

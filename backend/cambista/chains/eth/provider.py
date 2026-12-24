@@ -4,12 +4,12 @@ import re
 from typing import TYPE_CHECKING, Any, TypeGuard
 from urllib.parse import urlsplit
 
-from aiohttp import ClientError, ClientResponseError, ClientTimeout
+from aiohttp import ClientConnectionError, ClientError, ClientResponseError, ClientTimeout
 from web3 import AsyncHTTPProvider
 from web3.exceptions import Web3Exception
 from web3.types import RPCEndpoint
 
-from cambista.chains.base import ProviderUnavailableError, WrongNetworkError, answer_within
+from cambista.chains.base import ProviderUnavailableError, TryLaterError, WrongNetworkError, answer_within, failed_with_answer, failed_with_status
 from cambista.chains.eth.refusals import is_refusal
 
 if TYPE_CHECKING:
@@ -79,12 +79,13 @@ class EthereumProvider:
 
         error = answer.get("error")
         reason = self._without_secret(error)
+        code, said = (error.get("code"), str(error.get("message"))) if is_record(error) else (None, "")
 
-        if is_record(error) and is_refusal(error.get("code"), str(error.get("message"))):
+        if is_refusal(code, said):
             raise ProviderRefusalError(method, reason)
 
         message = f"{method} was not answered: {reason}"
-        raise ProviderUnavailableError(message)
+        raise failed_with_answer(message, code, said)
 
     async def number(self, method: str, *question: object) -> int:
         return quantity(await self._read(method, question))
@@ -141,7 +142,9 @@ class EthereumProvider:
         try:
             answer: object = await self._http.make_request(RPCEndpoint(method), list(question))
         except ClientResponseError as error:
-            return ProviderUnavailableError(f"{method} failed with status {error.status}")
+            return failed_with_status(method, error.status)
+        except ClientConnectionError as error:
+            return TryLaterError(f"{method} lost its connection: {type(error).__name__}")
         except (ClientError, OSError, ValueError, Web3Exception) as error:
             return ProviderUnavailableError(f"{method} failed: {type(error).__name__}")
 

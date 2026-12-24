@@ -6,8 +6,10 @@ from typing import TYPE_CHECKING, override
 import pytest
 from database_session import session
 from deposit_steps import CONFIRMING, PAYING_OUT, SECOND_REFUND_QUEUED, advance_to, finished, swap_at
-from failing_payments import force
+from failing_payments import OTHER_ETH, TO_OTHER_ETH, force
 from interfering_network import InterferingNetwork, provider_down, two_meeting_networks
+from paid_from import unpaid
+from swapping import REFUND_ETH, SOL_TO_ETH
 from vanishing_deposits import DAY, GONE, PAYMENTS, detected, lost, vanished, wait_until_gone
 
 from cambista.chains.base import TxKind
@@ -16,7 +18,7 @@ from cambista.config import DEPOSIT_LIMITS, OFFER, Config
 if TYPE_CHECKING:
     from stage import Copy, Stage
 
-    from cambista.chains.base import ChainAdapter, Cursor, Deposit, Reading, TxState, WatchedAddresses
+    from cambista.chains.base import ChainAdapter, Cursor, Deposit, Reading, SignedTx, Transfer, TxState, WatchedAddresses
 
 pytestmark = pytest.mark.anyio
 
@@ -49,6 +51,24 @@ class NotedAddresses(InterferingNetwork):
         return await super().deposit_state(deposit)
 
 
+class ThrottledNetwork(InterferingNetwork):
+    def __init__(self, network: ChainAdapter) -> None:
+        super().__init__(network)
+        self.before["check_testnet"] = provider_down
+        self.signings_left = 0
+        self.signed: list[Transfer] = []
+
+    @override
+    async def sign(self, transfer: Transfer) -> SignedTx:
+        if self.signings_left == 0:
+            await provider_down()
+
+        self.signings_left -= 1
+        self.signed.append(transfer)
+
+        return await super().sign(transfer)
+
+
 @pytest.fixture
 def eth(stage: Stage) -> NotedAddresses:
     return NotedAddresses(stage.networks["ETH"])
@@ -65,6 +85,17 @@ async def note_a_flood_as_an_older_copy(stage: Stage, swap: dict[str, str], depo
         await stage.note_deposit_as_an_older_copy(swap, tx_hash, amount, is_main=False)
 
     return tx_hashes
+
+
+async def queue_the_refunds_as_an_older_copy(stage: Stage) -> None:
+    async with session(stage.database_url) as older_copy:
+        await older_copy.execute(
+            """
+            INSERT INTO payments (kind, swap_id, deposit_id, asset, to_address, amount, status)
+            SELECT 'refund', swaps.id, deposits.id, 'ETH', refund_address, amount, 'queued'
+            FROM deposits JOIN swaps ON swaps.id = swap_id WHERE NOT is_main
+            """
+        )
 
 
 async def make_main_as_an_older_copy(stage: Stage, tx_hash: str) -> None:
@@ -273,23 +304,79 @@ async def test_a_flood_that_an_older_copy_noted_is_neither_asked_about_nor_retur
     await assert_paid_out_and_ten_returned(stage, swap)
 
 
+async def test_a_flood_saved_by_an_older_copy_that_also_moved_the_cursor_still_reaches_the_limit(
+    stage: Stage, copy: Copy, eth: NotedAddresses
+) -> None:
+    swap = await finished(stage, copy)
+    await note_a_flood_as_an_older_copy(stage, swap, 50)
+    read = await stage.networks["ETH"].find_deposits(unpaid(swap["deposit_address"]), None)
+
+    async with session(stage.database_url) as older_copy:
+        await older_copy.execute("UPDATE chain_state SET watch_cursor = $1 WHERE asset = 'ETH'", read.cursor)
+
+    await copy.find_deposits()
+    assert (await limit_lines(stage, swap), (await stage.read(swap))["leaves_further_deposits"]) == (1, True)
+
+    await stage.finish(copy, passes=RETURNED + 5)
+
+    assert eth.addresses == []
+    await assert_paid_out_and_ten_returned(stage, swap)
+
+
+async def test_a_throttled_network_sends_payouts_and_first_refunds_before_the_refunds_of_a_flood(stage: Stage) -> None:
+    network = ThrottledNetwork(stage.networks["ETH"])
+
+    async with stage.copy(ETH=network) as copy:
+        flooded = await finished(stage, copy)
+        flood(stage, flooded, RETURNED, "0.3")
+        stage.networks["ETH"].mine(6)
+        await copy.find_deposits()
+        assert await stage.column(PAYMENTS) == ["payout confirmed"] + ["refund queued"] * RETURNED
+
+        await stage.queue_payout(copy, **SOL_TO_ETH)
+        await stage.queue_refund(copy)
+        await stage.queue_payout(copy, **TO_OTHER_ETH)
+
+        for _ in range(4):
+            network.signings_left = 1
+            await copy.pay_out("ETH")
+            stage.networks["ETH"].mine(6)
+
+        sent = [(transfer.from_index is None, transfer.to_address, str(transfer.amount.normalize())) for transfer in network.signed]
+        assert sent == [(True, REFUND_ETH, "0.00485"), (False, REFUND_ETH, "0.5"), (True, OTHER_ETH, "0.00485"), (False, REFUND_ETH, "0.3")]
+
+        network.signings_left = RETURNED
+        await stage.finish(copy, passes=RETURNED + 5)
+
+    assert stage.refunded(flooded).count("0.2999") == RETURNED
+
+
 async def test_a_refund_over_the_limit_that_an_older_copy_queued_is_never_signed(stage: Stage, copy: Copy) -> None:
     swap = await finished(stage, copy)
     stage.networks["ETH"].mine(6)
     await note_a_flood_as_an_older_copy(stage, swap, 50)
 
-    async with session(stage.database_url) as older_copy:
-        await older_copy.execute(
-            """
-            INSERT INTO payments (kind, swap_id, deposit_id, asset, to_address, amount, status)
-            SELECT 'refund', swaps.id, deposits.id, 'ETH', refund_address, amount, 'queued'
-            FROM deposits JOIN swaps ON swaps.id = swap_id WHERE NOT is_main
-            """
-        )
+    await queue_the_refunds_as_an_older_copy(stage)
 
     await stage.finish(copy, passes=RETURNED + 5)
 
     await assert_paid_out_and_ten_returned(stage, swap)
+
+
+@pytest.mark.parametrize("are_refunds_queued", [False, True], ids=["only noted", "with queued refunds"])
+async def test_a_flood_that_an_older_copy_left_behind_takes_no_places_of_another_swap(stage: Stage, copy: Copy, *, are_refunds_queued: bool) -> None:
+    flooded = await finished(stage, copy)
+    stage.networks["ETH"].mine(6)
+    await note_a_flood_as_an_older_copy(stage, flooded, 50)
+
+    if are_refunds_queued:
+        await queue_the_refunds_as_an_older_copy(stage)
+
+    other = await finished(stage, copy)
+    stage.deposit(other, "0.4")
+    await stage.finish(copy, passes=RETURNED + 5)
+
+    assert sorted(stage.refunded(other)) == ["0.2999"] * RETURNED + ["0.3999"]
 
 
 async def test_a_main_deposit_that_an_older_copy_chose_from_a_flood_is_still_paid_out(stage: Stage, copy: Copy, swap: dict[str, str]) -> None:

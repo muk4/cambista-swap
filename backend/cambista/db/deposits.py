@@ -23,10 +23,10 @@ HAS_NO_PAYMENT = "NOT EXISTS (SELECT FROM payments WHERE payments.deposit_id = d
 HAS_AN_UNCONFIRMED_MAIN_DEPOSIT = "EXISTS (SELECT FROM deposits AS main WHERE main.swap_id = swaps.id AND main.is_main AND main.state <> $3)"
 
 
-def is_returned(limit: str) -> str:
-    earlier = "SELECT FROM deposits AS earlier WHERE earlier.swap_id = deposits.swap_id AND earlier.id < deposits.id"
+def returned_deposits(swap_ids: str, further: str) -> str:
+    in_order = f"SELECT id, row_number() OVER (PARTITION BY swap_id ORDER BY id) AS place FROM deposits WHERE swap_id IN ({swap_ids})"  # noqa: S608 - fixed parts of the query
 
-    return f"(deposits.is_main OR NOT EXISTS ({earlier} OFFSET {limit}))"
+    return f"SELECT id FROM ({in_order}) AS saved WHERE place <= {further} + 1"  # noqa: S608 - fixed parts of the query
 
 
 @dataclass(frozen=True)
@@ -56,7 +56,11 @@ async def read_main_deposit(connection: PoolConnectionProxy, swap_id: UUID) -> S
 
 
 async def read_unpaid_deposits(connection: PoolConnectionProxy, swap_id: UUID, limit: int) -> list[SavedDeposit]:
-    query = f"{DEPOSITS} WHERE swaps.id = $1 AND {HAS_NO_PAYMENT} AND {is_returned('$2')} ORDER BY deposits.id"
+    query = f"""
+        {DEPOSITS}
+        WHERE swaps.id = $1 AND {HAS_NO_PAYMENT} AND (deposits.is_main OR deposits.id IN ({returned_deposits("$1", "$2")}))
+        ORDER BY deposits.id
+    """
     records = await connection.fetch(query, swap_id, limit)
 
     return [_saved_deposit(record) for record in records]
@@ -66,16 +70,18 @@ async def read_deposits_to_confirm(
     connection: PoolConnectionProxy, asset: str, at: datetime, lost_before: datetime, limit: int
 ) -> list[SavedDeposit]:
     query = f"""
-        {DEPOSITS}
-        WHERE swaps.deposit_asset = $1 AND {HAS_NO_PAYMENT} AND {is_returned("$8")} AND (
-            (swaps.status = ANY($2) AND {HAS_AN_UNCONFIRMED_MAIN_DEPOSIT})
-            OR (NOT deposits.is_main AND swaps.status = ANY($4) AND (
-                deposits.confirm_deadline IS NULL OR deposits.confirm_deadline > $5 OR deposits.answered_at <= $6
-                OR (deposits.confirmations > 0 AND deposits.state = ANY($7))
-            ))
+        WITH unpaid AS (
+            {DEPOSITS}
+            WHERE swaps.deposit_asset = $1 AND {HAS_NO_PAYMENT} AND (
+                (swaps.status = ANY($2) AND {HAS_AN_UNCONFIRMED_MAIN_DEPOSIT})
+                OR (NOT deposits.is_main AND swaps.status = ANY($4) AND (
+                    deposits.confirm_deadline IS NULL OR deposits.confirm_deadline > $5 OR deposits.answered_at <= $6
+                    OR (deposits.confirmations > 0 AND deposits.state = ANY($7))
+                ))
+            )
         )
-        ORDER BY deposits.id
-    """
+        SELECT * FROM unpaid WHERE is_main OR id IN ({returned_deposits("SELECT swap_id FROM unpaid", "$8")}) ORDER BY id
+    """  # noqa: S608 - fixed parts of the query
     records = await connection.fetch(
         query,
         asset,

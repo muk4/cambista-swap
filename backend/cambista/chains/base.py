@@ -12,6 +12,19 @@ if TYPE_CHECKING:
 
 type Cursor = str
 
+TOO_MANY_REQUESTS = 429
+LIMIT_EXCEEDED_OR_NODE_BEHIND = -32005
+FIRST_SERVER_ERROR = 500
+TRY_LATER_CODES = (TOO_MANY_REQUESTS, LIMIT_EXCEEDED_OR_NODE_BEHIND)
+TRY_LATER_PHRASES = (
+    "unable to complete request at this time",
+    "client should retry",
+    "please try again",
+    "header not found",
+    "block not found",
+    "unknown block",
+)
+
 
 class TxKind(StrEnum):
     UNKNOWN = "unknown"
@@ -61,6 +74,10 @@ class ProviderUnavailableError(Exception):
     pass
 
 
+class TryLaterError(ProviderUnavailableError):
+    pass
+
+
 class WrongNetworkError(Exception):
     pass
 
@@ -76,6 +93,18 @@ class AmountBelowFeeError(Exception):
 class OtherNetworkDataError(Exception):
     def __init__(self, network: str) -> None:
         super().__init__(f"The database has data saved by the in-memory {network} network, so use an empty database")
+
+
+def failed_with_status(method: str, status: int) -> ProviderUnavailableError:
+    kind = TryLaterError if status == TOO_MANY_REQUESTS or status >= FIRST_SERVER_ERROR else ProviderUnavailableError
+
+    return kind(f"{method} failed with status {status}")
+
+
+def failed_with_answer(message: str, code: object, said: str) -> ProviderUnavailableError:
+    means_later = code in TRY_LATER_CODES or any(phrase in said.lower() for phrase in TRY_LATER_PHRASES)
+
+    return TryLaterError(message) if means_later else ProviderUnavailableError(message)
 
 
 async def answer_within[Answer](seconds: float, call: Awaitable[Answer]) -> Answer:

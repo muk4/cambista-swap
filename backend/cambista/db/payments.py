@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 import asyncpg
 
 from cambista.chains.base import SignedTx, TxKind
-from cambista.db.deposits import is_returned
+from cambista.db.deposits import returned_deposits
 from cambista.domain.confirm_window import ConfirmWindow
 from cambista.domain.payment import Payment, PaymentKind, PaymentStatus
 from cambista.domain.swap import SwapStatus
@@ -146,10 +146,12 @@ async def read_ledger(connection: PoolConnectionProxy, asset: str, now: datetime
     )
     ready = await connection.fetch(
         f"""
-        SELECT {COLUMNS}, swaps.status AS swap_status FROM {PAYMENTS}
-        WHERE payments.asset = $1 AND (payments.status = $2 OR (payments.status = $3 AND payments.next_attempt_at <= $4))
-            AND {is_returned("$5")}
-        ORDER BY payments.id
+        WITH ready AS (
+            SELECT {COLUMNS}, payments.deposit_id, swaps.status AS swap_status FROM {PAYMENTS}
+            WHERE payments.asset = $1 AND (payments.status = $2 OR (payments.status = $3 AND payments.next_attempt_at <= $4))
+        )
+        SELECT * FROM ready WHERE is_main OR deposit_id IN ({returned_deposits("SELECT swap_id FROM ready", "$5")})
+        ORDER BY is_main DESC, id
         """,  # noqa: S608 - fixed parts of the query
         asset,
         PaymentStatus.QUEUED,

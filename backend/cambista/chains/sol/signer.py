@@ -12,11 +12,11 @@ from solders.pubkey import Pubkey
 from solders.system_program import TransferParams, transfer
 from solders.transaction import Transaction
 
-from cambista.chains.base import ProviderUnavailableError, RejectedError, SignedTx, answer_within
+from cambista.chains.base import ProviderUnavailableError, RejectedError, SignedTx, TryLaterError, answer_within
 from cambista.chains.sol.answers import BLOCKHASH, MESSAGE_FEE, RECENT_FEES, SIMULATION
 from cambista.chains.sol.lamports import from_lamports
-from cambista.chains.sol.provider import FINALIZED, NodeBehindError
-from cambista.chains.sol.refusal import is_refusal
+from cambista.chains.sol.provider import FINALIZED
+from cambista.chains.sol.refusal import is_refusal, is_temporary
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -27,8 +27,7 @@ if TYPE_CHECKING:
     from cambista.config import SolanaConfig
 
 MICRO_LAMPORTS = 1_000_000
-UNKNOWN_BLOCKHASH = "BlockhashNotFound"
-CLEAR_TROUBLE = (RejectedError, NodeBehindError)
+CLEAR_TROUBLE = (RejectedError, TryLaterError)
 
 
 @dataclass(frozen=True)
@@ -107,7 +106,7 @@ class SolanaSigner:
         return SignedTx(signature, bytes(signed), chain_data, from_lamports(payment.lamports))
 
     def _blamed_on_the_receiver(self, payment: Payment, trouble: ProviderUnavailableError) -> ProviderUnavailableError | RejectedError:
-        if isinstance(trouble, NodeBehindError):
+        if isinstance(trouble, TryLaterError):
             return trouble
 
         return RejectedError(f"Only a transfer to {payment.to_address} cannot be checked: {trouble}")
@@ -124,7 +123,7 @@ class SolanaSigner:
         if is_refusal(problem):
             return RejectedError(f"A transfer of {from_lamports(payment.lamports)} SOL to {payment.to_address} would fail: {problem}")
 
-        kind = NodeBehindError if problem == UNKNOWN_BLOCKHASH else ProviderUnavailableError
+        kind = TryLaterError if is_temporary(problem) else ProviderUnavailableError
 
         return kind(f"The provider could not simulate the transfer: {problem}")
 
