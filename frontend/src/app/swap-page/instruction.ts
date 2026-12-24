@@ -1,7 +1,5 @@
 import { Component, computed, inject, input } from "@angular/core";
 import { shortenAddress } from "../address";
-import { shortenAmount } from "../amount";
-import { config } from "../config";
 import type { Swap } from "../swaps";
 import { Texts } from "../texts/texts";
 
@@ -31,7 +29,7 @@ import { Texts } from "../texts/texts";
       @case ("refunded") {
         <div class="refunded">
           <h1>{{ page.refunded }}</h1>
-          <p>{{ wrongAmount() }} {{ page.refundSent(refundSent()) }}</p>
+          <p>{{ wrongAmount() }} {{ page.refundSent(swap().refund?.sent_amount + " " + swap().deposit_asset) }}</p>
         </div>
       }
       @case ("failed") {
@@ -59,10 +57,5 @@ export class Instruction {
     const swap = this.swap();
 
     return this.texts.current().swapPage.wrongAmount(swap.refund?.received_amount ?? "", `${swap.deposit_amount} ${swap.deposit_asset}`);
-  });
-  protected readonly refundSent = computed(() => {
-    const swap = this.swap();
-
-    return `${shortenAmount(swap.refund?.sent_amount ?? "", config.payoutShownDigits)} ${swap.deposit_asset}`;
   });
 }

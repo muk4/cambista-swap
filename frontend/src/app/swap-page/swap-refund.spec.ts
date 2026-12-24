@@ -46,8 +46,8 @@ describe("swap page of a deposit of a wrong amount", () => {
   });
 
   it.each([
-    ["en-US", "We refunded your deposit", "You sent 0.0100000000000001 instead of 0.002 ETH. Refund: 0.00989 ETH, after the network fee."],
-    ["pl-PL", "Zwróciliśmy wpłatę", "Wpłacono 0.0100000000000001 zamiast 0.002 ETH. Zwrot: 0.00989 ETH, po odjęciu opłaty sieciowej."],
+    ["en-US", "We refunded your deposit", "You sent 0.0100000000000001 instead of 0.002 ETH. Refund: 0.0098900000000001 ETH, after the network fee."],
+    ["pl-PL", "Zwróciliśmy wpłatę", "Wpłacono 0.0100000000000001 zamiast 0.002 ETH. Zwrot: 0.0098900000000001 ETH, po odjęciu opłaty sieciowej."],
   ])("says how much really went back (%s)", async (language, title, details) => {
     const swap = await openSwap(language);
 
