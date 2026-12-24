@@ -66,7 +66,7 @@ async def unpaid_deposits(connection: PoolConnectionProxy) -> int:
 
 
 async def payments_ready_to_send(connection: PoolConnectionProxy) -> int:
-    return len((await read_ledger(connection, "ETH", NOW, RETURNED)).ready)
+    return len((await read_ledger(connection, "ETH", NOW, DEPOSIT_LIMITS)).ready)
 
 
 @pytest.mark.parametrize(

@@ -34,6 +34,23 @@ svg {
   margin: 0;
 }
 
+:host(.inline) .row {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  column-gap: 1.5rem;
+}
+
+:host(.inline) button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--action);
+}
+
+:host(.inline) .outcome {
+  text-align: left;
+}
+
 :host(.reserved) .outcome {
   min-height: 1.25rem;
   margin-top: 0.5rem;

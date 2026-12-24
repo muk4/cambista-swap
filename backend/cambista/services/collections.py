@@ -1,34 +1,46 @@
 import logging
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from cambista.db.chain_state import lock_chain_state
 from cambista.db.collections import note_collection, read_next_collectable
 from cambista.db.payments import insert_collection
 from cambista.db.swaps import lock_swap
+from cambista.domain.collection import CollectionTries
 
 if TYPE_CHECKING:
+    from uuid import UUID
+
     from asyncpg.pool import PoolConnectionProxy
 
     from cambista.domain.collection import Collectable, CollectionLimits
+    from cambista.domain.deposit_limits import DepositLimits
     from cambista.services.network_context import NetworkContext
 
 logger = logging.getLogger(__name__)
 
 
 class Collections:
-    def __init__(self, context: NetworkContext, limits: CollectionLimits, further_deposits: int) -> None:
+    def __init__(self, context: NetworkContext, limits: CollectionLimits, deposit_limits: DepositLimits) -> None:
         self._context = context
         self._limits = limits
-        self._further_deposits = further_deposits
+        self._deposit_limits = deposit_limits
+        self._unanswered: list[UUID] = []
 
     async def run_once(self) -> None:
         async with self._context.database.connection() as connection:
             collectable = await self._next(connection)
 
         if collectable is None:
+            self._unanswered.clear()
             return
 
-        balance = await self._context.answer(self._context.network.balance(collectable.address))
+        try:
+            balance = await self._context.answer(self._context.network.balance(collectable.address))
+        except Exception:
+            self._unanswered.append(collectable.swap_id)
+            raise
+
         amount = collectable.amount(balance)
 
         async with self._context.database.connection() as connection, connection.transaction():
@@ -46,7 +58,13 @@ class Collections:
                 to_address = self._context.network.payout_address()
                 payment_id = await insert_collection(connection, collectable.swap_id, self._context.asset, to_address, amount)
 
+                if (more := amount - collectable.settled) > 0:
+                    logger.warning("%s holds %s %s more than the main deposit, all collected", collectable.address, more, self._context.asset)
+
             await note_collection(connection, collectable.swap_id, payment_id, self._context.clock())
 
     async def _next(self, connection: PoolConnectionProxy) -> Collectable | None:
-        return await read_next_collectable(connection, self._context.asset, self._context.clock(), self._limits, self._further_deposits)
+        now = self._context.clock()
+        tries = CollectionTries(self._limits.tries, now - timedelta(seconds=self._limits.retry_seconds), self._unanswered)
+
+        return await read_next_collectable(connection, self._context.asset, now, tries, self._deposit_limits)

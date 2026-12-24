@@ -4,6 +4,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import pytest
+from collecting import AFTER_THE_WATCH
 from interfering_network import InterferingNetwork, meeting, provider_down, two_meeting_networks
 
 from cambista.config import Config
@@ -256,7 +257,7 @@ async def test_an_expired_swap_is_watched_for_6_more_hours(stage: Stage, waited:
 async def test_a_deposit_after_the_6_hours_is_left_alone(stage: Stage) -> None:
     async with stage.copy() as copy:
         swap = await expired(stage, copy)
-        stage.clock.advance(WINDOW + 1)
+        stage.clock.advance(AFTER_THE_WATCH)
         await copy.find_deposits()
         stage.deposit(swap)
         await stage.finish(copy)

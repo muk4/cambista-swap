@@ -63,7 +63,7 @@ async def test_the_owner_replaces_a_stuck_payout_and_the_queue_moves_on(stage: S
         stuck = await get_stuck(stage, copy, PAYOUT)
         waiting = await stage.queue_payout(copy, **TO_OTHER_ETH)
         await copy.pay_out("ETH")
-        assert await health(stage.client) == (200, "DEGRADED: QUEUE_STUCK ETH")
+        assert await health(stage.client) == (200, "DEGRADED: QUEUE_STUCK ETH, SWAP_FAILED")
         saved = await stage.column("SELECT payment_txs::text FROM payment_txs")
 
         sent = await unstuck(network, stuck)
@@ -71,7 +71,7 @@ async def test_the_owner_replaces_a_stuck_payout_and_the_queue_moves_on(stage: S
 
         network.mine(6)
         await copy.pay_out("ETH")
-        assert await health(stage.client) == (200, "OK")
+        assert await health(stage.client) == (200, "DEGRADED: SWAP_FAILED")
         await stage.finish(copy)
 
     assert list(network.received(REFUND_ETH)) == [sent.tx.tx_hash]

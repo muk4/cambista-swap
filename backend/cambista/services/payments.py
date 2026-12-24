@@ -35,6 +35,7 @@ from cambista.domain.flow import (
     give_up_further_refund,
     leave_further_deposit,
 )
+from cambista.domain.health import HealthCode
 from cambista.domain.payment import PaymentKind, PaymentStatus
 from cambista.services.network_context import NO_ANSWER
 
@@ -46,6 +47,7 @@ if TYPE_CHECKING:
     from cambista.chains.base import SignedTx
     from cambista.db.payments import LastTx, Ledger, SentPayment
     from cambista.domain.collection import CollectionLimits
+    from cambista.domain.deposit_limits import DepositLimits
     from cambista.domain.payment import Payment
     from cambista.domain.payment_limits import PaymentLimits
     from cambista.domain.swap import Swap
@@ -64,17 +66,19 @@ def _may_wait_for_a_block(state: TxState) -> bool:
 
 
 class Payments:
-    def __init__(self, context: NetworkContext, limits: PaymentLimits, collection_limits: CollectionLimits, further_deposits: int) -> None:
+    def __init__(self, context: NetworkContext, limits: PaymentLimits, collection_limits: CollectionLimits, deposit_limits: DepositLimits) -> None:
         self._context = context
         self._limits = limits
         self._collection_limits = collection_limits
-        self._further_deposits = further_deposits
+        self._deposit_limits = deposit_limits
+        self._unanswered_since: dict[int, datetime] = {}
 
     async def run_once(self) -> None:
         async with self._context.database.connection() as connection, connection.transaction(isolation="repeatable_read", readonly=True):
             is_down = await self._is_down(connection)
-            ledger = await read_ledger(connection, self._context.asset, self._context.clock(), self._further_deposits)
+            ledger = await read_ledger(connection, self._context.asset, self._context.clock(), self._deposit_limits)
 
+        self._forget_payments_other_than(ledger)
         collections = ledger.part(collections=True)
         busy = {sent.payment.from_index for sent in (*collections.sent, *collections.given_up)}
 
@@ -92,10 +96,13 @@ class Payments:
             for sent in payments:
                 try:
                     state = await follow(sent)
-                except Exception:
+                except Exception as error:
                     logger.exception("The %s payment %s was not checked and will be tried again", self._context.asset, sent.payment.id)
                     busy.add(sent.payment.from_index)
+                    await self._note_failure(sent.payment, error)
                 else:
+                    self._unanswered_since.pop(sent.payment.id, None)
+
                     if _may_wait_for_a_block(state):
                         busy.add(sent.payment.from_index)
 
@@ -199,20 +206,27 @@ class Payments:
             try:
                 tx = await self._context.answer(self._context.network.sign(transfer))
             except (AmountBelowFeeError, RejectedError) as error:
+                self._unanswered_since.pop(payment.id, None)
                 await self._leave_unsigned(payment, error)
                 continue
             except Exception as error:  # noqa: BLE001 - one payment that breaks must not stop the others
                 if not await self._is_network_up():
                     logger.warning("The %s network does not answer, so signing waits until it does: %r", self._context.asset, error)
+                    await self._note_unanswered(payment)
+                    await self._context.note_unhandled(error)
                     return False
 
                 await self._leave_broken(payment, error)
+                await self._note_failure(payment, error)
                 continue
+
+            self._unanswered_since.pop(payment.id, None)
 
             try:
                 is_saved = await self._save_the_only_tx(payment, tx, last_tx)
-            except UnsavableTxError:
+            except UnsavableTxError as error:
                 logger.exception("The transaction of the %s payment %s cannot be saved, so it is not sent", self._context.asset, payment.id)
+                await self._context.note_unhandled(error)
                 await self._count_failed_signing(payment)
                 continue
 
@@ -223,11 +237,29 @@ class Payments:
 
         return True
 
+    def _forget_payments_other_than(self, ledger: Ledger) -> None:
+        waiting = {sent.payment.id for sent in (*ledger.sent, *ledger.given_up)} | {payment.id for payment in ledger.ready}
+        self._unanswered_since = {payment_id: since for payment_id, since in self._unanswered_since.items() if payment_id in waiting}
+
+    async def _note_failure(self, payment: Payment, error: Exception) -> None:
+        if isinstance(error, NO_ANSWER):
+            await self._note_unanswered(payment)
+        else:
+            await self._context.note_unhandled(error)
+
+    async def _note_unanswered(self, payment: Payment) -> None:
+        now = self._context.clock()
+        since = self._unanswered_since.setdefault(payment.id, now)
+
+        if now - since >= timedelta(seconds=self._limits.unanswered_seconds):
+            await self._context.journal.note(HealthCode.PROVIDER_DOWN, self._context.asset)
+
     async def _is_network_up(self) -> bool:
         try:
             await self._context.answer(self._context.network.check_testnet())
         except Exception as error:  # noqa: BLE001 - any failure to answer means the network is down
             logger.info("The %s network did not pass its check: %r", self._context.asset, error)
+            await self._context.note_unhandled(error)
 
             return False
 
@@ -242,7 +274,7 @@ class Payments:
             await self._count_failed_signing(payment)
 
     async def _leave_broken(self, payment: Payment, error: Exception) -> None:
-        if isinstance(error, NO_ANSWER):
+        if isinstance(error, NO_ANSWER) and not payment.is_collection:
             logger.warning("The %s payment %s was not signed and will be tried again: %r", self._context.asset, payment.id, error)
         else:
             logger.error("The %s payment %s was not signed", self._context.asset, payment.id, exc_info=error)
@@ -282,7 +314,7 @@ class Payments:
         async with self._context.database.connection() as connection, connection.transaction():
             await lock_chain_state(connection, self._context.asset)
             is_unsent, swap = await self._lock_unsent(connection, payment)
-            last_txs = await read_last_txs(connection, self._context.asset)
+            last_txs = await read_last_txs(connection, self._context.asset, [payment.from_index])
 
             if not is_unsent or last_txs.get(payment.from_index) != last_tx:
                 return False
@@ -316,7 +348,7 @@ class Payments:
         is_unsent = progress.status in UNSENT_STATUSES and progress.attempts == payment.attempts
         has_tx = await read_tx_confirmations(connection, payment.id) is not None
 
-        if swap and payment.is_collection and not await is_nothing_owed(connection, swap.id, self._context.clock(), self._further_deposits):
+        if swap and payment.is_collection and not await is_nothing_owed(connection, swap.id, self._context.clock(), self._deposit_limits):
             return False, swap
 
         return payment.is_due(swap and swap.status) and is_unsent and not has_tx, swap

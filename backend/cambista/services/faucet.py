@@ -13,11 +13,13 @@ from cambista.db.prices import read_prices
 from cambista.domain.days import day_start
 from cambista.domain.faucet import Claim, faucet_amount
 from cambista.domain.funds import free_funds
+from cambista.domain.health import HealthCode
 from cambista.domain.payment import PaymentStatus
 from cambista.domain.refusal import BotCheckError, FaucetEmptyError, FaucetLimitError, InvalidInputError, ProviderDownError
+from cambista.services.network_context import may_pass_by_itself
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Awaitable, Callable, Mapping
     from datetime import datetime
     from decimal import Decimal
 
@@ -45,6 +47,7 @@ class Faucet:
     wallets: Wallets
     bot_check: BotCheck
     clock: Callable[[], datetime]
+    note: Callable[[str], Awaitable[None]]
 
     def __post_init__(self) -> None:
         self._older_copy_gone_at = self.clock() + timedelta(seconds=self.config.workers_start_delay_seconds)
@@ -124,5 +127,8 @@ class Faucet:
                 await asyncio.sleep(limits.check_seconds)
         except DATABASE_ERRORS as error:
             logger.warning("The claim is saved, but its transaction could not be looked up: %r", error)
+
+            if not may_pass_by_itself(error):
+                await self.note(HealthCode.UNHANDLED_ERROR)
 
             return None

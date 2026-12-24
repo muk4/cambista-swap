@@ -30,6 +30,7 @@ from cambista.chains.base import (
     TxState,
     WrongNetworkError,
 )
+from cambista.chains.sol.address_reader import AddressReader
 from cambista.chains.sol.keys import SolanaKeys
 from cambista.chains.sol.provider import SolanaProvider
 from cambista.chains.sol.saved_progress import SavedProgress
@@ -635,6 +636,29 @@ async def test_one_unreadable_history_does_not_hold_back_the_deposits_of_the_oth
 
     assert ([deposit.address for deposit in reading.deposits], reading.is_complete) == ([SENDER], False)
     assert reached(reading.cursor) == {DEPOSIT_ADDRESS: (-1, 0), SENDER: (10, SLOT)}
+
+
+async def test_a_read_tells_what_broke_on_one_address_and_goes_on_with_the_others(
+    provider: ScriptedProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bug = RuntimeError("a bug")
+    read_of_any_address = AddressReader.read
+
+    async def read_or_break(address_reader: AddressReader) -> None:
+        if address_reader.address == DEPOSIT_ADDRESS:
+            raise bug
+
+        await read_of_any_address(address_reader)
+
+    monkeypatch.setattr(AddressReader, "read", read_or_break)
+    provider.answers |= {
+        "getMultipleAccounts": watched(SLOT, 5, 10),
+        "getSignaturesForAddress": [row(SIGNATURE, SLOT - 1)],
+        "getTransaction": arrival(10, balance=10, address=SENDER),
+    }
+    reading = await reader(provider).read(unpaid(DEPOSIT_ADDRESS, SENDER), None)
+
+    assert ([deposit.address for deposit in reading.deposits], reading.is_complete, reading.failures) == ([SENDER], False, (bug,))
 
 
 async def test_a_read_is_complete_when_every_balance_is_explained(provider: ScriptedProvider) -> None:

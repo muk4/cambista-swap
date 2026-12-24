@@ -118,7 +118,7 @@ The counter (x/N) and the "confirmations" events are the same for every network.
 
 | ID | Requirement |
 |---|---|
-| FR-34 | After a swap is completed, the settled deposit goes to the payout wallet, as long as it is larger than the fee. |
+| FR-34 | After a swap is completed and its address was watched for 6 more hours (FR-25), the whole balance of the address goes to the payout wallet, as long as it is larger than the fee. A deposit that waits for confirmation or refund is not taken, and an address where a refund failed is skipped. |
 | FR-35 | `GET /health` checks the database, the balance of every payout wallet and the balance of the ETH test wallet. It returns "OK", or for example "LOW: BTC" when a balance is below the threshold, and code 503 when the database is down. It also returns "DEGRADED: [codes]" when in the last hour any error code from the error table occurred, a swap got the Failed status, there was an unhandled exception (API or background loops), some background loop stopped working, or rates have not been refreshed for an hour. After an hour with no new events it returns "OK" again. Exception: the code `QUEUE_STUCK` with the network stays as long as the transaction of a failed payment is waiting to get into a block and blocks the queue. The owner then replaces it with the `unstick` script. UptimeRobot asks every 5 minutes and emails the owner when the word "OK" is missing. These requests also keep Render and Supabase from going to sleep. |
 | FR-36 | Completed swaps stay in the database with no time limit. The system never deletes them. |
 | FR-37 | The application does not start when the network provider (mempool.space, Alchemy) does not point to a test network. |

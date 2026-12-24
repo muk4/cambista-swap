@@ -51,6 +51,7 @@ class MemoryNetwork:
         self._outdated_view: _View | None = None
         self.fee = fee
         self.funds = funds
+        self.test_funds = funds
         self.forced_states: dict[str, TxState] = {}
         self.refused_addresses: set[str] = set()
         self.read_limit: int | None = None
@@ -148,7 +149,8 @@ class MemoryNetwork:
         return self._left_after(self._transactions.values(), address)
 
     def _left_after(self, transactions: Iterable[_Transaction], address: str) -> Decimal:
-        left = self.funds if address == self.payout_address() else Decimal(0)
+        started_with = {self.payout_address(): self.funds, self.deposit_address(0): self.test_funds}
+        left = started_with.get(address, Decimal(0))
 
         with localcontext(EXACT):
             for transaction in transactions:

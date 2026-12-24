@@ -181,5 +181,21 @@ export const pl: Dictionary = {
     description:
       "Cambista Swap to demo wymiany krypto. Transakcje są prawdziwe i widać je w eksploratorach, ale sieci są testowe, a monety nie są nic warte.",
     code: "Kod na GitHubie",
+    wallets: {
+      title: "Portfele serwisu",
+      checking: "Sprawdzanie sald...",
+      failed: "Nie udało się sprawdzić sald",
+      balance: (amount: string, asset: string): string => `${amount} ${asset}`,
+      testBalance: (amount: string, asset: string): string => `${amount} ${asset}, portfel testowy`,
+      worth: (usd: string, free: string, asset: string): string => `około ${usd} USD, wolne ${free} ${asset}`,
+      testWorth: (usd: string): string => `około ${usd} USD, z niego płacimy za przykłady`,
+      ok: "OK",
+      low: "Mało",
+      copyAddress: (asset: string): string => `Kopiuj adres ${asset}`,
+      copyTestAddress: (asset: string): string => `Kopiuj adres portfela testowego ${asset}`,
+      address: (asset: string): string => `Adres ${asset}`,
+      testAddress: (asset: string): string => `Adres portfela testowego ${asset}`,
+      explorer: "Eksplorator",
+    },
   },
 };

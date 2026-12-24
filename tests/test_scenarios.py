@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import pytest
-from collecting import WATCH
+from collecting import MARGIN, WATCH
 from failing_payments import HOUR, MINUTE, OTHER_ETH
 from interfering_network import Crash, InterferingNetwork, crash, signing_together
 from local_solana import LocalSolana
@@ -377,7 +377,7 @@ async def test_a_deposit_just_before_the_end_of_watching_goes_back_and_the_rest_
         stage.clock.advance(WATCH - 1)
         stage.deposit(swap, way.wrong_amount)
         network.mine()
-        stage.clock.advance(2)
+        stage.clock.advance(MARGIN + 2)
         await finish(stage, copy, swap, "completed", payments=3)
         stage.clock.advance(WATCH)
 

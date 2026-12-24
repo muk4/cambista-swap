@@ -324,7 +324,7 @@ async def test_a_failed_claim_whose_transaction_may_still_go_through_stays_taken
 
         assert await stage.column(STATUSES) == ["failed"]
         assert await maximum(claims) == open_one
-        assert await health(claims.client) == (200, "DEGRADED: QUEUE_STUCK ETH")
+        assert await health(claims.client) == (200, "LOW: ETH; DEGRADED: QUEUE_STUCK ETH")
 
 
 @pytest.mark.parametrize("state", [TxKind.REVERTED, TxKind.DEAD])

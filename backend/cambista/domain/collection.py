@@ -2,6 +2,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+    from datetime import datetime
     from decimal import Decimal
     from uuid import UUID
 
@@ -11,6 +13,13 @@ class CollectionLimits:
     tries: int
     retry_seconds: float
     given_up_check_seconds: float
+
+
+@dataclass(frozen=True)
+class CollectionTries:
+    limit: int
+    last_before: datetime
+    unanswered: Collection[UUID]
 
 
 @dataclass(frozen=True)

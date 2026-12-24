@@ -34,6 +34,8 @@ pytestmark = pytest.mark.anyio
 
 REFUSED = RejectedError("refused")
 STUCK = (200, "DEGRADED: QUEUE_STUCK ETH")
+STUCK_WITHIN_THE_HOUR = (200, "DEGRADED: QUEUE_STUCK ETH, SWAP_FAILED")
+ONLY_THE_FAILED_SWAP = (200, "DEGRADED: SWAP_FAILED")
 PAYMENTS = "SELECT payments.status || ' ' || payment_txs.state FROM payments JOIN payment_txs ON payment_id = payments.id ORDER BY payments.id"
 
 
@@ -47,9 +49,9 @@ def failed(direction: Direction) -> tuple[object, ...]:
     return "failed", "payment_failed", f"error {direction.name} payment_failed"
 
 
-async def assert_queue_moves_on(stage: Stage, copy: Copy) -> None:
+async def assert_queue_moves_on(stage: Stage, copy: Copy, told: tuple[int, str]) -> None:
     await copy.pay_out("ETH")
-    assert (len(await stage.tx_hashes()), await health(stage.client)) == (2, (200, "OK"))
+    assert (len(await stage.tx_hashes()), await health(stage.client)) == (2, told)
 
 
 @pytest.mark.parametrize("direction", [PAYOUT, REFUND], ids=str)
@@ -100,7 +102,7 @@ async def test_a_stuck_transaction_holds_the_queue_until_the_owner_replaces_it(s
         assert (await stage.status(waiting), len(await stage.tx_hashes()), await health(stage.client)) == ("paying_out", 1, STUCK)
 
         force(stage, tx_hash, TxKind.DEAD)
-        await assert_queue_moves_on(stage, copy)
+        await assert_queue_moves_on(stage, copy, (200, "OK"))
 
         await stage.finish(copy)
 
@@ -140,7 +142,7 @@ async def test_a_refund_stuck_on_its_own_address_holds_back_no_payouts(stage: St
         payout = await stage.queue_payout(copy, **TO_OTHER_ETH)
         await stage.finish(copy)
 
-    assert (await stage.status(payout), await health(stage.client)) == ("completed", STUCK)
+    assert (await stage.status(payout), await health(stage.client)) == ("completed", STUCK_WITHIN_THE_HOUR)
 
 
 async def test_a_transaction_that_goes_through_while_it_is_given_up_is_noticed_and_never_paid_again(
@@ -156,13 +158,13 @@ async def test_a_transaction_that_goes_through_while_it_is_given_up_is_noticed_a
         await let_time_pass(stage, copy, HOUR)
         network.after["tx_state"] = mine
         await let_time_pass(stage, copy, MINUTE)
-        assert (await stage.column(PAYMENTS), await health(stage.client)) == (["failed pending"], STUCK)
+        assert (await stage.column(PAYMENTS), await health(stage.client)) == (["failed pending"], STUCK_WITHIN_THE_HOUR)
 
         next_one = await stage.queue_payout(copy, **TO_OTHER_ETH)
         await stage.finish(copy)
 
     assert await failure(stage, swap) == failed(PAYOUT)
-    assert (await stage.column(PAYMENTS), await health(stage.client)) == (["failed confirmed", "confirmed confirmed"], (200, "OK"))
+    assert (await stage.column(PAYMENTS), await health(stage.client)) == (["failed confirmed", "confirmed confirmed"], ONLY_THE_FAILED_SWAP)
     assert (await stage.status(next_one), len(stage.networks["ETH"].received(REFUND_ETH))) == ("completed", 1)
     assert [record.message for record in caplog.records if "went through" in record.message] == [
         "The ETH payment 1 went through after it was given up, do not pay it again"
@@ -184,7 +186,7 @@ async def test_a_given_up_transaction_that_got_into_a_block_lets_the_queue_move_
         await get_stuck(stage, copy, PAYOUT)
         stage.networks["ETH"].mine()
         await stage.queue_payout(copy, **TO_OTHER_ETH)
-        await assert_queue_moves_on(stage, copy)
+        await assert_queue_moves_on(stage, copy, ONLY_THE_FAILED_SWAP)
 
         stage.networks["ETH"].mine(6)
         await copy.pay_out("ETH")
@@ -245,7 +247,7 @@ async def test_a_transaction_in_a_block_is_not_given_up_for_missing_confirmation
 
         await let_time_pass(stage, copy, MINUTE)
 
-    assert (await stage.status(swap), await health(stage.client)) == ("failed", STUCK)
+    assert (await stage.status(swap), await health(stage.client)) == ("failed", STUCK_WITHIN_THE_HOUR)
 
 
 async def refuse_for(stage: Stage, copy: Copy, passes: int) -> None:
@@ -267,7 +269,7 @@ async def test_a_transaction_the_network_keeps_refusing_fails_the_swap_and_is_no
         sent = len(network.sent)
         await refuse_for(stage, copy, 10)
 
-    assert (len(network.sent), await health(stage.client)) == (sent, STUCK)
+    assert (len(network.sent), await health(stage.client)) == (sent, STUCK_WITHIN_THE_HOUR)
 
 
 @pytest.mark.parametrize("direction", [PAYOUT, REFUND], ids=str)
