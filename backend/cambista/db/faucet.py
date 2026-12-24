@@ -16,6 +16,10 @@ async def has_claim(connection: PoolConnectionProxy, ip: str, address: str) -> b
     return await connection.fetchval("SELECT EXISTS (SELECT FROM faucet_claims WHERE ip = $1 OR address = $2)", ip, address)
 
 
+async def count_claims(connection: PoolConnectionProxy, asset: str) -> int:
+    return await connection.fetchval("SELECT count(*) FROM faucet_claims WHERE asset = $1", asset)
+
+
 async def insert_claim(connection: PoolConnectionProxy, claim: Claim, payment_id: int, at: datetime) -> bool:
     query = """
         INSERT INTO faucet_claims (ip, address, asset, payment_id, created_at) VALUES ($1, $2, $3, $4, $5)

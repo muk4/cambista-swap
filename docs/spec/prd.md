@@ -108,7 +108,7 @@ The counter (x/N) and the "confirmations" events are the same for every network.
 | ID | Requirement |
 |---|---|
 | FR-30 | Every page has a grey bar "Test network: coins have no value", with the word "Test" in bold. |
-| FR-31 | Next to the form there is "Get test coins". The user enters an address, and the faucet sends coins and shows a link to the transaction. Cloudflare Turnstile protects it against bots. The form starts with an amount of about 8 USD, so that the faucet coins are enough for a swap and the network fee. |
+| FR-31 | Next to the form there is "Get test coins". The user enters an address, and the faucet sends coins and shows a link to the transaction. Cloudflare Turnstile protects it against bots. All claims together get at most 100 USD of each coin within 24 hours, and after that the faucet answers FAUCET_EMPTY. The form starts with an amount of about 8 USD, so that the faucet coins are enough for a swap and the network fee. |
 | FR-32 | "How it works" explains the swap and how to set up the test network in a wallet for each asset. "About" briefly describes the demo and links to the code on GitHub. Both pages are static, except for the wallet balances (FR-41). |
 | FR-33 | The interface and events are in Polish and English. At the start the browser picks the language: a Polish browser shows Polish, every other one shows English. The switch is in the header. Amounts on the page always use a dot, e.g. 0.002. |
 | FR-40 | The "Show me an example" button fills in the form: ETH to SOL, about 2 USD and the addresses of the service test wallets. Only the rate type can be changed, and "Enter your own details" goes back to the normal form. After "Create swap" is clicked the service sends the deposit itself from the ETH test wallet, so the user needs no wallet and deposits nothing. From then on it is a normal swap with real transactions, and the payout goes to the SOL test wallet. The deposit screen is the same as in a normal swap, with the message "We are making the deposit for you, you do not need to do anything" at the top. The ending is the same as in a normal swap (E-18). |
@@ -141,7 +141,7 @@ The values are in configuration, not in code.
 | Active swaps (no final status) | 20 per deposit network |
 | Fund reservation | sum of payouts of active swaps up to 90% of the wallet balance, released in a final status, for a refund already when its deposit is confirmed, and for a failed payout only when its transaction can no longer go through |
 | Daily payout limit | 500 USD per asset, checked when the swap is created (NO_LIQUIDITY) |
-| Faucet | worth 10 USD, once a day per IP address and wallet address. It pays from the unreserved funds of the payout wallet, which the owner tops up manually. |
+| Faucet | worth 10 USD, once a day per IP address and wallet address, and at most 100 USD of each coin a day in total for everyone. A day is 24 hours from a claim. Over the total it returns FAUCET_EMPTY. It pays from the unreserved funds of the payout wallet, which the owner tops up manually. |
 | Example swap | about 2 USD, up to 50 a day in total for everyone. The owner tops up and empties the test wallets, ETH and SOL, manually. When ETH runs out, the example returns EXAMPLE_LIMIT. |
 | Wallet alert threshold | worth 100 USD, separately for each coin and for the ETH test wallet |
 | Balances on the page | checked at most once a minute, no matter how many visitors there are |

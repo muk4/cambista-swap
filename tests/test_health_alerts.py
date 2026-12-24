@@ -261,7 +261,9 @@ async def test_a_price_source_that_fails_for_a_moment_is_no_error(database_url: 
         assert await service.health() == OK
 
 
-LOOPING = replace(SERVER, workers_start_delay_seconds=0, network_loop_seconds=0.02, loop_silence_seconds=0.3)
+NEVER = 3600
+LOOPING = replace(SERVER, workers_start_delay_seconds=0, network_loop_seconds=0.02, loop_silence_seconds=0.3, request_limit=10_000)
+LOOPING_SLOWLY = replace(LOOPING, loop_silence_seconds=NEVER)
 
 
 async def is_told(service: Watched, *problems: str) -> None:
@@ -272,14 +274,14 @@ async def is_told(service: Watched, *problems: str) -> None:
 
 
 async def test_an_exception_in_a_background_loop_is_told_with_its_network(database_url: str) -> None:
-    async with watched(database_url, LOOPING) as service:
+    async with watched(database_url, LOOPING_SLOWLY) as service:
         service.lines["ETH"].before["find_deposits"] = breaking_with(RuntimeError("secret"))
 
         await is_told(service, "UNHANDLED_ERROR ETH")
 
 
 async def test_a_collection_step_that_breaks_is_told_with_its_network(database_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    async with watched(database_url, LOOPING) as service:
+    async with watched(database_url, LOOPING_SLOWLY) as service:
         swap = (await create(service.client)).json()
         service.networks["ETH"].pay(swap["deposit_address"], Decimal("0.01"))
 
@@ -289,7 +291,12 @@ async def test_a_collection_step_that_breaks_is_told_with_its_network(database_u
 
             return (await service.client.get(f"/swaps/{swap['id']}")).json()["status"] == "completed"
 
+        async def is_watched_to_the_end() -> bool:
+            async with session(database_url) as owner:
+                return await owner.fetchval("SELECT watch_until IS NOT NULL FROM swaps")
+
         await eventually(is_completed)
+        await eventually(is_watched_to_the_end)
         balance = service.lines["ETH"].balance
 
         async def broken_at_the_swap(address: str) -> Decimal:
@@ -346,9 +353,6 @@ async def test_a_network_that_never_passes_its_check_is_down_and_not_a_stopped_l
         await is_told(service, "PROVIDER_DOWN SOL")
 
 
-NEVER = 3600
-
-
 async def hang() -> None:
     await asyncio.Event().wait()
 
@@ -361,7 +365,7 @@ async def test_a_loop_that_hangs_has_stopped(database_url: str) -> None:
 
 
 async def test_a_loop_that_crashed_has_stopped(database_url: str) -> None:
-    async with watched(database_url, replace(LOOPING, loop_silence_seconds=NEVER, loop_restart_delay_seconds=NEVER)) as service:
+    async with watched(database_url, replace(LOOPING_SLOWLY, loop_restart_delay_seconds=NEVER)) as service:
         service.lines["SOL"].before["find_deposits"] = crash
 
         await is_told(service, "LOOP_STOPPED SOL")
