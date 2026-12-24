@@ -76,7 +76,8 @@ class ChainAdapter(Protocol):
     async def tx_state(self, tx: SignedTx) -> TxState: ...
 
 Deposit(address, tx_hash, amount)
-Reading(deposits, cursor, is_complete, is_current)  # is_current False = the node stands still, None = it was not asked
+Reading(deposits, cursor, is_complete, is_current, failures)  # is_current False = the node stands still, None = it was not asked
+                                        # failures = what broke for one address while the others were read
 Transfer(from_index, to_address, amount, deposit, after)  # from_index None = payout wallet, after = chain_data of the last transaction from it
 SignedTx(tx_hash, raw_tx, chain_data, amount)
 TxState(kind, confirmations)
@@ -141,7 +142,7 @@ For `GET /health`, the `health_events` table holds the time of the last event (`
 | `BALANCE_UNKNOWN` | a balance could not be read for 15 minutes (`unreadable_balance_seconds`) |
 
 - `QUEUE_STUCK` is not saved: it is there exactly as long as the transaction is stuck.
-- The same event is saved at most every 10 seconds (`health_event_resolution_seconds`), so a flood of refused requests costs no writes. A copy also remembers its events, so one that could not be saved is still told.
+- The same event is saved at most every 10 seconds (`health_event_resolution_seconds`), so a flood of refused requests costs no writes. A copy also remembers its events, so one that could not be saved is still told. All events that are saved together have one limit of 1 second (`health_save_seconds`), so `/health` answers well within the 5 seconds that Render waits, also when nothing can be saved.
 - The page reads balances at most once a minute, and `/health` at most every 5 minutes. A read costs about 70 Alchemy compute units for all three wallets (`eth_blockNumber` and `eth_getBalance` for each of the two on Ethereum, `getBalance` on Solana), so about 0.6 million a month from health alone and at most 3 million with visitors all the time.
 
 ### Names
