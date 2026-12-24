@@ -65,6 +65,12 @@ def _may_wait_for_a_block(state: TxState) -> bool:
     return state.kind in OPEN_KINDS and state.confirmations == 0
 
 
+def _with_one_from_the_faucet(ready: list[Payment]) -> list[Payment]:
+    later_claims = [payment for payment in ready if payment.kind is PaymentKind.FAUCET][1:]
+
+    return [payment for payment in ready if payment not in later_claims]
+
+
 class Payments:
     def __init__(self, context: NetworkContext, limits: PaymentLimits, collection_limits: CollectionLimits, deposit_limits: DepositLimits) -> None:
         self._context = context
@@ -196,7 +202,7 @@ class Payments:
         return state
 
     async def _send_ready(self, ledger: Ledger, busy: set[int | None]) -> bool:
-        for payment in ledger.ready:
+        for payment in _with_one_from_the_faucet(ledger.ready):
             if payment.from_index in busy:
                 continue
 
@@ -274,7 +280,7 @@ class Payments:
             await self._count_failed_signing(payment)
 
     async def _leave_broken(self, payment: Payment, error: Exception) -> None:
-        if isinstance(error, NO_ANSWER) and not payment.is_collection:
+        if isinstance(error, NO_ANSWER) and payment.kind not in (PaymentKind.SWEEP, PaymentKind.FAUCET):
             logger.warning("The %s payment %s was not signed and will be tried again: %r", self._context.asset, payment.id, error)
         else:
             logger.error("The %s payment %s was not signed", self._context.asset, payment.id, exc_info=error)

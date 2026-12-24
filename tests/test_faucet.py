@@ -433,6 +433,44 @@ async def test_an_address_that_takes_no_transfers_is_refused_and_holds_no_payout
     assert len(await stage.tx_hashes()) == 1
 
 
+async def test_one_pass_tries_one_claim_so_a_payout_never_waits_for_many_refusing_ones(stage: Stage) -> None:
+    refusing = [f"0x{number:040x}" for number in range(1, 4)]
+    stage.networks["ETH"].refused_addresses.update(refusing)
+    eth = InterferingNetwork(stage.networks["ETH"])
+
+    async with faucet(stage) as claims:
+        for number, address in enumerate([*refusing, THIRD_ETH]):
+            await claims.claim(address=address, ip=f"203.0.113.{number}")
+
+        async with stage.copy(ETH=eth) as copy:
+            await copy.pay_out("ETH")
+
+            assert eth.receivers == refusing[:1]
+
+            for _ in refusing:
+                await copy.pay_out("ETH")
+
+    assert eth.receivers == [*refusing, THIRD_ETH]
+    assert await stage.column(STATUSES) == ["retry_wait", "retry_wait", "retry_wait", "sent"]
+
+
+async def test_a_claim_whose_signing_gets_no_answer_lets_the_next_one_have_its_turn(stage: Stage) -> None:
+    eth = InterferingNetwork(stage.networks["ETH"])
+
+    async with faucet(stage) as claims:
+        await claims.claim()
+        await claims.claim(address=THIRD_ETH, ip=OTHER_IP)
+
+        async with stage.copy(ETH=eth) as copy:
+            eth.before["sign"] = provider_down
+            await copy.pay_out("ETH")
+            del eth.before["sign"]
+            await copy.pay_out("ETH")
+
+    assert eth.receivers == [OTHER_ETH, THIRD_ETH]
+    assert await stage.column(STATUSES) == ["retry_wait", "sent"]
+
+
 async def test_payouts_of_users_go_before_the_faucet(stage: Stage) -> None:
     async with faucet(stage) as claims:
         await claims.claim()
