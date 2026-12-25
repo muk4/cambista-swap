@@ -330,17 +330,17 @@ async def test_the_copy_that_saw_an_outage_starts_anew_with_an_unreadable_addres
 
 async def test_an_address_that_stays_unreadable_after_an_outage_uses_up_the_rest_of_its_time(stage: Stage) -> None:
     async with bitcoin_copy(stage) as (watch, copy):
-        swaps = [await stage.create(**BTC_TO_ETH) for _ in range(2)]
-        refuse(watch, swaps[0]["deposit_address"])
+        [unreadable, _] = [await stage.create(**BTC_TO_ETH) for _ in range(2)]
+        refuse(watch, unreadable["deposit_address"])
         await pass_time(stage, copy, DEPOSIT_LIMITS.unread_seconds - 2 * HOUR)
         silence(watch, about="")
         await pass_outage(stage, copy, DEPOSIT_LIMITS.unread_seconds)
-        refuse(watch, swaps[0]["deposit_address"])
+        refuse(watch, unreadable["deposit_address"])
         await pass_time(stage, copy, HOUR)
-        assert await stage.status(swaps[0]) == "waiting_deposit"
+        assert await stage.status(unreadable) == "waiting_deposit"
         await pass_time(stage, copy, 2 * HOUR)
 
-        assert await stage.status(swaps[0]) == "failed"
+        assert await stage.status(unreadable) == "failed"
 
 
 async def test_an_older_read_does_not_clear_an_address_that_failed_later(stage: Stage) -> None:
