@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from bdkpython import Transaction
-from local_bitcoin import bitcoin_of
+from local_bitcoin import WALLET_FUNDS, bitcoin_of
 from paid_from import unpaid
 
 from cambista.chains.base import (
@@ -234,6 +234,51 @@ async def test_nothing_is_signed_while_the_provider_does_not_know_the_last_payme
     await sent(network, Transfer(None, SOMEBODY, AMOUNT, first.chain_data))
 
 
+async def confirmed_payouts(network: LocalBitcoin, count: int) -> list[SignedTx]:
+    payouts: list[SignedTx] = []
+
+    for _ in range(count):
+        payouts.insert(0, await sent(network, Transfer(None, SOMEBODY, AMOUNT, payouts[0].chain_data if payouts else None)))
+        network.mine()
+
+    return payouts
+
+
+def next_payout(payouts: list[SignedTx], amount: Decimal = AMOUNT) -> Transfer:
+    return Transfer(None, SOMEBODY_ELSE, amount, payouts[0].chain_data, recent=tuple(payout.chain_data for payout in payouts))
+
+
+async def test_nothing_is_signed_on_a_view_from_before_several_payouts(network: LocalBitcoin) -> None:
+    before = network.stand_in.now()
+    payouts = await confirmed_payouts(network, 3)
+    network.stand_in.frozen = before
+
+    with pytest.raises(TryLaterError, match="provider is behind"):
+        await network.sign(next_payout(payouts))
+
+    network.catch_up()
+    await sent(network, next_payout(payouts))
+
+
+async def test_a_payout_that_lost_its_block_keeps_its_coins_and_can_be_sent_again(network: LocalBitcoin) -> None:
+    [lost] = await confirmed_payouts(network, 1)
+    paid(network, network.payout_address(), WALLET_FUNDS / 2)
+    network.forget(lost.tx_hash)
+    paid(network, network.payout_address(), WALLET_FUNDS / 4)
+
+    after = await sent(network, next_payout([lost]))
+    network.mine()
+    assert not {*lost.chain_data["spends"].split()} & {*after.chain_data["spends"].split()}
+
+    with pytest.raises(TryLaterError, match="provider is behind"):
+        await network.sign(next_payout([after, lost], WALLET_FUNDS))
+
+    network.bring_back(lost.tx_hash)
+    await network.broadcast(lost)
+    network.mine()
+    assert network.received(SOMEBODY)[lost.tx_hash] == AMOUNT
+
+
 async def test_two_payments_signed_on_the_same_state_cannot_both_go_through(network: LocalBitcoin) -> None:
     first = await network.sign(Transfer(None, SOMEBODY, AMOUNT))
     second = await network.sign(Transfer(None, SOMEBODY, 2 * AMOUNT))
@@ -294,6 +339,36 @@ async def test_a_flood_of_small_coins_does_not_stop_the_payouts(network: LocalBi
 
     with pytest.raises(ProviderUnavailableError, match="Too many"):
         await network.sign(Transfer(None, SOMEBODY, AMOUNT))
+
+
+async def flood(network: LocalBitcoin) -> None:
+    network.node.pay_outputs([(network.payout_address(), Decimal("0.00000600"))] * 200, [network.node.free_coin()], HIGH_FEE)
+    network.mine()
+    network.stand_in.most_unspent = 100
+
+
+async def test_a_flooded_wallet_pays_with_the_change_of_earlier_payouts_too(network: LocalBitcoin) -> None:
+    [older] = await confirmed_payouts(network, 1)
+    paid(network, network.payout_address(), 2 * WALLET_FUNDS)
+    newer = await sent(network, Transfer(None, SOMEBODY, 2 * WALLET_FUNDS - AMOUNT, older.chain_data))
+    network.mine()
+    await flood(network)
+
+    payout = await sent(network, next_payout([newer, older], WALLET_FUNDS / 2))
+    assert payout.chain_data["spends"].split()[0] == f"{older.tx_hash}:1"
+
+
+async def test_a_flooded_wallet_with_too_little_known_change_waits_and_refuses_nothing(network: LocalBitcoin) -> None:
+    payouts = await confirmed_payouts(network, 1)
+    await flood(network)
+
+    with pytest.raises(ProviderUnavailableError, match="Too many"):
+        await network.sign(next_payout(payouts, 2 * WALLET_FUNDS))
+
+    network.forget(payouts[0].tx_hash)
+
+    with pytest.raises(ProviderUnavailableError, match="Too many"):
+        await network.sign(next_payout(payouts))
 
 
 async def test_a_provider_of_another_network_is_found_out(network: LocalBitcoin) -> None:

@@ -184,6 +184,22 @@ async def test_payouts_go_one_a_block_and_the_time_in_the_queue_fails_none(stage
     assert len(bitcoin(stage).received(SOME_BTC)) == 3
 
 
+async def test_no_payout_is_signed_on_a_view_from_before_the_earlier_ones(stage: Stage) -> None:
+    before = bitcoin(stage).stand_in.now()
+
+    async with stage.copy() as copy:
+        for _ in range(2):
+            await finish(stage, copy, await queue_payout(stage, copy, TO_BTC), "completed")
+
+        waiting = await queue_payout(stage, copy, TO_BTC, payout_address=SOMEBODY_ELSE)
+        bitcoin(stage).stand_in.frozen = before
+        await copy.pay_out("BTC")
+        assert await stage.column("SELECT status || ' ' || attempts FROM payments ORDER BY id DESC LIMIT 1") == ["queued 0"]
+
+        bitcoin(stage).catch_up()
+        await finish(stage, copy, waiting, "completed")
+
+
 async def test_the_owner_replaces_a_stuck_payout_and_the_queue_moves_on(stage: Stage) -> None:
     network = bitcoin(stage)
     replacing = BitcoinReplacement(network.provider, network.payout_keys, None, network.settings)
@@ -192,7 +208,7 @@ async def test_the_owner_replaces_a_stuck_payout_and_the_queue_moves_on(stage: S
         failed = await send_payout(stage, copy, TO_BTC)
         waiting = await queue_payout(stage, copy, TO_BTC, payout_address=SOMEBODY_ELSE)
 
-        for _ in range(HOUR // MINUTE + 2):
+        for _ in range(3 * HOUR // MINUTE + 2):
             await copy.pay_out("BTC")
             stage.clock.advance(MINUTE)
 

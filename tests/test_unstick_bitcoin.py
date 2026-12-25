@@ -9,7 +9,7 @@ from local_bitcoin import bitcoin_of
 from local_ethereum import DEPOSIT_SEED, PAYOUT_SEED
 from mempool_stand_in import mempool_stand_in
 
-from cambista.chains.base import RejectedError, SignedTx, Transfer, TxKind, WrongNetworkError
+from cambista.chains.base import RejectedError, SignedTx, Transfer, TxKind, TxState, WrongNetworkError
 from cambista.chains.btc.replacement import BitcoinReplacement, Replacement
 from cambista.config import BITCOIN
 from cambista.main import bitcoin_replacement
@@ -33,10 +33,10 @@ def network(networks: dict[str, ControlledNetwork]) -> LocalBitcoin:
     return bitcoin_of(networks)
 
 
-def replacing(network: LocalBitcoin, deposit_index: int | None = None) -> BitcoinReplacement:
+def replacing(network: LocalBitcoin, deposit_index: int | None = None, *, may_pass_ceiling: bool = False) -> BitcoinReplacement:
     keys = network.payout_keys if deposit_index is None else network.deposit_keys
 
-    return BitcoinReplacement(network.provider, keys, deposit_index, network.settings)
+    return BitcoinReplacement(network.provider, keys, deposit_index, network.settings, may_pass_ceiling=may_pass_ceiling)
 
 
 async def unstuck(network: LocalBitcoin, transaction: str, deposit_index: int | None = None) -> Replacement:
@@ -113,6 +113,27 @@ async def test_a_transfer_the_higher_fee_would_take_whole_is_not_replaced(networ
 
 
 @pytest.mark.local_only
+@pytest.mark.parametrize(("deposit_index", "payer"), [(None, "the wallet"), (3, "the receiver")])
+async def test_the_fee_goes_over_the_ceiling_only_when_the_owner_says_so(network: LocalBitcoin, deposit_index: int | None, payer: str) -> None:
+    network.stand_in.fastest_fee = 1000
+    deposit = network.pay(network.deposit_address(3), AMOUNT)
+    network.mine()
+    tx = await sent(network, Transfer(deposit_index, SOMEBODY, AMOUNT, deposit=deposit if deposit_index else None))
+
+    with pytest.raises(RejectedError, match=rf"new fee would be 0\.000\d+ BTC, 62\.\d satoshi .* ceiling of 50, and {payer}.*--above-fee-ceiling"):
+        await unstuck(network, tx.tx_hash, deposit_index)
+
+    assert await network.tx_state(tx) == TxState(TxKind.PENDING)
+    bitcoin = replacing(network, deposit_index, may_pass_ceiling=True)
+    ready = await bitcoin.prepare(tx.tx_hash)
+    await bitcoin.send(ready)
+    network.mine()
+
+    assert ready.new_fee > ready.old_fee
+    assert list(network.received(SOMEBODY)) == [ready.tx.tx_hash]
+
+
+@pytest.mark.local_only
 async def test_nothing_is_sent_for_a_transaction_in_a_block_or_from_another_address(network: LocalBitcoin) -> None:
     tx = await sent(network, Transfer(None, SOMEBODY, AMOUNT))
 
@@ -134,12 +155,18 @@ async def test_nothing_is_sent_for_a_transaction_in_a_block_or_from_another_addr
 @pytest.mark.local_only
 async def test_the_script_shows_what_it_sends(network: LocalBitcoin, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     @asynccontextmanager
-    async def on_regtest(_environment: Mapping[str, str], deposit_index: int | None) -> AsyncGenerator[BitcoinReplacement]:
-        yield replacing(network, deposit_index)
+    async def on_regtest(_environment: Mapping[str, str], deposit_index: int | None, *, may_pass_ceiling: bool) -> AsyncGenerator[BitcoinReplacement]:
+        yield replacing(network, deposit_index, may_pass_ceiling=may_pass_ceiling)
 
+    network.stand_in.fastest_fee = 1000
     tx = await sent(network, Transfer(None, SOMEBODY, AMOUNT))
     monkeypatch.setattr(sys, "argv", ["unstick", tx.tx_hash, "--asset", "BTC"])
     monkeypatch.setattr(unstick, "bitcoin_replacement", on_regtest)
+
+    with pytest.raises(SystemExit, match="This run sent nothing: the new fee would be"):
+        await unstick.main()
+
+    monkeypatch.setattr(sys, "argv", [*sys.argv, "--above-fee-ceiling"])
     await unstick.main()
     network.mine()
 
@@ -176,3 +203,12 @@ async def test_a_missing_seed_is_named_and_nothing_is_sent(monkeypatch: pytest.M
 
     with pytest.raises(SystemExit, match="This run sent nothing: DEPOSIT_SEED is not set"):
         await unstick.main()
+
+
+async def test_the_ceiling_is_only_a_matter_of_bitcoin(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(sys, "argv", ["unstick", "12", "--above-fee-ceiling"])
+
+    with pytest.raises(SystemExit):
+        await unstick.main()
+
+    assert "only for BTC" in capsys.readouterr().err
