@@ -174,7 +174,7 @@ ETH_LIMITS = {"minimum": "0.00125", "maximum": "0.03125", "minimum_usd": "2", "m
         ({"amount": "0.04"}, ["amount"], ETH_LIMITS),
         ({"amount": "1e-2"}, ["amount"], {}),
         ({"rate_type": "guessed"}, ["rate_type"], {}),
-        ({"deposit_asset": "BTC"}, ["deposit_asset"], {}),
+        ({"deposit_asset": "DOGE"}, ["deposit_asset"], {}),
         ({"payout_asset": "ETH"}, ["payout_asset"], {}),
     ],
 )

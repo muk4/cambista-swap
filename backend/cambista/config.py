@@ -19,7 +19,7 @@ RENDER_CLIENT_ADDRESS_HEADER = "CF-Connecting-IP"
 
 MEMORY_WALLET_FUNDS = Decimal(100)
 
-IS_BITCOIN_ON = False
+IS_BITCOIN_ON = True
 
 OFFER = Offer(
     assets=(

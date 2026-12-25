@@ -110,7 +110,7 @@ async def deploy_in_the_middle_of_a_swap(database_url: str, end: str, moment: st
 
         async with deployed("new", database_url, seen_by_new, START_DELAY_SECONDS) as new:
             created = (await create(new.client)).json()
-            assert [network.calls for network in seen_by_new.values()] == [[], []]
+            assert [network.calls for network in seen_by_new.values()] == [[]] * len(networks)
 
             if end == "kill":
                 old.process.kill()

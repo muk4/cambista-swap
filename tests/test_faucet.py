@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import asyncpg
 import pytest
-from bitcoin_switch import WITH_BITCOIN
+from bitcoin_switch import WITH_BITCOIN, WITHOUT_BITCOIN
 from database_session import session
 from failing_payments import HOUR, MINUTE, OTHER_ETH, THIRD_ETH
 from interfering_network import Crash, InterferingNetwork, crash, meeting, provider_down, signing_together
@@ -115,7 +115,7 @@ async def test_a_claim_sends_coins_worth_10_usd(stage: Stage, asset: str) -> Non
 async def test_the_page_is_told_how_much_each_coin_gives_without_a_request_to_a_network(stage: Stage) -> None:
     eth = InterferingNetwork(stage.networks["ETH"])
 
-    async with faucet(stage, ETH=eth) as claims:
+    async with faucet(stage, replace(SERVER, offer=WITHOUT_BITCOIN), ETH=eth) as claims:
         assert told(await claims.client.get("/faucet")) == (200, {"amounts": {asset: AMOUNTS[asset] for asset in ("ETH", "SOL")}})
 
     async with faucet(stage, WITH_BTC, ETH=eth) as claims:
@@ -272,7 +272,13 @@ async def test_a_failed_bot_check_and_a_used_up_limit_cost_no_request_to_the_net
 
 @pytest.mark.parametrize(
     ("asset", "address", "field"),
-    [("ETH", PAYOUT_SOL, "address"), ("SOL", OTHER_ETH, "address"), ("ETH", "0x123", "address"), ("BTC", OTHER_ETH, "asset")],
+    [
+        ("ETH", PAYOUT_SOL, "address"),
+        ("SOL", OTHER_ETH, "address"),
+        ("ETH", "0x123", "address"),
+        ("BTC", OTHER_ETH, "address"),
+        ("DOGE", OTHER_ETH, "asset"),
+    ],
 )
 async def test_a_wrong_address_or_coin_is_named(stage: Stage, asset: str, address: str, field: str) -> None:
     async with faucet(stage) as claims:

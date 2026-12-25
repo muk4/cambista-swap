@@ -111,7 +111,7 @@ async def test_the_network_loops_start_after_the_delay_while_the_api_and_the_pri
     async with running(database_url, networks, replace(QUICK, workers_start_delay_seconds=DELAY_SECONDS)) as client:
         assert (await create(client)).status_code == 201
         assert time.monotonic() - started_at < DELAY_SECONDS
-        assert [calls_of_the_loops(network) for network in networks.values()] == [[], []]
+        assert [calls_of_the_loops(network) for network in networks.values()] == [[]] * len(networks)
 
         await eventually(lambda: asyncio.sleep(0, all(calls_of_the_loops(network) for network in networks.values())))
 

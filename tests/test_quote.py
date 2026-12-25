@@ -1,6 +1,7 @@
 from decimal import Decimal
 
 import pytest
+from bitcoin_switch import WITHOUT_BITCOIN
 
 from cambista.config import OFFER
 from cambista.domain.fees import RateType
@@ -51,7 +52,7 @@ def test_an_amount_outside_the_limits_is_refused_with_the_limits(amount: str) ->
 )
 def test_only_two_different_offered_assets_make_a_pair(deposit: str, payout: str, field: str) -> None:
     with pytest.raises(InvalidInputError) as refusal:
-        make_quote(OFFER, PRICES, asked(deposit, payout))
+        make_quote(WITHOUT_BITCOIN, PRICES, asked(deposit, payout))
 
     assert refusal.value.fields == (field,)
 
