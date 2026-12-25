@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from cambista.prices.base import PriceSource
 
 PATIENCE_SECONDS = 15
+POLL_SECONDS = 0.01
 PRICES = {"BTC": Decimal(50000), "ETH": Decimal(1600), "SOL": Decimal(80)}
 
 
@@ -81,4 +82,4 @@ async def eventually(check: Callable[[], Awaitable[bool]], patience_seconds: flo
             if await check():
                 return
 
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(POLL_SECONDS)

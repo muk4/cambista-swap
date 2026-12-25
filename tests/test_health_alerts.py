@@ -10,11 +10,12 @@ from alerting import HOUR, OK, SERVER, Watched, degraded, low, watched
 from collecting import AFTER_THE_WATCH
 from database_session import session
 from interfering_network import crash, provider_down
-from serving import eventually, health
+from serving import PATIENCE_SECONDS, POLL_SECONDS, eventually, health
 from swapping import create
 
 from cambista.api.errors import ErrorCode
 from cambista.chains.base import ProviderUnavailableError
+from cambista.config import Config
 from cambista.db.database import MIGRATIONS_DIRECTORY, Database
 from cambista.db.steps import save_step
 from cambista.db.swaps import lock_swap
@@ -32,6 +33,7 @@ pytestmark = pytest.mark.anyio
 AN_UNKNOWN_SWAP = "/swaps/00000000-0000-0000-0000-000000000000"
 A_REFUSED_ANSWER = "wrong"
 WELL_UNDER_RENDERS_LIMIT_SECONDS = 3.5
+MOST_REQUESTS_OF_THE_SETUP = int(PATIENCE_SECONDS / POLL_SECONDS)
 
 
 def unhealthy_says_nothing_healthy(answer: tuple[int, str]) -> None:
@@ -142,8 +144,12 @@ async def test_an_error_code_is_told_for_an_hour(database_url: str, trigger: Cal
 
 
 async def test_a_refused_request_over_the_limit_is_told(database_url: str) -> None:
-    async with watched(database_url, replace(SERVER, request_limit=50)) as service:
-        answers = [await service.client.get(AN_UNKNOWN_SWAP) for _ in range(60)]
+    saved_once = Config.health_event_resolution_seconds
+    server = replace(SERVER, request_limit=MOST_REQUESTS_OF_THE_SETUP, health_event_resolution_seconds=saved_once)
+
+    async with watched(database_url, server) as service:
+        await service.client.get(AN_UNKNOWN_SWAP)
+        answers = [await service.client.get("/nothing") for _ in range(MOST_REQUESTS_OF_THE_SETUP)]
         assert answers[-1].status_code == 429
         service.clock.advance(SERVER.request_window_seconds + 1)
 
