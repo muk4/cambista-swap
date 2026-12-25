@@ -203,7 +203,7 @@ async def test_without_a_proxy_the_header_is_not_believed(database_url: str) -> 
         ("203.0.113.5", "203.0.113.6", False),
     ],
 )
-async def test_an_ipv6_network_of_64_bits_counts_as_one_visitor(database_url: str, first: str, second: str, shared: bool) -> None:  # noqa: FBT001 - a test case value
+async def test_an_ipv6_network_of_64_bits_counts_as_one_visitor(database_url: str, first: str, second: str, *, shared: bool) -> None:
     async with limited(database_url) as (app, _):
         await use_up(app, first)
 
