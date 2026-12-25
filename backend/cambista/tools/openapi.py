@@ -1,5 +1,6 @@
 import json
 import sys
+from dataclasses import replace
 
 from cambista.bot_check.memory import MemoryBotCheck
 from cambista.config import Config
@@ -19,11 +20,14 @@ def describe(config: Config) -> str:
         },
         "ethereumChainId": config.ethereum.chain_id,
         "tolerancePercent": plain(config.offer.deposit_tolerance * 100),
+        "faucetAssets": config.faucet.assets,
         "isBotCheckOn": config.is_bot_check_on,
+        "isBitcoinOn": config.offer.find("BTC") is not None,
     }
     outside = Outside(MemoryPrices({}), MemoryBotCheck(""))
+    whole = replace(config, offer=replace(config.offer, switched_off=()))
 
-    return json.dumps({"schema": create_app(config, outside).openapi(), "offer": offer})
+    return json.dumps({"schema": create_app(whole, outside).openapi(), "offer": offer})
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 import asyncpg
 import pytest
+from bitcoin_switch import WITH_BITCOIN
 from database_session import first_column, session
 from interfering_network import Crash
 from serving import PATIENCE_SECONDS, PRICES
@@ -53,7 +54,7 @@ class Stage:
     client: AsyncClient
     networks: dict[str, ControlledNetwork]
     clock: Clock
-    config: Config = field(default_factory=lambda: Config(database_url=""))
+    config: Config = field(default_factory=lambda: Config(database_url="", offer=WITH_BITCOIN))
 
     @asynccontextmanager
     async def copy(self, config: Config | None = None, /, **networks: ChainAdapter) -> AsyncGenerator[Copy]:
@@ -206,11 +207,11 @@ async def wait_until_blocked(owner: asyncpg.Connection, waiting: asyncio.Task[ob
 
 @asynccontextmanager
 async def staged(database_url: str, networks: dict[str, ControlledNetwork] | None = None) -> AsyncGenerator[Stage]:
-    networks = networks or {**memory_networks()}
+    networks = networks or {**memory_networks(WITH_BITCOIN)}
     clock = Clock()
     outside = Outside(MemoryPrices(PRICES), MemoryBotCheck(GOOD_TOKEN), networks, clock)
 
-    server = Config(database_url="", workers_start_delay_seconds=NEVER_SECONDS, database_connect_timeout_seconds=PATIENCE_SECONDS)
+    server = Config(database_url="", offer=WITH_BITCOIN, workers_start_delay_seconds=NEVER_SECONDS, database_connect_timeout_seconds=PATIENCE_SECONDS)
 
     async with swapping(database_url, outside=outside, config=server) as client:
         yield Stage(database_url, client, networks, clock)

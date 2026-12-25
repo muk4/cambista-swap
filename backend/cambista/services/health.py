@@ -106,15 +106,15 @@ class Health:
 
     async def _look(self, since: datetime) -> _Stored:
         await self._database.ping()
-        offered = [asset.code for asset in self._config.offer.assets]
+        offered = {asset.code for asset in self._config.offer.offered}
 
         async with self._database.connection() as connection:
             return _Stored(
-                stuck=tuple(Problem(HealthCode.QUEUE_STUCK, network) for network in await read_stuck_networks(connection)),
-                events=await read_health_events(connection, since),
+                stuck=tuple(Problem(HealthCode.QUEUE_STUCK, network) for network in await read_stuck_networks(connection) if network in offered),
+                events={event for event in await read_health_events(connection, since) if event.network in {"", *offered}},
                 prices_usd=await read_prices(connection),
                 are_prices_stale=await are_prices_older(connection, offered, self._config.stale_prices_seconds),
-                down_networks=await read_down_networks(connection),
+                down_networks=offered & await read_down_networks(connection),
             )
 
     async def _read_balances(self, wallets: list[ServiceWallet]) -> list[Wallet | None]:

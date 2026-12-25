@@ -1,3 +1,4 @@
+import { byAsset } from "./by-asset";
 import type { Dictionary } from "./en";
 
 export const pl: Dictionary = {
@@ -46,7 +47,7 @@ export const pl: Dictionary = {
     tolerance: (percent) => `W jednej transakcji, z dokładnością do ${percent}%.`,
     amount: "Kwota",
     address: (network) => `Adres, ${network}`,
-    usualTime: (asset) => (asset === "SOL" ? "Zwykle poniżej minuty." : "Zwykle 1-2 minuty."),
+    usualTime: (asset) => byAsset(asset, { bitcoin: "Zwykle kilkanaście minut.", ethereum: "Zwykle 1-2 minuty.", solana: "Zwykle poniżej minuty." }),
     confirming: (progress) => `Poczekaj na potwierdzenia wpłaty (${progress})`,
     payingOut: (progress) => `Poczekaj na potwierdzenia wypłaty (${progress})`,
     payingTo: (address) => `Na adres ${address}.`,
@@ -55,7 +56,8 @@ export const pl: Dictionary = {
     refunding: "Zwracamy Twoją wpłatę",
     wrongAmount: (received, asked) => `Wpłacono ${received} zamiast ${asked}.`,
     lateDeposit: "Wpłata dotarła po terminie.",
-    refundTime: (asset) => `Zwrot wyślemy po potwierdzeniu wpłaty, zwykle w ${asset === "SOL" ? "niecałą minutę" : "1-2 minuty"}.`,
+    refundTime: (asset) =>
+      `Zwrot wyślemy po potwierdzeniu wpłaty, zwykle w ${byAsset(asset, { bitcoin: "kilkanaście minut", ethereum: "1-2 minuty", solana: "niecałą minutę" })}.`,
     refunded: "Zwróciliśmy wpłatę",
     refundSent: (amount) => `Zwrot: ${amount}, po odjęciu opłaty sieciowej.`,
     expired: "Czas minął, nie wysyłaj wpłaty",

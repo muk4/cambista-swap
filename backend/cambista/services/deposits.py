@@ -20,6 +20,7 @@ from cambista.db.payments import insert_payout, insert_refund
 from cambista.db.prices import read_prices
 from cambista.db.steps import save_step
 from cambista.db.swaps import lock_swap, read_overdue_swaps, read_watched_addresses, set_missing_watch_deadlines
+from cambista.db.unread_addresses import forget_unread, mark_unread, read_unread
 from cambista.domain.confirm_window import ConfirmWindow, without_silence
 from cambista.domain.events import ConfirmedTransfer, confirmations_event
 from cambista.domain.flow import (
@@ -33,6 +34,7 @@ from cambista.domain.flow import (
     refund_wrong_amount,
     stop_returning_deposits,
 )
+from cambista.domain.health import HealthCode
 from cambista.domain.swap import FURTHER_REFUND_STATUSES, UNSETTLED_STATUSES, SwapStatus
 from cambista.services.network_context import NO_ANSWER
 from cambista.services.swap_addresses import SwapAddresses
@@ -63,8 +65,13 @@ def known_gone_since(deposit: SavedDeposit) -> datetime | None:
 @dataclass(frozen=True)
 class FinishedRead:
     started_at: datetime
+    through: datetime
     is_complete: bool
     is_current: bool
+    unread: frozenset[UUID]
+
+    def of_swap(self, swap_id: UUID) -> FinishedRead:
+        return replace(self, is_complete=self.is_complete and swap_id not in self.unread)
 
 
 @dataclass(frozen=True)
@@ -140,10 +147,11 @@ class Deposits:
         async with self._context.database.connection() as connection, connection.transaction():
             cursor = await lock_chain_state(connection, self._context.asset)
             await set_missing_watch_deadlines(connection, self._context.asset, read_started + self._watch_window)
-            watched = await read_watched_addresses(connection, self._context.asset, self._limits.watch_margin)
+            watched = await read_watched_addresses(connection, self._context.asset, self._limits)
 
         reading = await self._read(watched.keys(), cursor)
 
+        through = read_started - timedelta(seconds=reading.age_seconds)
         found: defaultdict[UUID, list[Deposit]] = defaultdict(list)
 
         for deposit in reading.deposits:
@@ -157,19 +165,25 @@ class Deposits:
                 await self._accept(connection, swap_id, deposits)
 
             await self._stop_returning_at_the_limit(connection, watched.values())
-            watched_now = await read_watched_addresses(connection, self._context.asset, self._limits.watch_margin)
+            unread = frozenset(watched[address] for address in reading.unread)
+            unread_since = await self._follow_unread(connection, unread, read_started) if unread else {}
+            watched_now = await read_watched_addresses(connection, self._context.asset, self._limits)
 
             if is_cursor_unchanged and watched_now.keys() <= watched.keys():
-                read_through = read_started if reading.is_complete else None
-                await save_cursor(connection, self._context.asset, reading.cursor, read_through)
+                await save_cursor(connection, self._context.asset, reading.cursor, through if reading.is_complete else None)
 
             if reading.is_complete:
-                await self._close_overdue(connection, watched.values(), read_started)
+                followed = frozenset(watched.values()) - unread
+                await forget_unread(connection, followed, through)
+                await self._close_overdue(connection, followed, through)
 
             if reading.is_current:
                 await self._outages.end(connection, self._context.asset)
 
-        return FinishedRead(read_started, reading.is_complete, is_current=reading.is_current is not False)
+        await self._tell_about_unread(unread_since, read_started)
+        still_awaited = frozenset(swap_id for swap_id, since in unread_since.items() if since > read_started - self._limits.longest_unread)
+
+        return FinishedRead(read_started, through, reading.is_complete, reading.is_current is not False, still_awaited)
 
     async def _read(self, addresses: Collection[str], cursor: Cursor | None) -> Reading:
         try:
@@ -211,13 +225,33 @@ class Deposits:
                 )
                 await save_step(connection, stop_returning_deposits(swap), self._context.clock())
 
-    async def _close_overdue(self, connection: PoolConnectionProxy, read_swaps: Collection[UUID], read_started: datetime) -> None:
-        for swap_id in await read_overdue_swaps(connection, read_swaps, read_started):
+    async def _close_overdue(self, connection: PoolConnectionProxy, read_swaps: Collection[UUID], through: datetime) -> None:
+        for swap_id in await read_overdue_swaps(connection, read_swaps, through):
             swap = await lock_swap(connection, swap_id)
 
             if swap.status is SwapStatus.WAITING_DEPOSIT:
                 now = self._context.clock()
                 await save_step(connection, expire(swap, now + self._watch_window), now)
+
+    async def _follow_unread(self, connection: PoolConnectionProxy, unread: Collection[UUID], at: datetime) -> dict[UUID, datetime]:
+        for swap_id in await mark_unread(connection, unread, at):
+            logger.error("The provider does not tell what the address of swap %s received, so nobody knows whether it was paid", swap_id)
+
+        unread_since = await read_unread(connection, unread)
+        given_up = [swap_id for swap_id, since in unread_since.items() if since <= at - self._limits.longest_unread]
+
+        for swap_id in await read_overdue_swaps(connection, given_up, at):
+            logger.error("Swap %s failed, because its deadline passed and its address cannot be read", swap_id)
+            step = fail_unconfirmed_deposit(await lock_swap(connection, swap_id), self._limits.longest_unread)
+            await save_step(connection, step, self._context.clock())
+
+        return unread_since
+
+    async def _tell_about_unread(self, unread_since: Mapping[UUID, datetime], at: datetime) -> None:
+        alarm_before = at - timedelta(seconds=self._limits.unread_alarm_seconds)
+
+        if any(since <= alarm_before for since in unread_since.values()):
+            await self._context.journal.note(HealthCode.PROVIDER_DOWN, self._context.asset)
 
     async def _check(self, asked: Sequence[SavedDeposit], read: FinishedRead) -> None:
         states = await self._ask(asked)
@@ -225,7 +259,7 @@ class Deposits:
         async with self._context.database.connection() as connection, connection.transaction():
             swap = await lock_swap(connection, asked[0].swap_id)
             unpaid = await read_unpaid_deposits(connection, swap.id, self._limits.further_deposits)
-            answers = Answers(unpaid, states, read, timedelta(seconds=self._limits.gone_seconds))
+            answers = Answers(unpaid, states, read.of_swap(swap.id), timedelta(seconds=self._limits.gone_seconds))
             main = next((deposit for deposit in answers.unpaid if deposit.is_main), None)
 
             if main is not None:
@@ -285,7 +319,7 @@ class Deposits:
             event = confirmations_event(ConfirmedTransfer.DEPOSIT, counted, self._context.required_confirmations)
             await add_event(connection, swap.id, event, self._context.clock())
 
-        if not answers.are_all_in or answers.read.started_at < window.deadline:
+        if not answers.are_all_in or answers.read.through < window.deadline:
             return swap
 
         logger.warning("The %s deposit %s was not confirmed in time, so its swap failed", self._context.asset, main.id)

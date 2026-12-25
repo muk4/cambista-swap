@@ -38,7 +38,7 @@ Explorer links: `/tx/{hash}` and `/address/{address}`.
 | Expired | Deadline passed with no deposit | Time is up, do not send a deposit. A deposit that arrives by [time] will be refunded, minus the network fee. |
 | Refund in progress | Wrong amount or deposit after the deadline | We are refunding your deposit. [Reason]. We send the refund after the deposit is confirmed, usually within [time]. |
 | Refunded | Refund confirmed | We refunded your deposit. [Reason]. Refund: [amount], after the network fee. |
-| Failed | No confirmations for 24 hours, failed payout or refund, deposit smaller than the fee | The swap failed, contact us. Your deposit is recorded, do not send another one. Further deposits to this address are not returned automatically. Contact us about them. |
+| Failed | No confirmations for 24 hours, a Bitcoin deposit address that cannot be read for 6 hours, failed payout or refund, deposit smaller than the fee | The swap failed, contact us. Your deposit is recorded, do not send another one. Further deposits to this address are not returned automatically. Contact us about them. |
 
 Final statuses are Completed, Expired, Refunded and Failed. Only Expired can still change, to Refund in progress.
 
@@ -81,7 +81,7 @@ The counter (x/N) and the "confirmations" events are the same for every network.
 | FR-16 | A swap expires after the deadline, but only once a check of the address finds no deposit. A deposit detected before the status changes to Expired is on time, also after a break in the service. Time is measured by the server clock, not by block timestamps. |
 | FR-17 | The first detected deposit decides the swap. An amount within tolerance gives "Waiting for confirmations", any other gives "Refund in progress". |
 | FR-18 | When an unconfirmed deposit disappears from the network, the status does not change. The next deposit to that address takes its place, and the amount is checked again. |
-| FR-19 | A deposit without the required confirmations 24 hours after detection ends the swap with the Failed status. |
+| FR-19 | A deposit without the required confirmations 24 hours after detection ends the swap with the Failed status. So does a Bitcoin deposit address that nobody can read for 6 hours, once the time to deposit has passed. |
 | FR-20 | Tokens and deposits from contracts are ignored and are not returned. |
 
 ### D. Payout
@@ -91,7 +91,7 @@ The counter (x/N) and the "confirmations" events are the same for every network.
 | FR-21 | Rates are kept in a database table that is refreshed every 60 seconds. The form and swaps take the rate from this table. When refreshing fails, the last rate stays, and the user sees it on the page. |
 | FR-22 | After the deposit is confirmed the system sends the payout on its own, calculated from the amount actually received. The service pays the payout network fee and calculates it before every transaction, because for example an ETH payout to a new address costs much more gas. |
 | FR-23 | One payment is one signed transaction. It is saved to the database before sending, and the system resends it every few seconds, also after a restart, until it is confirmed. It never signs a second one. The network fee is 2-3 times higher than the market fee. |
-| FR-24 | Before signing, the system checks that the transfer will go through. When it will not (e.g. no funds), it tries again after 1, 10 and 60 minutes, then the swap gets the Failed status. After signing, the swap gets the Failed status when the network rejects the transaction or executes it with an error, when the transaction expires, or when it is not confirmed within an hour. |
+| FR-24 | Before signing, the system checks that the transfer will go through. When it will not (e.g. no funds), it tries again after 1, 10 and 60 minutes, then the swap gets the Failed status. After signing, the swap gets the Failed status when the network rejects the transaction or executes it with an error, when the transaction expires, or when it is not confirmed within an hour, on Bitcoin within 3 hours. |
 
 ### E. Refunds and errors
 

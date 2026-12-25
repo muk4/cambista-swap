@@ -88,7 +88,7 @@ class Payments:
     async def run_once(self) -> None:
         async with self._context.database.connection() as connection, connection.transaction(isolation="repeatable_read", readonly=True):
             is_down = await self._is_down(connection)
-            ledger = await read_ledger(connection, self._context.asset, self._context.clock(), self._deposit_limits)
+            ledger = await read_ledger(connection, self._context.asset, self._context.clock(), self._deposit_limits, self._limits.recent_payouts)
 
         self._forget_payments_other_than(ledger)
         collections = ledger.part(collections=True)
@@ -213,7 +213,14 @@ class Payments:
                 continue
 
             last_tx = ledger.last_txs.get(payment.from_index)
-            transfer = Transfer(payment.from_index, payment.to_address, payment.amount, after=last_tx and last_tx.chain_data)
+            transfer = Transfer(
+                payment.from_index,
+                payment.to_address,
+                payment.amount,
+                after=last_tx and last_tx.chain_data,
+                deposit=payment.deposit_hash,
+                recent=ledger.recent_payouts if payment.from_index is None else (),
+            )
 
             try:
                 tx = await self._context.answer(self._context.network.sign(transfer))

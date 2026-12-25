@@ -301,6 +301,20 @@ async def test_the_24_hours_are_compared_with_the_start_of_the_read(stage: Stage
     assert await stage.status(swap) == "completed"
 
 
+async def test_the_24_hours_end_only_when_the_oldest_answer_came_after_them(
+    stage: Stage, copy: Copy, swap: dict[str, str], eth: InterferingNetwork
+) -> None:
+    await lost(stage, copy, swap)
+    stage.clock.advance(DAY - GONE)
+    eth.age_seconds = 1
+    await copy.find_deposits()
+    assert await stage.status(swap) == "confirming"
+
+    eth.age_seconds = 0
+    await copy.find_deposits()
+    assert await stage.status(swap) == "failed"
+
+
 async def test_a_swap_does_not_fail_while_one_of_its_deposits_was_not_asked_about(
     stage: Stage, copy: Copy, swap: dict[str, str], eth: InterferingNetwork
 ) -> None:

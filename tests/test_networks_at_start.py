@@ -3,17 +3,20 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
+from bitcoin_switch import WITH_BITCOIN
 from interfering_network import InterferingNetwork, never_answers, provider_down
 from local_ethereum import DEPOSIT_SEED, PAYOUT_SEED
+from mempool_stand_in import mempool_stand_in
 from scripted_provider import API_KEY, scripted_provider
 from serving import eventually, health, outside_world, serving
 from swapping import ETH_TO_SOL, SOL_TO_ETH, create, swapping
 
 from cambista.chains.base import WrongNetworkError
+from cambista.chains.btc.keys import BitcoinKeys
 from cambista.chains.eth.keys import EthereumKeys
 from cambista.chains.sol.keys import SolanaKeys
 from cambista.config import Config, load_config
-from cambista.main import create_app, outside_networks
+from cambista.main import bitcoin_network, create_app, outside_networks
 
 if TYPE_CHECKING:
     from httpx import AsyncClient
@@ -96,6 +99,28 @@ def test_all_the_keys_turn_both_networks_on() -> None:
     for asset, network in networks.items():
         assert network.payout_address() == keys[asset]("PAYOUT_SEED", PAYOUT_SEED).address(0)
         assert network.deposit_address(1) == keys[asset]("DEPOSIT_SEED", DEPOSIT_SEED).address(1)
+
+
+async def test_bitcoin_starts_with_the_same_keys_once_it_is_switched_on() -> None:
+    config = replace(load_config({**DATABASE, **KEYS}), offer=WITH_BITCOIN)
+    networks = outside_networks(config)
+
+    assert list(networks) == ["ETH", "SOL", "BTC"]
+    assert networks["BTC"].payout_address() == BitcoinKeys("PAYOUT_SEED", PAYOUT_SEED, "signet").address(0)
+    assert networks["BTC"].deposit_address(1) == BitcoinKeys("DEPOSIT_SEED", DEPOSIT_SEED, "signet").address(1)
+
+
+async def test_the_server_does_not_start_when_the_bitcoin_provider_is_not_on_signet(database_url: str) -> None:
+    async with mempool_stand_in("0" * 64) as provider:
+        config = replace(Config(database_url=database_url), offer=WITH_BITCOIN, payout_seed=PAYOUT_SEED, deposit_seed=DEPOSIT_SEED)
+        network = bitcoin_network(replace(config, bitcoin=replace(config.bitcoin, provider_url=provider.url)))
+        world = outside_world()
+
+        with pytest.raises(WrongNetworkError, match="instead of 00000008819873e9"):
+            async with serving(config, outside=replace(world, networks={**world.networks, "BTC": network}, close=(network.close,))):
+                pass
+
+        assert [*provider.asked] == ["block-height"]
 
 
 @pytest.mark.parametrize("missing", KEYS)

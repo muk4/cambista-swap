@@ -17,6 +17,7 @@ export const config = {
   copiedNoticeMs: 4000,
   addressMaxLength: 128,
   isBotCheckOn: offer.isBotCheckOn,
+  isBitcoinOn: offer.isBitcoinOn,
   turnstileTimeoutMs: 30_000,
   turnstileSiteKey: TURNSTILE_SITE_KEY,
   turnstileScriptUrl: "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit",

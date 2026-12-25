@@ -66,9 +66,11 @@ class InterferingNetwork:
         self.after: dict[str, Interference] = {}
         self.calls: list[str] = []
         self.receivers: list[str] = []
+        self.transfers: list[Transfer] = []
         self.outdated_balance: Decimal | None = None
         self.stands_still = False
         self.asks_nothing = False
+        self.age_seconds: float = 0
 
     def is_valid_address(self, address: str) -> bool:
         return self._network.is_valid_address(address)
@@ -93,7 +95,10 @@ class InterferingNetwork:
         if self.asks_nothing:
             return replace(reading, is_current=None)
 
-        return replace(reading, is_complete=False, is_current=False) if self.stands_still else reading
+        if self.stands_still:
+            return replace(reading, is_complete=False, is_current=False)
+
+        return replace(reading, age_seconds=self.age_seconds)
 
     async def deposit_state(self, deposit: Deposit) -> TxState:
         return await self._around("deposit_state", lambda: self._network.deposit_state(deposit))
@@ -103,6 +108,7 @@ class InterferingNetwork:
 
     async def sign(self, transfer: Transfer) -> SignedTx:
         self.receivers.append(transfer.to_address)
+        self.transfers.append(transfer)
 
         return await self._around("sign", lambda: self._network.sign(transfer))
 

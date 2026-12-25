@@ -8,7 +8,7 @@ if TYPE_CHECKING:
 
 
 def asset_choices(offer: Offer) -> dict[str, JsonValue]:
-    return {"enum": [asset.code for asset in offer.assets]}
+    return {"enum": [asset.code for asset in offer.offered]}
 
 
 def amount_shape(digits: AmountFormat) -> str:

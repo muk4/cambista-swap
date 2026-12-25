@@ -54,7 +54,7 @@ export class FaucetClaim {
   readonly done = output();
 
   protected readonly texts = inject(Texts);
-  protected readonly assets = offer.assets;
+  protected readonly assets = offer.faucetAssets;
   protected readonly networks = offer.networks;
   protected readonly address = computed(() => this.addresses()[this.asset()] ?? "");
   protected readonly amount = computed(() => this.amounts()?.[this.asset()] ?? "");

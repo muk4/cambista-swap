@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -19,10 +19,13 @@ RENDER_CLIENT_ADDRESS_HEADER = "CF-Connecting-IP"
 
 MEMORY_WALLET_FUNDS = Decimal(100)
 
+IS_BITCOIN_ON = False
+
 OFFER = Offer(
     assets=(
         Asset("ETH", 18, "Ethereum", "Ethereum Sepolia", 6, "https://sepolia.etherscan.io/{path}", ignores_address_case=True),
         Asset("SOL", 9, "Solana", "Solana devnet", 1, "https://explorer.solana.com/{path}?cluster=devnet"),
+        Asset("BTC", 8, "Bitcoin", "Bitcoin signet", 1, "https://mempool.space/signet/{path}"),
     ),
     fees={RateType.FLOATING: Decimal("0.03"), RateType.FIXED: Decimal("0.04")},
     minimum_usd=Decimal(2),
@@ -35,6 +38,7 @@ OFFER = Offer(
     wallet_share=Decimal("0.9"),
     daily_payout_usd=Decimal(500),
     active_swaps=20,
+    switched_off=() if IS_BITCOIN_ON else ("BTC",),
 )
 
 DEPOSIT_LIMITS = DepositLimits(
@@ -44,16 +48,26 @@ DEPOSIT_LIMITS = DepositLimits(
     lost_check_seconds=3600,
     further_deposits=10,
     watch_margin_seconds=300,
+    unread_alarm_seconds=600,
+    unread_seconds=21_600,
 )
 
 PAYMENT_LIMITS = PaymentLimits(
-    retry_waits_seconds=(60, 600, 3600), confirm_seconds=3600, counted_silence_seconds=60, refusals=120, unanswered_seconds=600
+    retry_waits_seconds=(60, 600, 3600), confirm_seconds=3600, counted_silence_seconds=60, refusals=120, unanswered_seconds=600, recent_payouts=20
 )
+
+SLOW_CONFIRM_SECONDS = {"BTC": 10_800}
 
 COLLECTION_LIMITS = CollectionLimits(tries=3, retry_seconds=86400, given_up_check_seconds=600)
 
 FAUCET_LIMITS = FaucetLimits(
-    usd=Decimal(10), daily_usd=Decimal(100), claim_window_seconds=86400, answer_wait_seconds=8, check_seconds=0.5, forget_seconds=600
+    assets=("ETH", "SOL"),
+    usd=Decimal(10),
+    daily_usd=Decimal(100),
+    claim_window_seconds=86400,
+    answer_wait_seconds=8,
+    check_seconds=0.5,
+    forget_seconds=600,
 )
 
 EXAMPLE_LIMITS = ExampleLimits(deposit_asset="ETH", payout_asset="SOL", usd=Decimal(2), daily=50)
@@ -100,13 +114,49 @@ class SolanaConfig:
     requests_for_read: int = 25
 
 
+@dataclass(frozen=True)
+class BitcoinConfig:
+    provider_url: str = "https://mempool.space/signet/api"
+    network: str = "signet"
+    genesis_hash: str = "00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6"
+    call_seconds: float = 8
+    first_pause_seconds: float = 5
+    longest_pause_seconds: float = 120
+    patience_seconds: float = 90
+    tip_seconds: float = 60
+    newest_block_seconds: float = 10_800
+    reread_seconds: float = 120
+    reads_at_once: int = 2
+    kept_seconds: float = 300
+    answer_seconds: float = 20
+    doubt_seconds: float = 120
+    doubted_answer_seconds: float = 3
+    lost_answer_seconds: float = 60
+    listen_seconds: float = 1
+    ping_seconds: float = 30
+    reconnect_seconds: float = 15
+    tracked_addresses: int = 1000
+    most_answer_bytes: int = 4_000_000
+    fee_multiplier: Decimal = Decimal("2.5")
+    lowest_fee_rate: Decimal = Decimal(2)
+    highest_fee_rate: Decimal = Decimal(50)
+    replacement_multiplier: Decimal = Decimal("1.25")
+    replacement_step: Decimal = Decimal(1)
+    known_payouts: int = 3
+    input_vbytes: int = 68
+    usual_vbytes: int = 141
+    most_inputs: int = 50
+
+
 ETHEREUM = EthereumConfig()
 
 SOLANA = SolanaConfig()
 
+BITCOIN = BitcoinConfig()
+
 KEY_VARIABLES = ("ALCHEMY_API_KEY", "PAYOUT_SEED", "DEPOSIT_SEED")
 
-MEMORY_NETWORK_FEES = {"ETH": Decimal("0.0001"), "SOL": Decimal("0.00001")}
+MEMORY_NETWORK_FEES = {"ETH": Decimal("0.0001"), "SOL": Decimal("0.00001"), "BTC": Decimal("0.00001")}
 
 
 @dataclass(frozen=True)
@@ -126,6 +176,7 @@ class Config:
     offer: Offer = OFFER
     deposit_limits: DepositLimits = DEPOSIT_LIMITS
     payment_limits: PaymentLimits = PAYMENT_LIMITS
+    slow_confirm_seconds: Mapping[str, float] = field(default_factory=lambda: SLOW_CONFIRM_SECONDS)
     collection_limits: CollectionLimits = COLLECTION_LIMITS
     faucet: FaucetLimits = FAUCET_LIMITS
     example: ExampleLimits = EXAMPLE_LIMITS
@@ -159,6 +210,7 @@ class Config:
     turnstile_secret_key: str = field(default="", repr=False)
     ethereum: EthereumConfig = ETHEREUM
     solana: SolanaConfig = SOLANA
+    bitcoin: BitcoinConfig = BITCOIN
     alchemy_api_key: str = field(default="", repr=False)
     payout_seed: str = field(default="", repr=False)
     deposit_seed: str = field(default="", repr=False)
@@ -169,6 +221,9 @@ class Config:
     request_limit_max_addresses: int = 10_000
     request_limit_ipv6_prefix_bits: int = 64
     client_address_header: str = ""
+
+    def payment_limits_of(self, asset: str) -> PaymentLimits:
+        return replace(self.payment_limits, confirm_seconds=self.slow_confirm_seconds.get(asset, self.payment_limits.confirm_seconds))
 
 
 def required(environment: Mapping[str, str], name: str) -> str:

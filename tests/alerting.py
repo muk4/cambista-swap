@@ -65,7 +65,7 @@ async def watched(
     silent: tuple[str, ...] = (),
     unchecked: tuple[str, ...] = (),
 ) -> AsyncGenerator[Watched]:
-    networks = memory_networks()
+    networks = memory_networks(config.offer)
     lines = {asset: InterferingNetwork(network) for asset, network in networks.items()}
     clock = Clock()
 

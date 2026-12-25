@@ -27,7 +27,7 @@ def owes_nothing(now: str, further: str, margin: str) -> str:
 
     return f"""
         swaps.status = '{SwapStatus.COMPLETED}' AND NOT swaps.is_deposit_limit_reached
-        AND {is_watch_over(margin)}
+        AND {is_watch_over(margin)} AND swaps.unread_since IS NULL
         AND NOT EXISTS (SELECT FROM deposits WHERE deposits.swap_id = swaps.id OFFSET {further})
         AND NOT EXISTS (
             SELECT FROM deposits LEFT JOIN payments ON {PAYMENT_OF_A_DEPOSIT}

@@ -189,12 +189,12 @@ export interface components {
              * Deposit Asset
              * @enum {string}
              */
-            deposit_asset: "ETH" | "SOL";
+            deposit_asset: "ETH" | "SOL" | "BTC";
             /**
              * Payout Asset
              * @enum {string}
              */
-            payout_asset: "ETH" | "SOL";
+            payout_asset: "ETH" | "SOL" | "BTC";
             /** Deposit Amount */
             deposit_amount: string;
             /** Payout Amount */
@@ -223,7 +223,7 @@ export interface components {
              * Asset
              * @enum {string}
              */
-            asset: "ETH" | "SOL";
+            asset: "ETH" | "SOL" | "BTC";
             /** Amount */
             amount: string;
             /** Tx Hash */
@@ -240,7 +240,7 @@ export interface components {
              * Asset
              * @enum {string}
              */
-            asset: "ETH" | "SOL";
+            asset: "ETH" | "SOL" | "BTC";
             /** Address */
             address: string;
             /**
@@ -264,12 +264,12 @@ export interface components {
              * Deposit Asset
              * @enum {string}
              */
-            deposit_asset: "ETH" | "SOL";
+            deposit_asset: "ETH" | "SOL" | "BTC";
             /**
              * Payout Asset
              * @enum {string}
              */
-            payout_asset: "ETH" | "SOL";
+            payout_asset: "ETH" | "SOL" | "BTC";
             rate_type: components["schemas"]["RateType"];
             /** Amount */
             amount: string;
@@ -334,12 +334,12 @@ export interface components {
              * Deposit Asset
              * @enum {string}
              */
-            deposit_asset: "ETH" | "SOL";
+            deposit_asset: "ETH" | "SOL" | "BTC";
             /**
              * Payout Asset
              * @enum {string}
              */
-            payout_asset: "ETH" | "SOL";
+            payout_asset: "ETH" | "SOL" | "BTC";
             rate_type: components["schemas"]["RateType"];
             /** Deposit Amount */
             deposit_amount: string;
@@ -395,7 +395,7 @@ export interface components {
              * Asset
              * @enum {string}
              */
-            asset: "ETH" | "SOL";
+            asset: "ETH" | "SOL" | "BTC";
             /** Is Test */
             is_test: boolean;
             /** Address */
@@ -477,8 +477,8 @@ export interface operations {
     get_quote_quote_get: {
         parameters: {
             query: {
-                deposit_asset: "ETH" | "SOL";
-                payout_asset: "ETH" | "SOL";
+                deposit_asset: "ETH" | "SOL" | "BTC";
+                payout_asset: "ETH" | "SOL" | "BTC";
                 rate_type: components["schemas"]["RateType"];
                 amount?: string | null;
             };
@@ -817,7 +817,8 @@ export interface operations {
 export const offer = {
   "assets": [
     "ETH",
-    "SOL"
+    "SOL",
+    "BTC"
   ],
   "feePercent": {
     "floating": "3",
@@ -839,9 +840,20 @@ export const offer = {
       "name": "Solana devnet",
       "explorer": "https://explorer.solana.com/{path}?cluster=devnet",
       "decimals": 9
+    },
+    "BTC": {
+      "chain": "Bitcoin",
+      "name": "Bitcoin signet",
+      "explorer": "https://mempool.space/signet/{path}",
+      "decimals": 8
     }
   },
   "ethereumChainId": 11155111,
   "tolerancePercent": "2",
-  "isBotCheckOn": false
+  "faucetAssets": [
+    "ETH",
+    "SOL"
+  ],
+  "isBotCheckOn": false,
+  "isBitcoinOn": false
 } as const;

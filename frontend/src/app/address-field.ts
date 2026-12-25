@@ -1,7 +1,7 @@
 import { computed, Directive, inject, input } from "@angular/core";
-import { offer } from "./api/schema";
 import { config } from "./config";
 import type { AssetCode } from "./swap-form/quotes";
+import { byAsset } from "./texts/by-asset";
 import { Texts } from "./texts/texts";
 
 @Directive({
@@ -21,5 +21,7 @@ export class AddressField {
   private readonly texts = inject(Texts);
 
   protected readonly maxLength = config.addressMaxLength;
-  protected readonly placeholder = computed(() => (offer.networks[this.asset()].chain === "Ethereum" ? "0x..." : this.texts.current().solanaAddress));
+  protected readonly placeholder = computed(() =>
+    byAsset(this.asset(), { bitcoin: "tb1...", ethereum: "0x...", solana: this.texts.current().solanaAddress }),
+  );
 }
