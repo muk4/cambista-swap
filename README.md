@@ -1,6 +1,6 @@
 # Cambista Swap
 
-Public demo of crypto-to-crypto swaps between Bitcoin, Ethereum and Solana on test networks.
+Public demo of crypto-to-crypto swaps between Bitcoin, Ethereum and Solana on test networks. Ethereum and Solana work now, Bitcoin comes in stage 2.
 
 ## Context
 
@@ -17,7 +17,7 @@ The process:
 
 - Backend: Python, FastAPI, PostgreSQL
 - Frontend: Angular 21, PrimeNG 21
-- Networks: Ethereum Sepolia, Solana devnet, Bitcoin signet
+- Networks: Ethereum Sepolia, Solana devnet, later Bitcoin signet
 - Hosting: Render (backend), Cloudflare Pages (frontend), Supabase (database)
 
 ## Running it locally
@@ -25,14 +25,16 @@ The process:
 Needs Node 24, [uv](https://docs.astral.sh/uv/) and Docker. The networks are simulated in memory, so no keys and no coins are needed.
 
 1. `npm ci`
-2. `npm run local` starts the database, the server and the page at http://localhost:4200. Stop it with Ctrl+C.
+2. `npm run local` starts the database, the server and the page at http://localhost:4200. It needs the ports 4200, 8000 and 5433 free. Stop it with Ctrl+C.
 3. Create a swap on the page, copy its link and run `npm run fake-deposit -- <link>`. The page then goes through the whole swap in about a minute.
 
-Any valid addresses will do, for example `So11111111111111111111111111111111111111112` for Solana and `0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed` for Ethereum. An amount after the link, as in `npm run fake-deposit -- <link> 0.5`, deposits that amount instead of the right one. More than 2% off, it is refunded, and at or below the simulated network fee (0.0001 ETH or 0.00001 SOL) the swap fails. The simulated networks forget everything when the server stops, while the swaps stay in the database. `docker compose down` removes the database.
+Any valid addresses will do, for example `So11111111111111111111111111111111111111112` for Solana and `0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed` for Ethereum. An amount after the link, as in `npm run fake-deposit -- <link> 0.5`, deposits that amount instead of the right one. More than 2% off, it is refunded, and at or below the simulated network fee (0.0001 ETH or 0.00001 SOL) the swap fails. The simulated networks forget everything when the server stops, while the swaps stay in the database. `docker compose down -v` removes the database.
 
 ## Tests
 
 `npm run check` runs every gate with the networks simulated in memory. `npm run test:full` runs the scenarios with real transactions on local networks in Docker: Ethereum on [Anvil](https://getfoundry.sh/anvil/overview), Solana on [solana-test-validator](https://docs.anza.xyz/cli/examples/test-validator). The first run builds a small image with the validator from its official release. Both need Docker, and the containers disappear with the tests.
+
+One of these tests kills the running server again and again during swaps and then counts every transaction that left the wallets. Its kills follow a fixed seed, another one is given with `npm run test:full -- --restart-seed=7`.
 
 ## A stuck Ethereum transaction
 
