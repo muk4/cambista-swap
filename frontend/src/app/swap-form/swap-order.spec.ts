@@ -18,6 +18,10 @@ function timesSaid(order: OrderPage, sentence: string): number {
   return (order.page.textContent ?? "").split(sentence).length - 1;
 }
 
+function startingState(order: OrderPage) {
+  return [timesSaid(order, "The server is starting, this can take up to a minute."), order.button.getAttribute("aria-disabled")];
+}
+
 describe("swap order fields", () => {
   useFakeClock();
 
@@ -372,10 +376,7 @@ describe("swap order after a refusal", () => {
     (await sent(order)).error(new ProgressEvent("error"));
     await order.wait(0);
 
-    expect([timesSaid(order, "The server is starting, this can take up to a minute."), order.button.getAttribute("aria-disabled")]).toEqual([
-      1,
-      null,
-    ]);
+    expect(startingState(order)).toEqual([1, null]);
   });
 
   it("gives up on a request that never ends", async () => {
@@ -384,9 +385,6 @@ describe("swap order after a refusal", () => {
     await sent(order);
     await order.wait(config.serverRequestTimeoutMs);
 
-    expect([timesSaid(order, "The server is starting, this can take up to a minute."), order.button.getAttribute("aria-disabled")]).toEqual([
-      1,
-      null,
-    ]);
+    expect(startingState(order)).toEqual([1, null]);
   });
 });
