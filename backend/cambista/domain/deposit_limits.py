@@ -12,6 +12,7 @@ class DepositLimits:
     watch_margin_seconds: float
     unread_alarm_seconds: float
     unread_seconds: float
+    unread_break_seconds: float
 
     @property
     def watch_margin(self) -> timedelta:
@@ -20,3 +21,11 @@ class DepositLimits:
     @property
     def longest_unread(self) -> timedelta:
         return timedelta(seconds=self.unread_seconds)
+
+    @property
+    def longest_unread_break(self) -> timedelta:
+        return timedelta(seconds=self.unread_break_seconds)
+
+    @property
+    def unread_alarm(self) -> timedelta:
+        return timedelta(seconds=self.unread_alarm_seconds)

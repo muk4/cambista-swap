@@ -21,7 +21,8 @@ class TxOrdering(Enum):
     SHUFFLE = 0
     UNTOUCHED = 1
 
-class Script: ...
+class Script:
+    def __init__(self, raw_output_script: bytes) -> None: ...
 
 class Address:
     def __init__(self, address: str, network: Network) -> None: ...

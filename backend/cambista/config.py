@@ -50,6 +50,7 @@ DEPOSIT_LIMITS = DepositLimits(
     watch_margin_seconds=300,
     unread_alarm_seconds=600,
     unread_seconds=21_600,
+    unread_break_seconds=300,
 )
 
 PAYMENT_LIMITS = PaymentLimits(

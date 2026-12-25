@@ -165,23 +165,23 @@ class Deposits:
                 await self._accept(connection, swap_id, deposits)
 
             await self._stop_returning_at_the_limit(connection, watched.values())
-            unread = frozenset(watched[address] for address in reading.unread)
-            unread_since = await self._follow_unread(connection, unread, read_started) if unread else {}
+            unread = {watched[address]: read_started - timedelta(seconds=age) for address, age in reading.unread.items()}
+            unread_for = await self._follow_unread(connection, unread, read_started) if unread else {}
             watched_now = await read_watched_addresses(connection, self._context.asset, self._limits)
 
             if is_cursor_unchanged and watched_now.keys() <= watched.keys():
                 await save_cursor(connection, self._context.asset, reading.cursor, through if reading.is_complete else None)
 
             if reading.is_complete:
-                followed = frozenset(watched.values()) - unread
+                followed = frozenset(watched.values()) - unread.keys()
                 await forget_unread(connection, followed, through)
                 await self._close_overdue(connection, followed, through)
 
             if reading.is_current:
                 await self._outages.end(connection, self._context.asset)
 
-        await self._tell_about_unread(unread_since, read_started)
-        still_awaited = frozenset(swap_id for swap_id, since in unread_since.items() if since > read_started - self._limits.longest_unread)
+        await self._tell_about_unread(unread_for)
+        still_awaited = frozenset(swap_id for swap_id, lasted in unread_for.items() if lasted < self._limits.longest_unread)
 
         return FinishedRead(read_started, through, reading.is_complete, reading.is_current is not False, still_awaited)
 
@@ -233,24 +233,25 @@ class Deposits:
                 now = self._context.clock()
                 await save_step(connection, expire(swap, now + self._watch_window), now)
 
-    async def _follow_unread(self, connection: PoolConnectionProxy, unread: Collection[UUID], at: datetime) -> dict[UUID, datetime]:
-        for swap_id in await mark_unread(connection, unread, at):
-            logger.error("The provider does not tell what the address of swap %s received, so nobody knows whether it was paid", swap_id)
+    async def _follow_unread(self, connection: PoolConnectionProxy, unread: Mapping[UUID, datetime], at: datetime) -> dict[UUID, timedelta]:
+        before = await read_unread(connection, unread)
+        await mark_unread(connection, unread, self._limits.longest_unread_break)
+        unread_for = await read_unread(connection, unread)
+        given_up = [swap_id for swap_id, lasted in unread_for.items() if lasted >= self._limits.longest_unread]
 
-        unread_since = await read_unread(connection, unread)
-        given_up = [swap_id for swap_id, since in unread_since.items() if since <= at - self._limits.longest_unread]
+        for swap_id, lasted in unread_for.items():
+            if lasted >= self._limits.unread_alarm > before.get(swap_id, timedelta()):
+                logger.error("The provider does not tell what the address of swap %s received, so nobody knows whether it was paid", swap_id)
 
         for swap_id in await read_overdue_swaps(connection, given_up, at):
             logger.error("Swap %s failed, because its deadline passed and its address cannot be read", swap_id)
             step = fail_unconfirmed_deposit(await lock_swap(connection, swap_id), self._limits.longest_unread)
             await save_step(connection, step, self._context.clock())
 
-        return unread_since
+        return unread_for
 
-    async def _tell_about_unread(self, unread_since: Mapping[UUID, datetime], at: datetime) -> None:
-        alarm_before = at - timedelta(seconds=self._limits.unread_alarm_seconds)
-
-        if any(since <= alarm_before for since in unread_since.values()):
+    async def _tell_about_unread(self, unread_for: Mapping[UUID, timedelta]) -> None:
+        if any(lasted >= self._limits.unread_alarm for lasted in unread_for.values()):
             await self._context.journal.note(HealthCode.PROVIDER_DOWN, self._context.asset)
 
     async def _check(self, asked: Sequence[SavedDeposit], read: FinishedRead) -> None:

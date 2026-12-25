@@ -11,6 +11,7 @@ from cambista.chains.btc.satoshi import from_satoshi, to_satoshi
 from cambista.chains.btc.saved_data import Spent
 from cambista.chains.btc.sendings import Sendings
 from cambista.chains.btc.signer import BitcoinSigner, DustError, NotEnoughError, Payment
+from cambista.chains.btc.unused_address import unused_address
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection
@@ -39,7 +40,7 @@ class BitcoinNetwork(OwnAddresses["BitcoinKeys"]):
         self._provider = provider
         self._config = config
         self._coins = Coins(provider, config)
-        self._reader = DepositReader(provider, config)
+        self._reader = DepositReader(provider, config, unused_address(payout_keys.network))
         self._signer = BitcoinSigner(provider, payout_keys.network, config)
         self._states = RememberedStates(provider.now, config)
         self._sendings = Sendings(provider.now, config)
