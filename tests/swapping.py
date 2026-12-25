@@ -29,6 +29,9 @@ ETH_TO_SOL = {
     "turnstile_token": GOOD_TOKEN,
 }
 SOL_TO_ETH = {"deposit_asset": "SOL", "payout_asset": "ETH", "amount": "0.1", "payout_address": REFUND_ETH, "refund_address": PAYOUT_SOL}
+SOME_BTC = "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn"
+ETH_TO_BTC = {"payout_asset": "BTC", "payout_address": SOME_BTC}
+BTC_TO_ETH = {"deposit_asset": "BTC", "payout_asset": "ETH", "amount": "0.0003", "payout_address": REFUND_ETH, "refund_address": SOME_BTC}
 DOUBLE_ETH = {**PRICES, "ETH": Decimal(3200)}
 
 

@@ -8,7 +8,7 @@ from collecting import MARGIN, WATCH
 from failing_payments import HOUR, MINUTE, OTHER_ETH
 from interfering_network import Crash, InterferingNetwork, crash, signing_together
 from local_solana import LocalSolana
-from swapping import ETH_TO_SOL, SOL_TO_ETH
+from swapping import BTC_TO_ETH, ETH_TO_BTC, ETH_TO_SOL, SOL_TO_ETH
 
 from cambista.chains.base import TxKind
 from cambista.config import DEPOSIT_LIMITS, OFFER, PAYMENT_LIMITS, Config
@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 pytestmark = [pytest.mark.anyio, pytest.mark.both_modes]
 
-OTHER_ADDRESSES = {"ETH": OTHER_ETH, "SOL": "5F86TNSTre3CYwZd1wELsGQGhqG2HkN3d8zxhbyBSnzm"}
+OTHER_ADDRESSES = {"ETH": OTHER_ETH, "SOL": "5F86TNSTre3CYwZd1wELsGQGhqG2HkN3d8zxhbyBSnzm", "BTC": "2MzQwSSnBHWHqSAqtTVQ6v47XtaisrJa1Vc"}
 MOST_PASSES = 20
 
 
@@ -29,6 +29,7 @@ class Way:
     payout: str
     form: dict[str, str]
     wrong_amount: str
+    dust: str
 
     def deposits(self, stage: Stage) -> ControlledNetwork:
         return stage.networks[self.deposit]
@@ -37,10 +38,12 @@ class Way:
         return stage.networks[self.payout]
 
 
-ETH_IN = Way("ETH", "SOL", ETH_TO_SOL, "0.5")
-SOL_IN = Way("SOL", "ETH", SOL_TO_ETH, "0.05")
+ETH_IN = Way("ETH", "SOL", ETH_TO_SOL, "0.5", "0.000000001")
+SOL_IN = Way("SOL", "ETH", SOL_TO_ETH, "0.05", "0.000000001")
+TO_BTC = Way("ETH", "BTC", {**ETH_TO_SOL, **ETH_TO_BTC}, "0.5", "0.000000001")
+BTC_IN = Way("BTC", "ETH", BTC_TO_ETH, "0.0005", "0.000005")
 
-both_ways = pytest.mark.parametrize("way", [ETH_IN, SOL_IN], ids=["ETH to SOL", "SOL to ETH"])
+both_ways = pytest.mark.parametrize("way", [ETH_IN, SOL_IN, TO_BTC, BTC_IN], ids=["ETH to SOL", "SOL to ETH", "ETH to BTC", "BTC to ETH"])
 
 
 async def finish(stage: Stage, copy: Copy, swap: dict[str, str], end: str, payments: int = 0) -> None:
@@ -177,7 +180,7 @@ async def test_a_further_deposit_during_the_payout_goes_back_and_leaves_the_payo
 async def test_a_deposit_the_fee_takes_whole_is_not_sent_back(stage: Stage, way: Way) -> None:
     async with stage.copy() as copy:
         swap = await stage.create(**way.form)
-        stage.deposit(swap, "0.000000001")
+        stage.deposit(swap, way.dust)
         await finish(stage, copy, swap, "failed")
 
     assert (await stage.read(swap))["reason"] == "below_fee"
@@ -345,7 +348,7 @@ async def test_the_next_deposit_takes_the_place_of_a_vanished_one_that_goes_back
 async def test_a_vanished_deposit_that_nothing_replaces_fails_the_swap_after_24_hours_and_stays_when_it_returns(stage: Stage, way: Way) -> None:
     limits = replace(DEPOSIT_LIMITS, counted_silence_seconds=DEPOSIT_LIMITS.confirm_seconds)
 
-    async with stage.copy(Config(database_url="", deposit_limits=limits)) as copy:
+    async with stage.copy(replace(stage.config, deposit_limits=limits)) as copy:
         swap, lost = await lose_the_deposit(stage, copy, way)
         way.deposits(stage).mine(3)
         stage.clock.advance(limits.confirm_seconds - limits.gone_seconds - 1)

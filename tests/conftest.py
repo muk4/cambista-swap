@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 
 import asyncpg
 import pytest
+from bitcoin_switch import WITH_BITCOIN
 from bot_check_switch import switch_bot_check
 from containers import container, run_docker, wait_until
 from interfering_network import CRASH_POINTS, InterferingNetwork, crash
@@ -13,8 +14,6 @@ from local_networks import local_networks, started
 from solana_control import validator
 from stage import Stage, staged
 from tcp_switch import TcpSwitch
-
-from cambista.config import OFFER
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
@@ -141,7 +140,7 @@ async def networks(local_starts: LocalNetworks) -> AsyncIterator[dict[str, Contr
         yield networks
 
 
-@pytest.fixture(params=[asset.code for asset in OFFER.assets])
+@pytest.fixture(params=[asset.code for asset in WITH_BITCOIN.offered])
 def network(networks: dict[str, ControlledNetwork], request: pytest.FixtureRequest) -> ControlledNetwork:
     return networks[request.param]
 

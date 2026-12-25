@@ -69,7 +69,7 @@ def test_an_unreadable_start_delay_stops_the_start() -> None:
 
 
 def test_the_required_confirmations_come_from_the_requirements() -> None:
-    assert {asset.code: asset.confirmations for asset in OFFER.assets} == {"ETH": 6, "SOL": 1}
+    assert {asset.code: asset.confirmations for asset in OFFER.assets} == {"ETH": 6, "SOL": 1, "BTC": 1}
 
 
 def test_an_address_gets_120_requests_a_minute() -> None:
@@ -91,7 +91,11 @@ def test_there_are_2_hours_to_deposit_within_2_percent() -> None:
 
 @pytest.mark.parametrize(
     ("asset", "transaction_page"),
-    [("ETH", "https://sepolia.etherscan.io/tx/abc"), ("SOL", "https://explorer.solana.com/tx/abc?cluster=devnet")],
+    [
+        ("ETH", "https://sepolia.etherscan.io/tx/abc"),
+        ("SOL", "https://explorer.solana.com/tx/abc?cluster=devnet"),
+        ("BTC", "https://mempool.space/signet/tx/abc"),
+    ],
 )
 def test_every_explorer_shows_the_test_network(asset: str, transaction_page: str) -> None:
     assert OFFER.asset(asset).explorer.format(path="tx/abc") == transaction_page
