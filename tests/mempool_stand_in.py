@@ -9,7 +9,7 @@ from aiohttp import WSMsgType, web
 from bitcoin_control import BitcoinControl, Seen
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Callable, Collection
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Collection
 
     from aiohttp.web import Request, StreamResponse
 
@@ -59,6 +59,7 @@ class StandIn:
     tip_age_seconds: float = 0
     asked: Counter[str] = field(default_factory=Counter[str])
     failure: Callable[[str], web.Response | None] | None = None
+    before: Callable[[str], Awaitable[None]] | None = None
     tells_news: bool = True
     listeners: dict[web.WebSocketResponse, list[str]] = field(default_factory=dict[web.WebSocketResponse, list[str]])
     connections: int = 0
@@ -130,6 +131,9 @@ class StandIn:
     async def _answer(self, request: Request) -> web.Response:
         path = request.match_info["path"]
         self.asked[path.split("/")[0] if request.method == "GET" else "send"] += 1
+
+        if self.before is not None:
+            await self.before(path)
 
         if self.failure is not None and (failed := self.failure(path)) is not None:
             return failed

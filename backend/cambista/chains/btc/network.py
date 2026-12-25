@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING
 
-from cambista.chains.base import AmountBelowFeeError, OwnAddresses, RejectedError, SignedTx, TxKind, TxState
+from cambista.chains.base import AmountBelowFeeError, OwnAddresses, RejectedError, SignedTx, TryLaterError, TxKind, TxState
 from cambista.chains.btc.answers import ADDRESS_TOTALS, SPEND
 from cambista.chains.btc.coins import Coins
 from cambista.chains.btc.deposit_reader import DepositReader, state_of
@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from bdkpython import Descriptor
 
     from cambista.chains.base import Cursor, Deposit, Reading, Transfer
+    from cambista.chains.btc.coins import Purse
     from cambista.chains.btc.keys import BitcoinKeys
     from cambista.chains.btc.provider import BitcoinProvider
     from cambista.chains.btc.signer import Coin, Signed
@@ -37,7 +38,7 @@ class BitcoinNetwork(OwnAddresses["BitcoinKeys"]):
         super().__init__(payout_keys, deposit_keys, address_check)
         self._provider = provider
         self._config = config
-        self._coins = Coins(provider)
+        self._coins = Coins(provider, config)
         self._reader = DepositReader(provider, config)
         self._signer = BitcoinSigner(provider, payout_keys.network, config)
         self._states = RememberedStates(provider.now, config)
@@ -126,8 +127,8 @@ class BitcoinNetwork(OwnAddresses["BitcoinKeys"]):
             coins = await self._coins.to_take(transfer, address)
             signed = self._sign_all(owner, coins, transfer, await self._signer.fee_rate())
         else:
-            coins = await self._coins.to_pay_with(transfer, address)
-            coins, signed = self._sign_with_enough(owner, coins, transfer, await self._signer.fee_rate())
+            purse = await self._coins.to_pay_with(transfer, address)
+            coins, signed = self._sign_with_enough(owner, purse, transfer, await self._signer.fee_rate())
 
         spent = Spent(signed.tx_hash, tuple(coin.place for coin in coins))
 
@@ -140,8 +141,9 @@ class BitcoinNetwork(OwnAddresses["BitcoinKeys"]):
             message = f"The fee at {fee_rate} satoshi for a virtual byte leaves too little of {transfer.amount} BTC to send"
             raise AmountBelowFeeError(message) from None
 
-    def _sign_with_enough(self, owner: Descriptor, coins: list[Coin], transfer: Transfer, fee_rate: Decimal) -> tuple[list[Coin], Signed]:
+    def _sign_with_enough(self, owner: Descriptor, purse: Purse, transfer: Transfer, fee_rate: Decimal) -> tuple[list[Coin], Signed]:
         payment = Payment(transfer.to_address, to_satoshi(transfer.amount))
+        coins = purse.coins
         held = 0
 
         for count, coin in enumerate(coins[: self._config.most_inputs], start=1):
@@ -157,6 +159,9 @@ class BitcoinNetwork(OwnAddresses["BitcoinKeys"]):
             except DustError:
                 message = f"{transfer.amount} BTC is too little for the network to take"
                 raise RejectedError(message) from None
+
+        if purse.may_hold_more_than(to_satoshi(transfer.amount)):
+            raise TryLaterError(purse.why_hidden)
 
         message = f"The confirmed coins of the wallet hold {from_satoshi(held)} BTC, too little for {transfer.amount} and the fee"
         raise RejectedError(message)

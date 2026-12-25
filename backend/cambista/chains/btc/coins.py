@@ -1,8 +1,10 @@
+import contextlib
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from cambista.chains.base import ProviderUnavailableError, RejectedError, TryLaterError
 from cambista.chains.btc.answers import SPENDS, UNSPENT
-from cambista.chains.btc.provider import RefusedRequestError
+from cambista.chains.btc.provider import RefusedRequestError, TooLongAnswerError
 from cambista.chains.btc.satoshi import from_satoshi, to_satoshi
 from cambista.chains.btc.saved_data import Outpoint, Spent
 from cambista.chains.btc.signer import Coin
@@ -12,6 +14,18 @@ if TYPE_CHECKING:
 
     from cambista.chains.base import Transfer
     from cambista.chains.btc.provider import BitcoinProvider
+    from cambista.config import BitcoinConfig
+
+
+@dataclass(frozen=True)
+class Purse:
+    coins: list[Coin]
+    is_whole: bool
+    hidden: int = 0
+    why_hidden: str = ""
+
+    def may_hold_more_than(self, satoshi: int) -> bool:
+        return not self.is_whole or (self.hidden > 0 and _worth(self.coins) + self.hidden > satoshi)
 
 
 def _worth(coins: Iterable[Coin]) -> int:
@@ -19,8 +33,9 @@ def _worth(coins: Iterable[Coin]) -> int:
 
 
 class Coins:
-    def __init__(self, provider: BitcoinProvider) -> None:
+    def __init__(self, provider: BitcoinProvider, config: BitcoinConfig) -> None:
         self._provider = provider
+        self._config = config
 
     async def to_take(self, transfer: Transfer, address: str) -> list[Coin]:
         wanted = to_satoshi(transfer.amount)
@@ -41,26 +56,52 @@ class Coins:
 
         return taken
 
-    async def to_pay_with(self, transfer: Transfer, address: str) -> list[Coin]:
+    async def to_pay_with(self, transfer: Transfer, address: str) -> Purse:
+        recent = [Spent.read(chain_data) for chain_data in transfer.recent]
         last = None if transfer.after is None else Spent.read(transfer.after)
 
         try:
             confirmed, waiting = await self._unspent(address)
-        except RefusedRequestError:
-            if last is None:
-                raise
+        except (RefusedRequestError, TooLongAnswerError) as error:
+            known = list({spent.tx_hash: spent for spent in (*([] if last is None else [last]), *recent)}.values())
 
-            confirmed, waiting = await self._paid_by(last.tx_hash, address), []
+            return await self._change_of(known, transfer, address, str(error))
+
+        spent = {coin for payout in recent for coin in payout.coins}
 
         if last is not None and {*last.coins} <= {coin.place for coin in confirmed}:
-            message = f"The provider is behind: it does not know that {last.tx_hash} spent the coins of {address}"
-            raise TryLaterError(message)
+            spent |= {*last.coins}
 
-        if _worth(confirmed) <= to_satoshi(transfer.amount) < _worth([*confirmed, *waiting]):
-            message = f"The coins of {address} that can pay {transfer.amount} BTC wait for a block"
-            raise TryLaterError(message)
+        free = [coin for coin in confirmed if coin.place not in spent]
+        why_hidden = (
+            f"The provider is behind: it does not know the payouts that spent the coins of {address}"
+            if len(free) < len(confirmed)
+            else f"The coins of {address} that can pay {transfer.amount} BTC wait for a block"
+        )
+        hidden = _worth(confirmed) - _worth(free) + _worth(waiting)
 
-        return sorted(confirmed, key=lambda coin: (-coin.satoshi, coin.height, coin.place))
+        return Purse(self._in_order(free), is_whole=True, hidden=hidden, why_hidden=why_hidden)
+
+    async def _change_of(self, payouts: list[Spent], transfer: Transfer, address: str, refusal: str) -> Purse:
+        spent = {coin for payout in payouts for coin in payout.coins}
+        change: list[Coin] = []
+
+        for payout in payouts[: self._config.known_payouts]:
+            with contextlib.suppress(RejectedError, TryLaterError):
+                change += [coin for coin in await self._paid_by(payout.tx_hash, address) if coin.place not in spent]
+
+            if self._is_enough(change, transfer):
+                break
+
+        return Purse(self._in_order(change), is_whole=False, why_hidden=refusal)
+
+    def _is_enough(self, coins: list[Coin], transfer: Transfer) -> bool:
+        most_vbytes = self._config.usual_vbytes + len(coins) * self._config.input_vbytes
+
+        return _worth(coins) > to_satoshi(transfer.amount) + most_vbytes * self._config.highest_fee_rate
+
+    def _in_order(self, coins: list[Coin]) -> list[Coin]:
+        return sorted(coins, key=lambda coin: (-coin.satoshi, coin.height, coin.place))
 
     async def _unspent(self, address: str) -> tuple[list[Coin], list[Coin]]:
         confirmed: list[Coin] = []

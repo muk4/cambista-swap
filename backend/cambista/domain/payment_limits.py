@@ -8,3 +8,4 @@ class PaymentLimits:
     counted_silence_seconds: float
     refusals: int
     unanswered_seconds: float
+    recent_payouts: int

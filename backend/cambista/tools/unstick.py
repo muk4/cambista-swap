@@ -76,11 +76,15 @@ async def main() -> None:
         "--deposit-index", type=int, help="for a stuck refund or collection: the deposit_index of its swap, for an example deposit: 0"
     )
     parser.add_argument("--asset", choices=("ETH", "BTC"), default="ETH", help="the coin of the transaction, ETH unless given")
+    parser.add_argument("--above-fee-ceiling", action="store_true", help="only for BTC: lets the new fee go over highest_fee_rate")
     asked = parser.parse_args()
+
+    if asked.above_fee_ceiling and asked.asset != "BTC":
+        parser.error("--above-fee-ceiling is only for BTC")
 
     try:
         if asked.asset == "BTC":
-            async with bitcoin_replacement(os.environ, asked.deposit_index) as bitcoin:
+            async with bitcoin_replacement(os.environ, asked.deposit_index, may_pass_ceiling=asked.above_fee_ceiling) as bitcoin:
                 await replace(bitcoin, asked.asset, asked.transaction)
         else:
             async with ethereum_replacement(os.environ, asked.deposit_index) as ethereum:

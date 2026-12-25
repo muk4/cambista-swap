@@ -150,13 +150,15 @@ async def ethereum_replacement(
 
 @asynccontextmanager
 async def bitcoin_replacement(
-    environment: Mapping[str, str], deposit_index: int | None, config: BitcoinConfig = BITCOIN
+    environment: Mapping[str, str], deposit_index: int | None, config: BitcoinConfig = BITCOIN, *, may_pass_ceiling: bool = False
 ) -> AsyncGenerator[BitcoinReplacement]:
     name = "PAYOUT_SEED" if deposit_index is None else "DEPOSIT_SEED"
     provider = BitcoinProvider(config)
 
     try:
-        yield BitcoinReplacement(provider, BitcoinKeys(name, required(environment, name), config.network), deposit_index, config)
+        keys = BitcoinKeys(name, required(environment, name), config.network)
+
+        yield BitcoinReplacement(provider, keys, deposit_index, config, may_pass_ceiling=may_pass_ceiling)
     finally:
         await provider.close()
 
@@ -211,7 +213,7 @@ def network_work(
         deposits = Deposits(context, watch_window, config.deposit_limits, outages)
         collections = Collections(context, config.collection_limits, config.deposit_limits)
         work[f"{asset} deposit loop"] = partial(find_and_collect, deposits, collections)
-        work[f"{asset} payment loop"] = Payments(context, config.payment_limits, config.collection_limits, config.deposit_limits).run_once
+        work[f"{asset} payment loop"] = Payments(context, config.payment_limits_of(asset), config.collection_limits, config.deposit_limits).run_once
 
     return work
 

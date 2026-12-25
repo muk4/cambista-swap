@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -48,11 +48,15 @@ DEPOSIT_LIMITS = DepositLimits(
     lost_check_seconds=3600,
     further_deposits=10,
     watch_margin_seconds=300,
+    unread_alarm_seconds=600,
+    unread_seconds=21_600,
 )
 
 PAYMENT_LIMITS = PaymentLimits(
-    retry_waits_seconds=(60, 600, 3600), confirm_seconds=3600, counted_silence_seconds=60, refusals=120, unanswered_seconds=600
+    retry_waits_seconds=(60, 600, 3600), confirm_seconds=3600, counted_silence_seconds=60, refusals=120, unanswered_seconds=600, recent_payouts=20
 )
+
+SLOW_CONFIRM_SECONDS = {"BTC": 10_800}
 
 COLLECTION_LIMITS = CollectionLimits(tries=3, retry_seconds=86400, given_up_check_seconds=600)
 
@@ -132,11 +136,14 @@ class BitcoinConfig:
     ping_seconds: float = 30
     reconnect_seconds: float = 15
     tracked_addresses: int = 1000
+    most_answer_bytes: int = 4_000_000
     fee_multiplier: Decimal = Decimal("2.5")
     lowest_fee_rate: Decimal = Decimal(2)
     highest_fee_rate: Decimal = Decimal(50)
     replacement_multiplier: Decimal = Decimal("1.25")
     replacement_step: Decimal = Decimal(1)
+    known_payouts: int = 3
+    input_vbytes: int = 68
     usual_vbytes: int = 141
     most_inputs: int = 50
 
@@ -169,6 +176,7 @@ class Config:
     offer: Offer = OFFER
     deposit_limits: DepositLimits = DEPOSIT_LIMITS
     payment_limits: PaymentLimits = PAYMENT_LIMITS
+    slow_confirm_seconds: Mapping[str, float] = field(default_factory=lambda: SLOW_CONFIRM_SECONDS)
     collection_limits: CollectionLimits = COLLECTION_LIMITS
     faucet: FaucetLimits = FAUCET_LIMITS
     example: ExampleLimits = EXAMPLE_LIMITS
@@ -213,6 +221,9 @@ class Config:
     request_limit_max_addresses: int = 10_000
     request_limit_ipv6_prefix_bits: int = 64
     client_address_header: str = ""
+
+    def payment_limits_of(self, asset: str) -> PaymentLimits:
+        return replace(self.payment_limits, confirm_seconds=self.slow_confirm_seconds.get(asset, self.payment_limits.confirm_seconds))
 
 
 def required(environment: Mapping[str, str], name: str) -> str:

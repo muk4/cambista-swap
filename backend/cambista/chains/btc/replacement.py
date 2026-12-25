@@ -44,8 +44,17 @@ class _Stuck:
     vbytes: int
 
 
+def _decoded(content: str) -> bytes | None:
+    try:
+        return bytes.fromhex(content)
+    except ValueError:
+        return None
+
+
 class BitcoinReplacement:
-    def __init__(self, provider: BitcoinProvider, keys: BitcoinKeys, deposit_index: int | None, config: BitcoinConfig) -> None:
+    def __init__(
+        self, provider: BitcoinProvider, keys: BitcoinKeys, deposit_index: int | None, config: BitcoinConfig, *, may_pass_ceiling: bool = False
+    ) -> None:
         index = deposit_index or 0
         self._provider = provider
         self._sender = keys.address(index)
@@ -53,6 +62,7 @@ class BitcoinReplacement:
         self._network = keys.network
         self._sends_all = deposit_index not in {None, TEST_WALLET_INDEX}
         self._config = config
+        self._may_pass_ceiling = may_pass_ceiling
         self._signer = BitcoinSigner(provider, keys.network, config)
 
     async def prepare(self, transaction: str) -> Replacement:
@@ -62,17 +72,29 @@ class BitcoinReplacement:
         old_fee = sum(coin.satoshi for coin in coins) - stuck.sent
         old_rate = Decimal(old_fee) / stuck.vbytes
         lowest_accepted = max(old_rate * self._config.replacement_multiplier, old_rate + self._config.replacement_step)
+        rate = max(lowest_accepted, await self._signer.fee_rate())
         payment = Payment(stuck.to_address, None if self._sends_all else stuck.paid)
 
         try:
-            signed = self._signer.sign(self._owner, coins, payment, max(lowest_accepted, await self._signer.fee_rate()))
+            signed = self._signer.sign(self._owner, coins, payment, rate)
         except NotEnoughError, DustError:
             message = "the coins of this transaction are too small for the higher fee, so wait until it goes through or the network fee is lower"
             raise RejectedError(message) from None
 
+        if rate > self._config.highest_fee_rate and not self._may_pass_ceiling:
+            raise RejectedError(self._over_the_ceiling(rate, from_satoshi(signed.fee)))
+
         tx = SignedTx(signed.tx_hash, signed.raw_tx, Spent(signed.tx_hash, stuck.spends).chain_data, from_satoshi(signed.paid))
 
         return Replacement(tx, stuck.tx_hash, self._sender, stuck.to_address, from_satoshi(old_fee), from_satoshi(signed.fee))
+
+    def _over_the_ceiling(self, rate: Decimal, fee: Decimal) -> str:
+        payer = "the receiver, who gets less by as much as the fee goes up," if self._sends_all else "the wallet"
+
+        return (
+            f"the new fee would be {fee:f} BTC, {rate:.1f} satoshi for a virtual byte, over the ceiling of {self._config.highest_fee_rate}, "
+            f"and {payer} would pay it. Wait for a block, or add --above-fee-ceiling if it has to be so high"
+        )
 
     async def send(self, replacement: Replacement) -> None:
         try:
@@ -82,11 +104,11 @@ class BitcoinReplacement:
                 raise RejectedError(str(error)) from None
 
     async def _raw_tx(self, transaction: str) -> bytes:
-        try:
-            given = bytes.fromhex(transaction.removeprefix("\\x").removeprefix("0x"))
-        except ValueError:
+        given = _decoded(transaction.removeprefix("\\x").removeprefix("0x"))
+
+        if given is None:
             message = "this is neither the hash nor the raw content of a transaction"
-            raise RejectedError(message) from None
+            raise RejectedError(message)
 
         if len(given) != HASH_BYTES:
             return given
@@ -95,9 +117,9 @@ class BitcoinReplacement:
             message = "the provider does not know this hash any more, so give the raw transaction from payment_txs.raw_tx instead"
             raise RejectedError(message)
 
-        raw_tx = bytes.fromhex(await self._provider.text(f"/tx/{given.hex()}/hex"))
+        raw_tx = _decoded(await self._provider.text(f"/tx/{given.hex()}/hex"))
 
-        if str(Transaction(raw_tx).compute_txid()) != given.hex():
+        if raw_tx is None or self._read(raw_tx).tx_hash != given.hex():
             message = "the provider answered with a transaction that does not have this hash"
             raise RejectedError(message)
 

@@ -73,6 +73,7 @@ class Ledger:
     given_up: list[SentPayment]
     ready: list[Payment]
     last_txs: dict[int | None, LastTx]
+    recent_payouts: tuple[dict[str, str], ...]
 
     def part(self, *, collections: bool) -> Ledger:
         return replace(
@@ -178,6 +179,22 @@ async def read_last_txs(connection: PoolConnectionProxy, asset: str, from_indexe
     return {record["from_index"]: LastTx(record["last_id"], json.loads(record["chain_data"])) for record in records}
 
 
+async def read_recent_payouts(connection: PoolConnectionProxy, asset: str, limit: int) -> tuple[dict[str, str], ...]:
+    records = await connection.fetch(
+        f"""
+        SELECT payment_txs.chain_data FROM payments JOIN payment_txs ON payment_txs.payment_id = payments.id
+        WHERE payments.asset = $1 AND NOT {LEAVES_A_DEPOSIT_ADDRESS} AND payments.kind <> $2 AND payment_txs.state <> $3
+        ORDER BY payment_txs.id DESC LIMIT $4
+        """,  # noqa: S608 - fixed parts of the query
+        asset,
+        PaymentKind.EXAMPLE_DEPOSIT,
+        TxKind.DEAD,
+        limit,
+    )
+
+    return tuple(json.loads(record["chain_data"]) for record in records)
+
+
 async def read_payments_from(connection: PoolConnectionProxy, asset: str, addresses: Collection[str]) -> dict[str, set[str]]:
     records = await connection.fetch(
         f"""
@@ -195,7 +212,7 @@ async def read_payments_from(connection: PoolConnectionProxy, asset: str, addres
     return {record["deposit_address"]: set(record["tx_hashes"]) for record in records}
 
 
-async def read_ledger(connection: PoolConnectionProxy, asset: str, now: datetime, limits: DepositLimits) -> Ledger:
+async def read_ledger(connection: PoolConnectionProxy, asset: str, now: datetime, limits: DepositLimits, recent: int = 0) -> Ledger:
     sent = await connection.fetch(f"{TXS} ORDER BY deposits.is_main DESC NULLS LAST, payments.id", asset, PaymentStatus.SENT)
     given_up = await connection.fetch(
         f"{TXS} AND payment_txs.state = ANY($3) ORDER BY payments.id",
@@ -224,11 +241,14 @@ async def read_ledger(connection: PoolConnectionProxy, asset: str, now: datetime
     )
     ready = [payment for record in records if (payment := _payment(record)).is_due(_swap_status(record))]
 
+    is_payout_ready = any(payment.from_index is None for payment in ready)
+
     return Ledger(
         sent=list(map(_sent_payment, sent)),
         given_up=list(map(_sent_payment, given_up)),
         ready=ready,
         last_txs=await read_last_txs(connection, asset, {payment.from_index for payment in ready}),
+        recent_payouts=await read_recent_payouts(connection, asset, recent) if is_payout_ready else (),
     )
 
 

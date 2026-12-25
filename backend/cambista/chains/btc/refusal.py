@@ -40,5 +40,9 @@ def may_have_gone_through(reason: str) -> bool:
     return is_already_there(reason) or any(phrase in reason.lower() for phrase in SPENT_OR_UNKNOWN_COINS)
 
 
+def is_a_page(reason: str) -> bool:
+    return reason.lstrip().startswith("<")
+
+
 def is_refusal(reason: str) -> bool:
-    return any(phrase in reason.lower() for phrase in REFUSED_TRANSACTION)
+    return not is_a_page(reason) and any(phrase in reason.lower() for phrase in REFUSED_TRANSACTION)

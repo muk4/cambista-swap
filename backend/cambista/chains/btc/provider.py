@@ -6,13 +6,14 @@ from aiohttp import ClientError, ClientSession, ClientTimeout
 from pydantic import ValidationError
 
 from cambista.chains.base import ProviderUnavailableError, TryLaterError, WrongNetworkError, answer_within, failed_with_status
-from cambista.chains.btc.answers import TRANSACTION
+from cambista.chains.btc.answers import HASH, TRANSACTION
+from cambista.chains.btc.refusal import is_a_page
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
     from contextlib import AbstractAsyncContextManager
 
-    from aiohttp import ClientWebSocketResponse
+    from aiohttp import ClientResponse, ClientWebSocketResponse
     from pydantic import TypeAdapter
 
     from cambista.chains.btc.answers import Transaction
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
 
 UNKNOWN_TRANSACTION = ("transaction not found", "no such mempool or blockchain transaction")
 SHOWN_CHARACTERS = 300
+PART_BYTES = 65_536
 
 
 class RefusedRequestError(ProviderUnavailableError):
@@ -28,8 +30,21 @@ class RefusedRequestError(ProviderUnavailableError):
         self.reason = reason
 
 
+class TooLongAnswerError(ProviderUnavailableError):
+    def __init__(self, path: str, most_bytes: int) -> None:
+        super().__init__(f"{path} was answered with more than {most_bytes} bytes, so the rest was not read")
+
+
 class UnknownTransactionError(ProviderUnavailableError):
     pass
+
+
+def _as_hash(path: str, said: str) -> str:
+    try:
+        return HASH.validate_python(said.lower())
+    except ValidationError:
+        message = f"{path} was answered with something else than a hash"
+        raise ProviderUnavailableError(message) from None
 
 
 class BitcoinProvider:
@@ -59,6 +74,9 @@ class BitcoinProvider:
     async def text(self, path: str) -> str:
         return await self._request("GET", path)
 
+    async def block_hash(self, path: str) -> str:
+        return _as_hash(path, await self.text(path))
+
     async def transaction(self, tx_hash: str) -> Transaction | None:
         try:
             found = await self.ask(TRANSACTION, f"/tx/{tx_hash}")
@@ -72,18 +90,19 @@ class BitcoinProvider:
         return found
 
     async def send(self, raw_tx: bytes) -> None:
-        await self._request("POST", "/tx", raw_tx.hex())
+        _as_hash("/tx", await self._request("POST", "/tx", raw_tx.hex()))
 
     async def check_genesis(self) -> None:
-        genesis_hash = await self.text("/block-height/0")
+        genesis_hash = await self.block_hash("/block-height/0")
 
         if genesis_hash != self._config.genesis_hash:
-            shown = genesis_hash[:SHOWN_CHARACTERS]
-            message = f"The Bitcoin provider points to the network with genesis hash {shown} instead of {self._config.genesis_hash}"
+            message = f"The Bitcoin provider points to the network with genesis hash {genesis_hash} instead of {self._config.genesis_hash}"
             raise WrongNetworkError(message)
 
     def socket(self) -> AbstractAsyncContextManager[ClientWebSocketResponse]:
-        return self._http().ws_connect(f"{self._config.provider_url.replace('http', 'ws', 1)}/v1/ws")
+        url = f"{self._config.provider_url.replace('http', 'ws', 1)}/v1/ws"
+
+        return self._http().ws_connect(url, max_msg_size=self._config.most_answer_bytes)
 
     async def close(self) -> None:
         if self._session is not None:
@@ -102,7 +121,7 @@ class BitcoinProvider:
 
         try:
             async with self._http().request(method, f"{self._config.provider_url}{path}", data=body) as response:
-                status, said = response.status, (await response.text(errors="replace")).strip()
+                status, said = response.status, await self._read(path, response)
         except (ClientError, OSError) as error:
             self._slow_down()
             message = f"{path} lost its connection: {type(error).__name__}"
@@ -115,11 +134,23 @@ class BitcoinProvider:
 
         raise self._failure(path, status, said)
 
+    async def _read(self, path: str, response: ClientResponse) -> str:
+        said = bytearray()
+
+        async for part in response.content.iter_chunked(PART_BYTES):
+            said += part
+
+            if len(said) > self._config.most_answer_bytes:
+                response.close()
+                raise TooLongAnswerError(path, self._config.most_answer_bytes)
+
+        return said.decode(errors="replace").strip()
+
     def _failure(self, path: str, status: int, said: str) -> ProviderUnavailableError:
         if status == HTTPStatus.BAD_REQUEST:
             return RefusedRequestError(path, said[:SHOWN_CHARACTERS])
 
-        if status == HTTPStatus.NOT_FOUND and any(phrase in said.lower() for phrase in UNKNOWN_TRANSACTION):
+        if status == HTTPStatus.NOT_FOUND and not is_a_page(said) and any(phrase in said.lower() for phrase in UNKNOWN_TRANSACTION):
             return UnknownTransactionError(f"{path} is not known")
 
         self._slow_down()
