@@ -98,7 +98,7 @@ async def test_an_address_that_can_be_read_again_is_followed_like_any_other() ->
 async def test_an_outage_of_the_provider_makes_no_address_unreadable() -> None:
     async with watching() as watch:
         addresses = watch.addresses(5)
-        await looks(watch, addresses, 60)
+        await watch.look(addresses)
         watch.provider.failure = lambda _path: web.Response(status=503)
 
         for _ in range(HOUR // PASS_SECONDS):
