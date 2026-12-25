@@ -25,6 +25,10 @@ h3:focus {
   margin: 0.75rem 0 0;
 }
 
+.sent app-explorer-link {
+  color: var(--action);
+}
+
 .primary {
   width: 100%;
   margin-top: 1.5rem;

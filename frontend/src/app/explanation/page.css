@@ -13,3 +13,10 @@ p {
   color: var(--body-ink);
   line-height: 1.5625;
 }
+
+@media (max-width: 30rem) {
+  h1 {
+    margin-bottom: 1.5rem;
+    font-size: 1.625rem;
+  }
+}

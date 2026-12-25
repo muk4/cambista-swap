@@ -51,8 +51,8 @@ app-rate-picker .p-togglebutton {
   border: 1px solid var(--bad-edge);
   border-radius: 0.375rem;
   background: var(--bad-surface);
-  color: var(--danger);
-  font-size: 0.875rem;
+  color: #991b1b;
+  font-size: 0.9375rem;
 }
 
 .primary {

@@ -17,12 +17,18 @@ import { TestNetworkBar } from "./test-network-bar/test-network-bar";
     main {
       max-width: 38rem;
       margin: 0 auto;
-      padding: 2.5rem 1.25rem;
+      padding: 2rem 1.25rem 2.5rem;
       box-sizing: content-box;
     }
 
     main:focus {
       outline: none;
+    }
+
+    @media (max-width: 30rem) {
+      main {
+        padding-top: 1.5rem;
+      }
     }
   `,
 })
