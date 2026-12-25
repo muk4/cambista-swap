@@ -14,13 +14,16 @@ import { Texts } from "../texts/texts";
   styles: `
     :host {
       display: block;
-      margin-top: 0.75rem;
     }
 
     p {
       margin: 0;
       color: var(--faint-ink);
       font-size: 0.875rem;
+    }
+
+    p:not(:empty) {
+      margin-top: 0.75rem;
     }
   `,
 })

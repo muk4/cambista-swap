@@ -23,15 +23,21 @@ svg {
 }
 
 .outcome {
-  margin: 0.5rem 0 0;
+  margin: 0 0 -0.875rem;
   color: var(--muted-ink);
-  font-size: 0.875rem;
-  line-height: 1.25rem;
+  font-size: 0.75rem;
+  line-height: 0.875rem;
   text-align: right;
 }
 
 .outcome:empty {
   margin: 0;
+}
+
+.outcome:not(:last-child) {
+  margin: 0.5rem 0 0;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
 }
 
 :host(.inline) .row {
@@ -54,6 +60,8 @@ svg {
 :host(.reserved) .outcome {
   min-height: 1.25rem;
   margin-top: 0.5rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
 }
 
 :host(.reserved) .outcome:last-child {

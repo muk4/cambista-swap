@@ -1,10 +1,10 @@
 :host {
   display: block;
-  margin-top: 2.5rem;
+  margin-top: 2rem;
 }
 
 h2 {
-  margin: 0 0 1.25rem;
+  margin: 0 0 1rem;
   font-size: 1.25rem;
 }
 
@@ -16,7 +16,7 @@ ul {
 }
 
 li {
-  padding: 1.25rem 0;
+  padding: 1rem 0;
   border-bottom: 1px solid var(--line);
 }
 
@@ -64,7 +64,7 @@ svg {
 }
 
 .worth {
-  margin: 0.25rem 0 0.875rem;
+  margin: 0.125rem 0 0.5rem;
 }
 
 code {
@@ -76,4 +76,10 @@ app-explorer-link {
   margin-top: 0;
   color: var(--action);
   font-size: 0.875rem;
+}
+
+@media (max-width: 30rem) {
+  :host {
+    margin-top: 1.5rem;
+  }
 }

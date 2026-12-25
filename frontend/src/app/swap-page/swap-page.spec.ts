@@ -304,4 +304,14 @@ describe("swap page with a bad link", () => {
     expect(swap.page.querySelector("app-swap-page a")?.getAttribute("href")).toBe("/");
     expect(swap.requested(`/swaps/${ID}`)).toEqual([]);
   });
+
+  it("takes the focus along to the new swap, so that it does not fall to the page body", async () => {
+    const swap = await openSwap("en-US");
+
+    await swap.refuseUnknown();
+
+    await swap.follow("app-swap-page a", "/");
+
+    expect(document.activeElement).toBe(swap.page.querySelector("main"));
+  });
 });

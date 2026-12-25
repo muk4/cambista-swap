@@ -8,6 +8,7 @@ export const en = {
   serverStarting: "The server is starting, this can take up to a minute.",
   navigation: { menu: "Menu", swap: "Swap", howItWorks: "How it works", about: "About" },
   tooManyAttempts: "Too many attempts. Try again in a minute.",
+  solanaAddress: "Solana address",
   swapForm: {
     title: "New swap",
     youSend: "You send",

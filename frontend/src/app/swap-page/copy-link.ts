@@ -28,6 +28,7 @@ import { CopyField } from "./copy-field";
     p {
       margin: 0;
       color: var(--body-ink);
+      font-size: 0.9375rem;
     }
   `,
 })

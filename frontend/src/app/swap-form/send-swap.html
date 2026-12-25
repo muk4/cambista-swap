@@ -4,4 +4,4 @@
   <p class="message" id="order-message" role="alert">{{ message() }}</p>
 }
 
-<button type="submit" class="primary" [disabled]="isSending()" [attr.aria-busy]="isSending()">{{ texts.current().swapOrder.create }}</button>
+<button type="submit" class="primary" [attr.aria-disabled]="isSending() || null" [attr.aria-busy]="isSending()">{{ texts.current().swapOrder.create }}</button>

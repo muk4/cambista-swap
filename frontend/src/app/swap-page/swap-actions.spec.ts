@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { useFakeClock } from "../../testing/fake-clock";
 import { openSwap, type Swap, type SwapPageUnderTest, swapBody } from "../../testing/swap-page";
 
@@ -95,9 +95,7 @@ describe("new swap from a swap that is over", () => {
 
     expect([link.textContent?.trim(), link.getAttribute("href")]).toEqual([label, "/"]);
 
-    link.focus();
-    link.click();
-    await vi.waitFor(() => expect(swap.url()).toBe("/"));
+    await swap.follow("app-swap-actions a", "/");
     await swap.wait(0);
     expect(swap.text("h1")).toBe(title);
     expect(document.activeElement).toBe(swap.page.querySelector("main"));
