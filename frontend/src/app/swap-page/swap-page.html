@@ -2,7 +2,7 @@
 @if (isMissing()) {
   <h1 class="missing">{{ page.missing.title }}</h1>
   <p>{{ page.missing.advice }}</p>
-  <a class="primary" href="/" routerLink="/">{{ page.missing.newSwap }}</a>
+  <a class="primary" appPageLink href="/" routerLink="/">{{ page.missing.newSwap }}</a>
 } @else if (found(); as found) {
   @let swap = found.swap;
   @let isWaiting = swap.status === "waiting_deposit";
