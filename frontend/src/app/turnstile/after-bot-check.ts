@@ -1,25 +1,20 @@
-import { concatMap, defaultIfEmpty, type Observable, of, takeUntil, throwError, timeout } from "rxjs";
+import { concatMap, NEVER, type Observable, of, takeUntil, throwError, timeout } from "rxjs";
 import type { components } from "../api/schema";
 import { config } from "../config";
 import type { Turnstile } from "./turnstile";
+
+export type BotCheck = Pick<components["schemas"]["NewSwapBody"], "turnstile_token">;
 
 const noToken: Partial<components["schemas"]["ErrorBody"]> = { code: "BOT_CHECK" };
 
 export function afterBotCheck<Answer>(
   turnstile: Turnstile,
-  changes: Observable<unknown>,
-  send: (token: string) => Observable<Answer>,
-): Observable<Answer | null> {
+  send: (check: BotCheck) => Observable<Answer>,
+  abandoned: Observable<unknown> = NEVER,
+): Observable<Answer> {
   return turnstile.nextToken().pipe(
     timeout({ first: config.turnstileTimeoutMs, with: () => of(null) }),
-    takeUntil(changes),
-    defaultIfEmpty(undefined),
-    concatMap((token) => {
-      if (token === undefined) {
-        return of(null);
-      }
-
-      return token === null ? throwError(() => noToken) : send(token);
-    }),
+    takeUntil(abandoned),
+    concatMap((token) => (token === null ? throwError(() => noToken) : send(Object.fromEntries([["turnstile_token", token]]) as BotCheck))),
   );
 }

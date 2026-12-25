@@ -4,12 +4,7 @@
   <textarea
     #payoutField
     id="payout-address"
-    rows="1"
-    autocomplete="off"
-    autocapitalize="off"
-    [maxLength]="addressMaxLength"
-    spellcheck="false"
-    [placeholder]="networks[payout()].chain === 'Ethereum' ? '0x...' : ''"
+    [appAddressField]="payout()"
     [attr.aria-invalid]="payoutError() !== ''"
     [attr.aria-describedby]="payoutError() ? 'payout-address-error' : null"
     [value]="payoutAddress()"
@@ -24,12 +19,7 @@
   <textarea
     #refundField
     id="refund-address"
-    rows="1"
-    autocomplete="off"
-    autocapitalize="off"
-    [maxLength]="addressMaxLength"
-    spellcheck="false"
-    [placeholder]="networks[deposit()].chain === 'Ethereum' ? '0x...' : ''"
+    [appAddressField]="deposit()"
     [attr.aria-invalid]="refundError() !== ''"
     [attr.aria-describedby]="refundError() ? 'refund-address-error' : 'refund-hint'"
     [value]="refundAddress()"

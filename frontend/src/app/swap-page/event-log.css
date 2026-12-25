@@ -41,7 +41,7 @@ ol {
   padding: 1rem 1.25rem;
   list-style: none;
   color: var(--body-ink);
-  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-family: var(--code-font);
   font-size: 0.8125rem;
   line-height: 1.75;
 }

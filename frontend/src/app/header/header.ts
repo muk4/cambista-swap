@@ -1,6 +1,7 @@
 import { NgTemplateOutlet } from "@angular/common";
 import { Component, computed, type ElementRef, inject, linkedSignal, output, viewChild } from "@angular/core";
 import { Router, RouterLink } from "@angular/router";
+import { isOpenedElsewhere } from "../page-link";
 import { type Language, Texts } from "../texts/texts";
 
 @Component({
@@ -80,7 +81,7 @@ export class Header {
   protected choose(click: MouseEvent): void {
     this.isOpen.set(false);
 
-    if (!(click.ctrlKey || click.metaKey || click.shiftKey || click.altKey)) {
+    if (!isOpenedElsewhere(click)) {
       this.pageChosen.emit();
     }
   }

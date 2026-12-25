@@ -6,11 +6,7 @@ textarea {
   border: 1px solid var(--field-edge);
   border-radius: 0.375rem;
   color: var(--ink);
-  font:
-    0.875rem / 1.25rem ui-monospace,
-    "Cascadia Mono",
-    Consolas,
-    monospace;
+  font: 0.875rem / 1.25rem var(--code-font);
   resize: none;
   word-break: break-all;
 }

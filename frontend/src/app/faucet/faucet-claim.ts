@@ -13,29 +13,30 @@ import {
   viewChild,
 } from "@angular/core";
 import { takeUntilDestroyed, toSignal } from "@angular/core/rxjs-interop";
-import { concatMap, map, type Observable, of, throwError, timeout } from "rxjs";
+import { map } from "rxjs";
 import { takeAddress } from "../address";
+import { AddressField } from "../address-field";
 import { type components, offer } from "../api/schema";
-import { config } from "../config";
 import { ServerNotice } from "../server-notice/server-notice";
 import { ServerStatus } from "../server-status";
 import type { AssetCode } from "../swap-form/quotes";
+import { refusalText } from "../swap-form/refusal";
 import { ExplorerLink } from "../swap-page/explorer-link";
 import { Texts } from "../texts/texts";
+import { afterBotCheck } from "../turnstile/after-bot-check";
 import { Turnstile } from "../turnstile/turnstile";
-import { Faucets, type Grant, type NewClaim } from "./faucets";
+import { Faucets, type Grant } from "./faucets";
 
 type ErrorBody = components["schemas"]["ErrorBody"];
-type Refusal = ErrorBody["code"] | "NO_ANSWER" | "MISSING_ADDRESS";
+type RefusalCode = ErrorBody["code"] | "NO_ANSWER" | "MISSING_ADDRESS";
 
 type Sent = Grant & { address: string };
 
-const noToken: Partial<ErrorBody> = { code: "BOT_CHECK" };
-const addressRefusals: Refusal[] = ["VALIDATION", "MISSING_ADDRESS", "FAUCET_LIMIT"];
+const addressRefusals: RefusalCode[] = ["VALIDATION", "MISSING_ADDRESS", "FAUCET_LIMIT"];
 
 @Component({
   selector: "app-faucet-claim",
-  imports: [ExplorerLink, ServerNotice, Turnstile],
+  imports: [AddressField, ExplorerLink, ServerNotice, Turnstile],
   templateUrl: "./faucet-claim.html",
   styleUrls: ["../swap-form/fields.css", "../swap-form/field-box.css", "../address-field.css", "../send-form.css", "./faucet-claim.css"],
 })
@@ -45,7 +46,7 @@ export class FaucetClaim {
   private readonly destroyed = inject(DestroyRef);
   private readonly addressField = viewChild<ElementRef<HTMLTextAreaElement>>("addressField");
   private readonly result = viewChild<ElementRef<HTMLElement>>("result");
-  private readonly turnstile = viewChild(Turnstile);
+  private readonly turnstile = viewChild.required(Turnstile);
   private readonly amounts = toSignal(this.faucets.amounts());
   private readonly addresses = signal<Partial<Record<AssetCode, string>>>({});
 
@@ -55,12 +56,11 @@ export class FaucetClaim {
   protected readonly texts = inject(Texts);
   protected readonly assets = offer.assets;
   protected readonly networks = offer.networks;
-  protected readonly addressMaxLength = config.addressMaxLength;
   protected readonly address = computed(() => this.addresses()[this.asset()] ?? "");
   protected readonly amount = computed(() => this.amounts()?.[this.asset()] ?? "");
   readonly isSending = signal(false);
   protected readonly sent = signal<Sent | null>(null);
-  private readonly refusal = linkedSignal<string, { code: Refusal } | null>({
+  private readonly refusal = linkedSignal<string, { code: RefusalCode } | null>({
     source: () => [this.asset(), this.address()].join(),
     computation: () => null,
   });
@@ -87,18 +87,16 @@ export class FaucetClaim {
   });
   protected readonly message = computed(() => {
     const texts = this.texts.current();
+    const code = this.refusal()?.code;
 
-    switch (this.refusal()?.code) {
+    switch (code) {
       case "FAUCET_EMPTY":
         return texts.faucet.empty;
       case "BOT_CHECK":
-        return texts.swapOrder.botCheck;
-      case "PROVIDER_DOWN":
-        return texts.swapOrder.providerDown(this.networks[this.asset()].chain);
-      case "RATE_LIMITED":
-        return texts.tooManyAttempts;
       case "NO_ANSWER":
-        return this.server.isStarting() ? "" : texts.serverStarting;
+      case "PROVIDER_DOWN":
+      case "RATE_LIMITED":
+        return refusalText({ code, asset: this.asset() }, texts, this.server.isStarting(), this.asset());
       default:
         return "";
     }
@@ -145,11 +143,8 @@ export class FaucetClaim {
 
   private send(asset: AssetCode, address: string): void {
     this.isSending.set(true);
-    this.turnstile()
-      ?.nextToken()
+    afterBotCheck(this.turnstile(), (check) => this.faucets.claim({ asset, address, ...check }))
       .pipe(
-        timeout({ first: config.turnstileTimeoutMs, with: () => of(null) }),
-        concatMap((token) => this.claim(asset, address, token)),
         map((grant) => ({ ...grant, address })),
         takeUntilDestroyed(this.destroyed),
       )
@@ -157,14 +152,6 @@ export class FaucetClaim {
         next: (sent) => this.succeed(sent),
         error: (error: unknown) => this.failed(error instanceof HttpErrorResponse ? error.error : error),
       });
-  }
-
-  private claim(asset: AssetCode, address: string, token: string | null): Observable<Grant> {
-    if (token === null) {
-      return throwError(() => noToken);
-    }
-
-    return this.faucets.claim({ asset, address, ...(Object.fromEntries([["turnstile_token", token]]) as Pick<NewClaim, "turnstile_token">) });
   }
 
   private succeed(sent: Sent): void {
@@ -176,7 +163,7 @@ export class FaucetClaim {
     const refusal = (answer as Partial<ErrorBody> | null)?.code ?? "NO_ANSWER";
 
     this.isSending.set(false);
-    this.turnstile()?.reset();
+    this.turnstile().reset();
 
     if (refusal === "NO_ANSWER") {
       this.server.check();
@@ -185,7 +172,7 @@ export class FaucetClaim {
     this.refuse(refusal);
   }
 
-  private refuse(code: Refusal): void {
+  private refuse(code: RefusalCode): void {
     this.refusal.set({ code });
   }
 }

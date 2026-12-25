@@ -2,6 +2,7 @@ import { HttpClient } from "@angular/common/http";
 import { Component, inject } from "@angular/core";
 import { toSignal } from "@angular/core/rxjs-interop";
 import { catchError, of, timeout } from "rxjs";
+import { shortenAddress } from "../address";
 import { shortenAmount } from "../amount";
 import type { components } from "../api/schema";
 import { config } from "../config";
@@ -33,9 +34,5 @@ export class ServiceWallets {
     return shortenAmount(amount, config.payoutShownDigits);
   }
 
-  protected shortened(address: string): string {
-    const start = address.startsWith("0x") ? 6 : 4;
-
-    return `${address.slice(0, start)}...${address.slice(-4)}`;
-  }
+  protected readonly shortenAddress = shortenAddress;
 }

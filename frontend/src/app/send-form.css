@@ -17,6 +17,12 @@ textarea[aria-invalid="true"] {
   font-size: 0.875rem;
 }
 
+.hint {
+  margin: 0.75rem 0 0;
+  color: var(--faint-ink);
+  font-size: 0.875rem;
+}
+
 app-turnstile {
   margin-top: 1rem;
 }

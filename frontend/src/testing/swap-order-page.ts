@@ -2,7 +2,7 @@ import { HttpTestingController, type TestRequest } from "@angular/common/http/te
 import { TestBed } from "@angular/core/testing";
 import { Router } from "@angular/router";
 import { config } from "../app/config";
-import { type FormPage, find, startedForm } from "./swap-form-page";
+import { type FormPage, find, startedForm, write } from "./swap-form-page";
 
 export const ETH_ADDRESS = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed";
 export const SOL_ADDRESS = "So11111111111111111111111111111111111111112";
@@ -29,10 +29,8 @@ function ordering(form: FormPage) {
   const confirmation = find<HTMLInputElement>(form.page, "#network-confirmed");
   const button = find<HTMLButtonElement>(form.page, "app-swap-order button[type=submit]");
 
-  async function write(field: HTMLTextAreaElement, text: string): Promise<void> {
-    field.value = text;
-    field.dispatchEvent(new Event("input"));
-    await form.wait(0);
+  function writeAddress(field: HTMLTextAreaElement, text: string): Promise<void> {
+    return write(form, field, text);
   }
 
   async function submit(): Promise<void> {
@@ -41,13 +39,13 @@ function ordering(form: FormPage) {
   }
 
   async function fill(): Promise<void> {
-    await write(payoutAddress, SOL_ADDRESS);
-    await write(refundAddress, ETH_ADDRESS);
+    await writeAddress(payoutAddress, SOL_ADDRESS);
+    await writeAddress(refundAddress, ETH_ADDRESS);
     confirmation.click();
     await form.wait(0);
   }
 
-  return { payoutAddress, refundAddress, confirmation, button, write, submit, fill };
+  return { payoutAddress, refundAddress, confirmation, button, write: writeAddress, submit, fill };
 }
 
 function reading(form: FormPage) {

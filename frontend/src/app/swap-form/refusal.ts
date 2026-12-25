@@ -9,6 +9,14 @@ export type Refusal =
   | { code: "PROVIDER_DOWN"; asset: AssetCode }
   | { code: "NO_LIQUIDITY"; shortage: Shortage };
 
+export function knownRefusal(downNetwork: string | null | undefined, shortage: Shortage | null): Refusal | null {
+  if (downNetwork) {
+    return { code: "PROVIDER_DOWN", asset: downNetwork as AssetCode };
+  }
+
+  return shortage && { code: "NO_LIQUIDITY", shortage };
+}
+
 export function refusalFrom(body: Partial<ErrorBody> | null): Refusal {
   const { asset = "", maximum = null } = body?.params ?? {};
 

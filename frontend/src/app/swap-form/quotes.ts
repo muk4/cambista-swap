@@ -1,6 +1,7 @@
 import { HttpClient, HttpErrorResponse, HttpParams } from "@angular/common/http";
 import { Injectable, inject } from "@angular/core";
 import { catchError, type MonoTypeOperatorFunction, map, type Observable, of, pipe, repeat, retry, throwError, timeout, timer } from "rxjs";
+import { shortenAmount } from "../amount";
 import type { components, paths } from "../api/schema";
 import { config } from "../config";
 import { RateLimit } from "../rate-limit";
@@ -35,6 +36,12 @@ export interface Answer {
   quote: Quote | null;
   shortage: Shortage | null;
   downNetwork: AssetCode | null;
+}
+
+export function quotedPayout(amount: string, rateType: RateType): string {
+  const shown = shortenAmount(amount, config.payoutShownDigits);
+
+  return rateType === "floating" ? `≈ ${shown}` : shown;
 }
 
 function paramsFor({ deposit, payout, rateType, amount }: Question): HttpParams {

@@ -1,11 +1,11 @@
 import { afterNextRender, Component, computed, ElementRef, Injector, inject, input, linkedSignal, output, signal, viewChild } from "@angular/core";
 import { takeAddress } from "../address";
+import { AddressField } from "../address-field";
 import { offer } from "../api/schema";
-import { config } from "../config";
 import { type NewSwap, Swaps } from "../swaps";
 import { Texts } from "../texts/texts";
 import type { AssetCode, RateType, Shortage } from "./quotes";
-import type { Refusal } from "./refusal";
+import { knownRefusal } from "./refusal";
 import { type CreateSwap, SendSwap } from "./send-swap";
 
 type Side = "payout" | "refund";
@@ -21,7 +21,7 @@ type Order = Omit<NewSwap, "turnstile_token">;
 
 @Component({
   selector: "app-swap-order",
-  imports: [SendSwap],
+  imports: [AddressField, SendSwap],
   templateUrl: "./swap-order.html",
   styleUrls: ["./fields.css", "../address-field.css", "../send-form.css", "./swap-order.css"],
 })
@@ -56,7 +56,6 @@ export class SwapOrder {
 
   protected readonly texts = inject(Texts);
   protected readonly networks = offer.networks;
-  protected readonly addressMaxLength = config.addressMaxLength;
   protected readonly isConfirmed = linkedSignal({ source: this.deposit, computation: () => false });
   protected readonly errors = linkedSignal<string, Errors>({
     source: this.pair,
@@ -69,10 +68,10 @@ export class SwapOrder {
   protected readonly create = computed<CreateSwap>(() => {
     const { body } = this.order();
 
-    return (token) => this.swaps.create({ ...body, ...(Object.fromEntries([["turnstile_token", token]]) as Pick<NewSwap, "turnstile_token">) });
+    return (check) => this.swaps.create({ ...body, ...check });
   });
   protected readonly question = computed(() => [this.pair(), this.rateType(), this.amount()].join());
-  protected readonly known = computed(() => this.knownOutage() ?? this.knownShortage());
+  protected readonly known = computed(() => knownRefusal(this.downNetwork(), this.shortage()));
 
   protected typeAddress(field: HTMLTextAreaElement, asset: AssetCode, side: Side): void {
     const address = takeAddress(field);
@@ -113,17 +112,6 @@ export class SwapOrder {
   }
 
   protected markRefused(fields: string[]): void {
-    this.markFields(fields);
-    this.focusFirstError();
-  }
-
-  private focusFirstError(): void {
-    const find = () => this.host.nativeElement.closest("app-swap-form")?.querySelector<HTMLElement>("[aria-invalid=true]");
-
-    afterNextRender(() => find()?.focus(), { injector: this.injector });
-  }
-
-  private markFields(fields: string[]): void {
     if (fields.includes("amount")) {
       this.amountRefused.emit();
     }
@@ -133,18 +121,13 @@ export class SwapOrder {
       payout: fields.includes("payout_address") ? "invalid" : null,
       refund: fields.includes("refund_address") ? "invalid" : null,
     }));
+    this.focusFirstError();
   }
 
-  private knownOutage(): Refusal | null {
-    const asset = this.downNetwork();
+  private focusFirstError(): void {
+    const find = () => this.host.nativeElement.closest("app-swap-form")?.querySelector<HTMLElement>("[aria-invalid=true]");
 
-    return asset && { code: "PROVIDER_DOWN", asset };
-  }
-
-  private knownShortage(): Refusal | null {
-    const shortage = this.shortage();
-
-    return shortage && { code: "NO_LIQUIDITY", shortage };
+    afterNextRender(() => find()?.focus(), { injector: this.injector });
   }
 
   private addressError(side: Side, asset: AssetCode): string {

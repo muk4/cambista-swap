@@ -33,7 +33,7 @@
           [refused]="copying.addressRefused"
           [fieldName]="wallet.is_test ? page.testAddress(wallet.asset) : page.address(wallet.asset)"
         >
-          <code [title]="wallet.address">{{ shortened(wallet.address) }}</code>
+          <code [title]="wallet.address">{{ shortenAddress(wallet.address) }}</code>
           <app-explorer-link after page="address" [asset]="wallet.asset" [of]="wallet.address">{{ page.explorer }}</app-explorer-link>
         </app-copy-field>
       </li>
