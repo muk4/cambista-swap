@@ -35,7 +35,8 @@ pytestmark = pytest.mark.anyio
 
 AT_ONCE_SECONDS = 5
 LONG_SECONDS = 60
-PORTS_NO_OUTGOING_CONNECTION_GETS = count(20_000 + os.getpid() % 100 * 100)
+WORKER = int(os.environ.get("PYTEST_XDIST_WORKER", "gw0").removeprefix("gw"))
+PORTS_NO_OUTGOING_CONNECTION_GETS = count(20_000 + 1_000 * WORKER + os.getpid() % 900)
 PASSWORD = "Sup3rS3cret"  # noqa: S105 - made up for this test, opens nothing
 SLOW_MIGRATION = "SELECT pg_sleep(2); CREATE TABLE made (id integer)"
 SERVER = """
