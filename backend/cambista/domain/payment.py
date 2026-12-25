@@ -45,6 +45,7 @@ class Payment:
     amount: Decimal
     attempts: int
     is_main: bool
+    deposit_hash: str | None = None
 
     @property
     def is_collection(self) -> bool:

@@ -213,7 +213,8 @@ class Payments:
                 continue
 
             last_tx = ledger.last_txs.get(payment.from_index)
-            transfer = Transfer(payment.from_index, payment.to_address, payment.amount, after=last_tx and last_tx.chain_data)
+            after = last_tx and last_tx.chain_data
+            transfer = Transfer(payment.from_index, payment.to_address, payment.amount, after=after, deposit=payment.deposit_hash)
 
             try:
                 tx = await self._context.answer(self._context.network.sign(transfer))

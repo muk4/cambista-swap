@@ -60,6 +60,7 @@ class Reading:
     is_complete: bool
     is_current: bool | None = None
     failures: tuple[Exception, ...] = ()
+    age_seconds: float = 0
 
 
 @dataclass(frozen=True)
@@ -68,6 +69,7 @@ class Transfer:
     to_address: str
     amount: Decimal
     after: Mapping[str, str] | None = None
+    deposit: str | None = None
 
     @property
     def takes_fee_from_amount(self) -> bool:

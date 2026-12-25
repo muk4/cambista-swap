@@ -63,6 +63,7 @@ def known_gone_since(deposit: SavedDeposit) -> datetime | None:
 @dataclass(frozen=True)
 class FinishedRead:
     started_at: datetime
+    through: datetime
     is_complete: bool
     is_current: bool
 
@@ -144,6 +145,7 @@ class Deposits:
 
         reading = await self._read(watched.keys(), cursor)
 
+        through = read_started - timedelta(seconds=reading.age_seconds)
         found: defaultdict[UUID, list[Deposit]] = defaultdict(list)
 
         for deposit in reading.deposits:
@@ -160,16 +162,15 @@ class Deposits:
             watched_now = await read_watched_addresses(connection, self._context.asset, self._limits.watch_margin)
 
             if is_cursor_unchanged and watched_now.keys() <= watched.keys():
-                read_through = read_started if reading.is_complete else None
-                await save_cursor(connection, self._context.asset, reading.cursor, read_through)
+                await save_cursor(connection, self._context.asset, reading.cursor, through if reading.is_complete else None)
 
             if reading.is_complete:
-                await self._close_overdue(connection, watched.values(), read_started)
+                await self._close_overdue(connection, watched.values(), through)
 
             if reading.is_current:
                 await self._outages.end(connection, self._context.asset)
 
-        return FinishedRead(read_started, reading.is_complete, is_current=reading.is_current is not False)
+        return FinishedRead(read_started, through, reading.is_complete, is_current=reading.is_current is not False)
 
     async def _read(self, addresses: Collection[str], cursor: Cursor | None) -> Reading:
         try:
@@ -211,8 +212,8 @@ class Deposits:
                 )
                 await save_step(connection, stop_returning_deposits(swap), self._context.clock())
 
-    async def _close_overdue(self, connection: PoolConnectionProxy, read_swaps: Collection[UUID], read_started: datetime) -> None:
-        for swap_id in await read_overdue_swaps(connection, read_swaps, read_started):
+    async def _close_overdue(self, connection: PoolConnectionProxy, read_swaps: Collection[UUID], through: datetime) -> None:
+        for swap_id in await read_overdue_swaps(connection, read_swaps, through):
             swap = await lock_swap(connection, swap_id)
 
             if swap.status is SwapStatus.WAITING_DEPOSIT:
@@ -285,7 +286,7 @@ class Deposits:
             event = confirmations_event(ConfirmedTransfer.DEPOSIT, counted, self._context.required_confirmations)
             await add_event(connection, swap.id, event, self._context.clock())
 
-        if not answers.are_all_in or answers.read.started_at < window.deadline:
+        if not answers.are_all_in or answers.read.through < window.deadline:
             return swap
 
         logger.warning("The %s deposit %s was not confirmed in time, so its swap failed", self._context.asset, main.id)

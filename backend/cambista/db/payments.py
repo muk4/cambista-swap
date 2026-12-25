@@ -32,7 +32,14 @@ FROM_INDEX = f"""
         WHEN payments.kind = 'example_deposit' THEN {TEST_WALLET_INDEX} END AS from_index
 """
 IS_MAIN = "coalesce(deposits.is_main, false) AS is_main"
-COLUMNS = f"payments.id, payments.kind, payments.swap_id, {FROM_INDEX}, payments.to_address, payments.amount, payments.attempts, {IS_MAIN}"
+LEAVES_WITH_DEPOSIT = """
+    CASE payments.kind WHEN 'refund' THEN deposits.tx_hash
+        WHEN 'sweep' THEN (SELECT main.tx_hash FROM deposits AS main WHERE main.swap_id = payments.swap_id AND main.is_main) END AS deposit_hash
+"""
+COLUMNS = f"""
+    payments.id, payments.kind, payments.swap_id, {FROM_INDEX}, payments.to_address, payments.amount, payments.attempts, {IS_MAIN},
+    {LEAVES_WITH_DEPOSIT}
+"""
 TXS = f"""
     SELECT {COLUMNS}, payment_txs.tx_hash, payment_txs.raw_tx, payment_txs.chain_data, payment_txs.amount AS tx_amount,
         payment_txs.refusals, payment_txs.answered_at
@@ -106,6 +113,7 @@ def _payment(record: Record) -> Payment:
         amount=record["amount"],
         attempts=record["attempts"],
         is_main=record["is_main"],
+        deposit_hash=record["deposit_hash"],
     )
 
 
