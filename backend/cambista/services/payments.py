@@ -36,7 +36,7 @@ from cambista.domain.flow import (
     leave_further_deposit,
 )
 from cambista.domain.health import HealthCode
-from cambista.domain.payment import PaymentKind, PaymentStatus
+from cambista.domain.payment import UNSENT_STATUSES, PaymentKind, PaymentStatus
 from cambista.domain.swap import SwapStatus
 from cambista.services.network_context import NO_ANSWER
 
@@ -65,7 +65,6 @@ CONFIRMED_TRANSFER = {
     PaymentKind.EXAMPLE_DEPOSIT: ConfirmedTransfer.DEPOSIT,
 }
 COMPLETION = {PaymentKind.PAYOUT: complete_swap, PaymentKind.REFUND: complete_refund}
-UNSENT_STATUSES = {PaymentStatus.QUEUED, PaymentStatus.RETRY_WAIT}
 
 
 def _may_wait_for_a_block(state: TxState) -> bool:
@@ -227,6 +226,7 @@ class Payments:
                     logger.warning("The %s network does not answer, so signing waits until it does: %r", self._context.asset, error)
                     await self._note_unanswered(payment)
                     await self._context.note_unhandled(error)
+
                     return False
 
                 await self._leave_broken(payment, error)
@@ -235,18 +235,23 @@ class Payments:
 
             self._unanswered_since.pop(payment.id, None)
 
-            try:
-                is_saved = await self._save_the_only_tx(payment, tx, last_tx)
-            except UnsavableTxError as error:
-                logger.exception("The transaction of the %s payment %s cannot be saved, so it is not sent", self._context.asset, payment.id)
-                await self._context.note_unhandled(error)
-                await self._count_failed_signing(payment)
-                continue
+            if await self._save_and_send(payment, tx, last_tx):
+                busy.add(payment.from_index)
 
-            busy.add(payment.from_index)
+        return True
 
-            if is_saved:
-                await self._broadcast(tx)
+    async def _save_and_send(self, payment: Payment, tx: SignedTx, last_tx: LastTx | None) -> bool:
+        try:
+            is_saved = await self._save_the_only_tx(payment, tx, last_tx)
+        except UnsavableTxError as error:
+            logger.exception("The transaction of the %s payment %s cannot be saved, so it is not sent", self._context.asset, payment.id)
+            await self._context.note_unhandled(error)
+            await self._count_failed_signing(payment)
+
+            return False
+
+        if is_saved:
+            await self._broadcast(tx)
 
         return True
 
@@ -287,7 +292,7 @@ class Payments:
             await self._count_failed_signing(payment)
 
     async def _leave_broken(self, payment: Payment, error: Exception) -> None:
-        if isinstance(error, NO_ANSWER) and payment.kind not in (PaymentKind.SWEEP, *ONE_A_PASS):
+        if isinstance(error, NO_ANSWER) and payment.settles_its_swap:
             logger.warning("The %s payment %s was not signed and will be tried again: %r", self._context.asset, payment.id, error)
         else:
             logger.error("The %s payment %s was not signed", self._context.asset, payment.id, exc_info=error)

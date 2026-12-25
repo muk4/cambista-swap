@@ -2,14 +2,21 @@ import asyncio
 import logging
 import re
 from typing import TYPE_CHECKING, Any, TypeGuard
-from urllib.parse import urlsplit
 
 from aiohttp import ClientConnectionError, ClientError, ClientPayloadError, ClientResponseError, ClientTimeout
 from web3 import AsyncHTTPProvider
 from web3.exceptions import Web3Exception
 from web3.types import RPCEndpoint
 
-from cambista.chains.base import ProviderUnavailableError, TryLaterError, WrongNetworkError, answer_within, failed_with_answer, failed_with_status
+from cambista.chains.base import (
+    ProviderKey,
+    ProviderUnavailableError,
+    TryLaterError,
+    WrongNetworkError,
+    answer_within,
+    failed_with_answer,
+    failed_with_status,
+)
 from cambista.chains.eth.refusals import is_refusal
 
 if TYPE_CHECKING:
@@ -63,7 +70,7 @@ class ProviderRefusalError(Exception):
 class EthereumProvider:
     def __init__(self, url: str, timeout_seconds: float) -> None:
         logging.getLogger("web3").setLevel(logging.WARNING)
-        self._secret = urlsplit(url).path.strip("/").rpartition("/")[2]
+        self._key = ProviderKey(url)
         self._timeout_seconds = timeout_seconds
         self._open: set[asyncio.Task[Mapping[str, Any] | ProviderUnavailableError]] = set()
         self._http = AsyncHTTPProvider(url, {"timeout": ClientTimeout(total=timeout_seconds)}, exception_retry_configuration=None)
@@ -78,7 +85,7 @@ class EthereumProvider:
             return answer["result"]
 
         error = answer.get("error")
-        reason = self._without_secret(error)
+        reason = self._key.hidden_in(str(error))
         code, said = (error.get("code"), str(error.get("message"))) if is_record(error) else (None, "")
 
         if is_refusal(code, said):
@@ -123,9 +130,6 @@ class EthereumProvider:
             return await self.ask(method, *question)
         except ProviderRefusalError as error:
             raise ProviderUnavailableError(str(error)) from None
-
-    def _without_secret(self, said: object) -> str:
-        return str(said).replace(self._secret, "...") if self._secret else str(said)
 
     async def _post(self, method: str, question: tuple[object, ...]) -> Mapping[str, Any]:
         exchange = asyncio.create_task(self._exchange(method, question))

@@ -3,10 +3,10 @@ from typing import TYPE_CHECKING
 from cambista.chains.base import OPEN_KINDS, TxKind
 from cambista.domain.events import EventType
 from cambista.domain.funds import Commitments
-from cambista.domain.payment import PaymentKind, PaymentStatus
+from cambista.domain.payment import UNSENT_STATUSES, PaymentKind, PaymentStatus
 from cambista.domain.swap import ACTIVE_STATUSES, SwapReason, SwapStatus
 
-UNSENT_AND_SENT = (PaymentStatus.QUEUED, PaymentStatus.RETRY_WAIT, PaymentStatus.SENT)
+UNSENT_AND_SENT = (*UNSENT_STATUSES, PaymentStatus.SENT)
 
 if TYPE_CHECKING:
     from datetime import datetime

@@ -8,6 +8,7 @@ import asyncpg
 import pytest
 from database_session import session
 from deposit_steps import finished
+from failing_payments import OTHER_ETH, THIRD_ETH
 from interfering_network import NETWORK_CALLS, InterferingNetwork, crash, meeting, two_meeting_networks
 from paid_from import unpaid
 from stage import wait_until_blocked
@@ -21,8 +22,6 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.anyio
 
-OTHER_ETH = "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359"
-THIRD_ETH = "0xD1220A0cf47c7B9Be7A2E6BA89F429762e7b9aDb"
 STORY = [
     "swap_created",
     "waiting_for_deposit ETH",

@@ -323,7 +323,7 @@ async def test_events_are_asked_for_after_a_whole_number(database_url: str, afte
 
 
 @pytest.mark.parametrize(("origin", "allowed"), [("http://localhost:4200", True), ("https://elsewhere.example", False)])
-async def test_only_the_frontend_may_post_a_swap_from_a_browser(database_url: str, origin: str, allowed: bool) -> None:  # noqa: FBT001 - a test case value
+async def test_only_the_frontend_may_post_a_swap_from_a_browser(database_url: str, origin: str, *, allowed: bool) -> None:
     headers = {"origin": origin, "access-control-request-method": "POST", "access-control-request-headers": "content-type"}
 
     async with serving(Config(database_url=database_url)) as client:

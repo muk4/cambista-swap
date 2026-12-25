@@ -20,7 +20,7 @@ from cambista.domain.refusal import BotCheckError, InvalidInputError, NoLiquidit
 from cambista.domain.swap import Swap, SwapStatus, estimated_payout
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Collection, Mapping
     from datetime import datetime
     from decimal import Decimal
 
@@ -78,13 +78,9 @@ class Swaps:
     async def create(self, request: SwapRequest, bot_token: str) -> SwapView:
         async with self._database.connection() as connection:
             prices_usd = await read_prices(connection)
-            down = request.quote.first_of(await read_down_networks(connection))
+            down_networks = await read_down_networks(connection)
 
-        make_quote(self._config.offer, prices_usd, request.quote)
-
-        if down is not None:
-            raise ProviderDownError(down)
-
+        self.check_offered(prices_usd, request.quote, down_networks)
         self._check_addresses(request)
 
         if not await self._bot_check.passes(bot_token):
@@ -96,6 +92,12 @@ class Swaps:
             await lock_chain_states(connection, request.quote.pair)
 
             return await self.place(connection, prices_usd, request, wallet)
+
+    def check_offered(self, prices_usd: Mapping[str, Decimal], asked: QuoteRequest, down_networks: Collection[str]) -> None:
+        make_quote(self._config.offer, prices_usd, asked)
+
+        if (down := asked.first_of(down_networks)) is not None:
+            raise ProviderDownError(down)
 
     async def place(self, connection: PoolConnectionProxy, prices_usd: Mapping[str, Decimal], request: SwapRequest, wallet: Wallet) -> SwapView:
         quote = await self._quote_within_limits(connection, prices_usd, request.quote, wallet)

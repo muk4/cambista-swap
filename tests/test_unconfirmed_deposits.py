@@ -15,6 +15,7 @@ from vanishing_deposits import (
     FIRST,
     GONE,
     PAYMENTS,
+    RARELY_ASKED,
     assert_paid_out_and_nothing_returned,
     detected,
     lose_the_first_and_pay_again,
@@ -35,7 +36,6 @@ pytestmark = pytest.mark.anyio
 HOUR = 3600
 MINUTE = 60
 WINDOW = Config.watch_window_seconds
-RARELY_ASKED = Config(database_url="", deposit_limits=replace(DEPOSIT_LIMITS, counted_silence_seconds=DAY))
 FIVE_MINUTES = Config(database_url="", deposit_limits=replace(DEPOSIT_LIMITS, confirm_seconds=5 * MINUTE))
 FAILED = "error 24 no_confirmations"
 MISSED = [TxState(TxKind.UNKNOWN), TxState(TxKind.DEAD), TxState(TxKind.PENDING), TxState(TxKind.PENDING, 5), TxState(TxKind.REVERTED, 6)]

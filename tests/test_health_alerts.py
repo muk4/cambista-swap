@@ -22,7 +22,7 @@ from cambista.domain.flow import give_up_further_refund
 from cambista.domain.health import HealthCode
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable
     from datetime import datetime
 
     from interfering_network import Interference
@@ -127,9 +127,9 @@ async def swap_limit(service: Watched) -> None:
     ],
     ids=["validation", "bot check", "not found", "provider down", "no liquidity", "swap limit"],
 )
-async def test_an_error_code_is_told_for_an_hour(database_url: str, trigger: Callable[[Watched], object], problem: str) -> None:
+async def test_an_error_code_is_told_for_an_hour(database_url: str, trigger: Callable[[Watched], Awaitable[None]], problem: str) -> None:
     async with watched(database_url) as service:
-        await trigger(service)  # pyright: ignore[reportGeneralTypeIssues] - every trigger is a coroutine function
+        await trigger(service)
         answer = await service.health()
         assert answer == degraded(problem)
         unhealthy_says_nothing_healthy(answer)

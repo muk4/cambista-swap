@@ -151,7 +151,7 @@ async def is_only(database_url: str, query: str, value: int) -> bool:
 
 
 @pytest.mark.parametrize("is_reset", [False, True])
-async def test_the_network_line_survives_a_caller_that_asks_nothing(is_reset: bool) -> None:  # noqa: FBT001 - a test case value
+async def test_the_network_line_survives_a_caller_that_asks_nothing(*, is_reset: bool) -> None:
     networks = memory_networks()
 
     async with network_line(networks) as port:

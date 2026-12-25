@@ -44,7 +44,7 @@ def test_the_turnstile_secret_comes_from_the_environment_and_is_not_printed() ->
 
 
 @pytest.mark.parametrize(("switch", "on"), [("true", True), ("", False), ("1", False), ("false", False), ("True", False)])
-def test_in_memory_networks_need_the_exact_switch(switch: str, on: bool) -> None:  # noqa: FBT001 - a test case value
+def test_in_memory_networks_need_the_exact_switch(switch: str, *, on: bool) -> None:
     assert load_config({"DATABASE_URL": DATABASE_URL, "MEMORY_NETWORKS": switch}).memory_networks is on
 
 

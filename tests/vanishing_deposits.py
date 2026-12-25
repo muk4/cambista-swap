@@ -1,4 +1,7 @@
+from dataclasses import replace
 from typing import TYPE_CHECKING
+
+from cambista.config import DEPOSIT_LIMITS, Config
 
 if TYPE_CHECKING:
     from stage import Copy, Stage
@@ -7,6 +10,7 @@ DAY = 86400
 GONE = 60
 FIRST = ["swap_created", "waiting_for_deposit ETH", "deposit_detected 0.01 ETH", "confirmations 0 deposit 6"]
 PAYMENTS = "SELECT kind || ' ' || status FROM payments ORDER BY id"
+RARELY_ASKED = Config(database_url="", deposit_limits=replace(DEPOSIT_LIMITS, counted_silence_seconds=DAY))
 
 
 async def detected(stage: Stage, copy: Copy, swap: dict[str, str], amount: str | None = None) -> str:

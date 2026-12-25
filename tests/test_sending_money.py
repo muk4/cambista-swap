@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 import asyncpg
 import pytest
 from database_session import session
-from interfering_network import Crash, InterferingNetwork, crash, meeting, provider_down, signing_together
+from interfering_network import Crash, InterferingNetwork, crash, meeting, never_answers, provider_down, signing_together
 from stage import wait_until_blocked
 from swapping import ETH_TO_SOL, PAYOUT_SOL, REFUND_ETH, SOL_TO_ETH
 
@@ -465,12 +465,9 @@ async def test_a_network_that_never_answers_is_given_up_on_and_asked_again(stage
     swap = await stage.create()
     stage.deposit(swap)
 
-    async def never() -> None:
-        await asyncio.Event().wait()
-
     async with stage.copy(Config(database_url="", network_timeout_seconds=0.05), **networks) as copy, asyncio.timeout(15):
         for network in networks.values():
-            network.before[call] = never
+            network.before[call] = never_answers
 
         for _ in range(3):
             for loop in copy.loops.values():

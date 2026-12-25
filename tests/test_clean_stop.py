@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from database_session import first_column
-from interfering_network import InterferingNetwork
+from interfering_network import InterferingNetwork, never_answers
 from serving import eventually, outside_world
 from swapping import PAYOUT_SOL, create, swapping
 
@@ -30,10 +30,6 @@ SLOW_CALL_SECONDS = 0.5
 
 async def slow() -> None:
     await asyncio.sleep(SLOW_CALL_SECONDS)
-
-
-async def never() -> None:
-    await asyncio.Event().wait()
 
 
 async def stop_during_a_payout(database_url: str, call: str, interference: Interference, config: Config = QUICK) -> tuple[MemoryNetwork, float]:
@@ -65,7 +61,7 @@ async def test_a_stop_lets_a_payout_that_has_begun_go_out(database_url: str, cal
 @pytest.mark.parametrize("call", ["find_deposits", "sign", "broadcast"])
 async def test_a_stop_does_not_wait_forever_for_a_network_that_never_answers(database_url: str, call: str) -> None:
     grace = 0.3
-    _, stopped_after = await stop_during_a_payout(database_url, call, never, replace(QUICK, loop_stop_grace_seconds=grace))
+    _, stopped_after = await stop_during_a_payout(database_url, call, never_answers, replace(QUICK, loop_stop_grace_seconds=grace))
 
     assert grace <= stopped_after < grace + AT_ONCE_SECONDS
 
