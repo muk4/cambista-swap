@@ -3,7 +3,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
-from interfering_network import InterferingNetwork, provider_down
+from interfering_network import InterferingNetwork, never_answers, provider_down
 from local_ethereum import DEPOSIT_SEED, PAYOUT_SEED
 from scripted_provider import API_KEY, scripted_provider
 from serving import eventually, health, outside_world, serving
@@ -26,10 +26,6 @@ pytestmark = pytest.mark.anyio
 KEYS = {"ALCHEMY_API_KEY": API_KEY, "PAYOUT_SEED": PAYOUT_SEED, "DEPOSIT_SEED": DEPOSIT_SEED}
 DATABASE = {"DATABASE_URL": "postgresql://unused"}
 QUICK = Config(database_url="", network_loop_seconds=0.02, network_timeout_seconds=0.3)
-
-
-async def no_answer() -> None:
-    await asyncio.Event().wait()
 
 
 async def wrong_network() -> None:
@@ -55,7 +51,7 @@ async def test_the_server_does_not_start_on_a_wrong_network(database_url: str) -
     assert set(network.calls) == {"check_testnet"}
 
 
-@pytest.mark.parametrize("outage", [provider_down, no_answer], ids=["refuses", "never answers"])
+@pytest.mark.parametrize("outage", [provider_down, never_answers], ids=["refuses", "never answers"])
 async def test_an_outage_lets_the_server_start_and_only_that_network_waits(database_url: str, outage: Interference) -> None:
     network, outside = interfering()
     other = InterferingNetwork(outside.networks["SOL"])

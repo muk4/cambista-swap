@@ -41,6 +41,10 @@ def signing_together(network: ChainAdapter) -> tuple[InterferingNetwork, Interfe
     return first, second
 
 
+async def never_answers() -> None:
+    await asyncio.Event().wait()
+
+
 async def provider_down() -> None:
     message = "the provider is down"
     raise ConnectionError(message)

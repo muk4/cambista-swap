@@ -1,5 +1,4 @@
 import logging
-from dataclasses import replace
 from decimal import Decimal
 from typing import TYPE_CHECKING, override
 
@@ -10,7 +9,7 @@ from failing_payments import OTHER_ETH, TO_OTHER_ETH, force
 from interfering_network import InterferingNetwork, provider_down, two_meeting_networks
 from paid_from import unpaid
 from swapping import REFUND_ETH, SOL_TO_ETH
-from vanishing_deposits import DAY, GONE, PAYMENTS, detected, lost, vanished, wait_until_gone
+from vanishing_deposits import DAY, GONE, PAYMENTS, RARELY_ASKED, detected, lost, vanished, wait_until_gone
 
 from cambista.chains.base import TxKind
 from cambista.config import DEPOSIT_LIMITS, OFFER, Config
@@ -23,7 +22,6 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.anyio
 
 RETURNED = 10
-RARELY_ASKED = Config(database_url="", deposit_limits=replace(DEPOSIT_LIMITS, counted_silence_seconds=DAY))
 DUST = "0.00005"
 PAID = "SELECT EXISTS (SELECT FROM payments WHERE deposit_id = deposits.id) FROM deposits ORDER BY id"
 LIMIT_LINE = "error deposit_limit"

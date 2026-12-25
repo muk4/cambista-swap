@@ -8,7 +8,6 @@ import pytest
 from collecting import (
     COLLECTIONS,
     DAY,
-    RARELY_ASKED,
     WHILE_LOST,
     bring_back,
     collected,
@@ -21,7 +20,7 @@ from local_ethereum import DEPOSIT_SEED, PAYOUT_SEED, SETTINGS, SOMEBODY, LocalE
 from scripted_provider import API_KEY, scripted_provider
 from serving import health
 from swapping import REFUND_ETH
-from vanishing_deposits import PAYMENTS
+from vanishing_deposits import PAYMENTS, RARELY_ASKED
 
 from cambista.chains.base import RejectedError, Transfer, TxKind, WrongNetworkError
 from cambista.chains.eth.keys import EthereumKeys

@@ -1,10 +1,7 @@
-from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from deposit_steps import finished
-from vanishing_deposits import detected
-
-from cambista.config import DEPOSIT_LIMITS, Config
+from vanishing_deposits import RARELY_ASKED, detected
 
 if TYPE_CHECKING:
     from decimal import Decimal
@@ -21,7 +18,6 @@ MARGIN = 300
 AFTER_THE_WATCH = WATCH + MARGIN + 1
 DAY = 86400
 WHILE_LOST = DAY + 2 * HOUR
-RARELY_ASKED = Config(database_url="", deposit_limits=replace(DEPOSIT_LIMITS, counted_silence_seconds=DAY))
 COLLECTIONS = "SELECT status FROM payments WHERE kind = 'sweep' ORDER BY id"
 
 

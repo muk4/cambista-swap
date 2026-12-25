@@ -21,6 +21,7 @@ from deposit_steps import (
 from interfering_network import InterferingNetwork, provider_down, two_meeting_networks
 from paid_from import unpaid
 from stage import wait_until_blocked
+from vanishing_deposits import PAYMENTS
 
 from cambista.chains.base import RejectedError, TxKind, TxState
 from cambista.config import Config
@@ -37,7 +38,6 @@ FURTHER_STORY = [
     "confirmations 0 refund 6",
     "refund_confirmed 6 6",
 ]
-PAYMENTS = "SELECT kind || ' ' || status FROM payments ORDER BY id"
 
 
 async def deposit_again(stage: Stage, copy: Copy, end: str = "completed") -> tuple[dict[str, str], str]:
