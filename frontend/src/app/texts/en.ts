@@ -1,4 +1,6 @@
 import type { Limits } from "../swap-form/limits";
+import type { AssetCode } from "../swap-form/quotes";
+import { byAsset } from "./by-asset";
 
 export const en = {
   languageSwitch: "Language",
@@ -46,7 +48,8 @@ export const en = {
     tolerance: (percent: string): string => `In one transaction, within ${percent}%.`,
     amount: "Amount",
     address: (network: string): string => `Address, ${network}`,
-    usualTime: (asset: string): string => (asset === "SOL" ? "Usually under a minute." : "Usually 1-2 minutes."),
+    usualTime: (asset: AssetCode): string =>
+      byAsset(asset, { bitcoin: "Usually 10-20 minutes.", ethereum: "Usually 1-2 minutes.", solana: "Usually under a minute." }),
     confirming: (progress: string): string => `Wait for deposit confirmations (${progress})`,
     payingOut: (progress: string): string => `Wait for payout confirmations (${progress})`,
     payingTo: (address: string): string => `To address ${address}.`,
@@ -55,8 +58,8 @@ export const en = {
     refunding: "We are refunding your deposit",
     wrongAmount: (received: string, asked: string): string => `You sent ${received} instead of ${asked}.`,
     lateDeposit: "The deposit arrived after the deadline.",
-    refundTime: (asset: string): string =>
-      `We send the refund after the deposit is confirmed, usually within ${asset === "SOL" ? "a minute" : "1-2 minutes"}.`,
+    refundTime: (asset: AssetCode): string =>
+      `We send the refund after the deposit is confirmed, usually within ${byAsset(asset, { bitcoin: "10-20 minutes", ethereum: "1-2 minutes", solana: "a minute" })}.`,
     refunded: "We refunded your deposit",
     refundSent: (amount: string): string => `Refund: ${amount}, after the network fee.`,
     expired: "Time is up, do not send a deposit",
