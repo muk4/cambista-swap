@@ -20,7 +20,6 @@ li {
 
 li:last-child {
   flex: none;
-  text-align: right;
 }
 
 li::before {
@@ -33,12 +32,6 @@ li::before {
   border: 2px solid var(--faint-ink);
   border-radius: 50%;
   content: "";
-}
-
-li:last-child::before {
-  right: 0;
-  left: auto;
-  margin-right: max(0px, 50% - 0.6875rem);
 }
 
 li:not(:last-child)::after {
@@ -99,6 +92,10 @@ li.expired[aria-current="step"]::before {
 }
 
 @media (max-width: 30rem) {
+  :host {
+    margin-top: 1.5rem;
+  }
+
   li {
     font-size: 0.8125rem;
   }

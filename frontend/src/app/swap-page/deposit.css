@@ -42,6 +42,7 @@ app-explorer-link {
 
 @media (max-width: 30rem) {
   :host {
+    margin-top: 1.75rem;
     grid-template-columns: minmax(0, 1fr);
   }
 }

@@ -20,7 +20,7 @@ button[aria-expanded="true"] .chevron {
 }
 
 .panel {
-  width: 11rem;
+  width: 10.5rem;
   border: 1px solid var(--line);
   border-radius: 0.375rem;
   overflow: hidden;

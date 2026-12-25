@@ -13,7 +13,7 @@
     </div>
   }
   <div class="summary">
-    <p class="pair">{{ swap.received_amount ?? swap.deposit_amount }} {{ swap.deposit_asset }} <span aria-hidden="true">→</span><span class="visually-hidden">{{ page.to }}</span> {{ isPayoutSet() ? "" : "≈ " }}{{ payout() }}</p>
+    <p class="pair">{{ swap.received_amount ?? swap.deposit_amount }} {{ swap.deposit_asset }} <span class="arrow" aria-hidden="true">→</span><span class="visually-hidden">{{ page.to }}</span> {{ isPayoutSet() ? "" : "≈ " }}{{ payout() }}</p>
     @if (isWaiting) {
       <p class="time-left" [class.ending]="isEnding()">{{ page.expiresIn(timeLeft()) }}</p>
     }
