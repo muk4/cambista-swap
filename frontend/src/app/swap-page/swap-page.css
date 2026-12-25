@@ -27,6 +27,7 @@ h1 strong {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
+  align-items: baseline;
   gap: 0.25rem 1rem;
 }
 
@@ -65,14 +66,14 @@ h1 strong {
 }
 
 .warning {
-  margin: 2.25rem 0 0;
+  margin: 2rem 0 0;
   color: var(--caution);
   font-size: 0.9375rem;
   font-weight: 600;
 }
 
 .tolerance {
-  margin: 0.75rem 0 0;
+  margin: 0.625rem 0 0;
   color: var(--muted-ink);
 }
 

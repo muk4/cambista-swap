@@ -3,7 +3,7 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: start;
   column-gap: 2rem;
-  margin-top: 2.5rem;
+  margin-top: 2.125rem;
 }
 
 app-copy-field {
@@ -42,7 +42,7 @@ app-explorer-link {
 
 @media (max-width: 30rem) {
   :host {
-    margin-top: 1.75rem;
+    margin-top: 1.5rem;
     grid-template-columns: minmax(0, 1fr);
   }
 }
