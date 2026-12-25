@@ -852,7 +852,8 @@ export const offer = {
   "tolerancePercent": "2",
   "faucetAssets": [
     "ETH",
-    "SOL"
+    "SOL",
+    "BTC"
   ],
   "isBotCheckOn": false,
   "isBitcoinOn": false

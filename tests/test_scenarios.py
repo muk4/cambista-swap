@@ -8,7 +8,7 @@ from collecting import MARGIN, WATCH
 from failing_payments import MINUTE, OTHER_ETH
 from interfering_network import Crash, InterferingNetwork, crash, signing_together
 from local_solana import LocalSolana
-from swapping import BTC_TO_ETH, ETH_TO_BTC, ETH_TO_SOL, SOL_TO_ETH
+from swapping import BTC_TO_ETH, ETH_TO_BTC, ETH_TO_SOL, PAYOUT_SOL, SOL_TO_ETH
 
 from cambista.chains.base import TxKind
 from cambista.config import DEPOSIT_LIMITS, OFFER, PAYMENT_LIMITS, Config
@@ -42,8 +42,13 @@ ETH_IN = Way("ETH", "SOL", ETH_TO_SOL, "0.5", "0.000000001")
 SOL_IN = Way("SOL", "ETH", SOL_TO_ETH, "0.05", "0.000000001")
 TO_BTC = Way("ETH", "BTC", {**ETH_TO_SOL, **ETH_TO_BTC}, "0.5", "0.000000001")
 BTC_IN = Way("BTC", "ETH", BTC_TO_ETH, "0.0005", "0.000005")
+SOL_FOR_BTC = Way("SOL", "BTC", {**SOL_TO_ETH, **ETH_TO_BTC}, "0.05", "0.000000001")
+BTC_FOR_SOL = Way("BTC", "SOL", {**BTC_TO_ETH, "payout_asset": "SOL", "payout_address": PAYOUT_SOL}, "0.0005", "0.000005")
 
 both_ways = pytest.mark.parametrize("way", [ETH_IN, SOL_IN, TO_BTC, BTC_IN], ids=["ETH to SOL", "SOL to ETH", "ETH to BTC", "BTC to ETH"])
+all_pairs = pytest.mark.parametrize(
+    "way", [ETH_IN, SOL_IN, TO_BTC, BTC_IN, SOL_FOR_BTC, BTC_FOR_SOL], ids=lambda way: f"{way.deposit} to {way.payout}"
+)
 
 
 async def finish(stage: Stage, copy: Copy, swap: dict[str, str], end: str, payments: int = 0) -> None:
@@ -93,7 +98,7 @@ async def assert_paid_out_once(stage: Stage, swap: dict[str, str]) -> None:
     assert list(stage.networks[swap["payout_asset"]].received(swap["payout_address"])) == await stage.tx_hashes()
 
 
-@both_ways
+@all_pairs
 async def test_a_correct_deposit_is_paid_out_in_the_other_coin(stage: Stage, way: Way) -> None:
     swap = await stage.create(**way.form)
     wallet = way.payouts(stage).held(way.payouts(stage).payout_address())

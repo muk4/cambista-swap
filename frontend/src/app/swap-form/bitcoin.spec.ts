@@ -1,12 +1,28 @@
 import { TestBed } from "@angular/core/testing";
 import { beforeEach, describe, expect, it } from "vitest";
 import { useFakeClock } from "../../testing/fake-clock";
+import { openedFaucet } from "../../testing/faucet-page";
 import { find, quoteBody } from "../../testing/swap-form-page";
-import { orderPage } from "../../testing/swap-order-page";
+import { type OrderPage, orderPage } from "../../testing/swap-order-page";
 import { offer } from "../api/schema";
 import { IS_BITCOIN_ON } from "./offered-assets";
 
 const BTC_ADDRESS = "tb1qjgx204hxfwuse548jc34fjzg6ffq8pvrqwlex4";
+
+const PAIRS = [
+  ["ETH", "SOL"],
+  ["ETH", "BTC"],
+  ["SOL", "ETH"],
+  ["SOL", "BTC"],
+  ["BTC", "ETH"],
+  ["BTC", "SOL"],
+] as const;
+
+async function answerQuotes(order: OrderPage): Promise<void> {
+  for (const request of order.pending().filter((pending) => !pending.cancelled)) {
+    await order.answer(request, quoteBody("0.01", "0.2"));
+  }
+}
 
 function choices(page: HTMLElement): string[][] {
   return ["#deposit-asset", "#payout-asset"].map((field) => [...find<HTMLSelectElement>(page, field).options].map((option) => option.value));
@@ -30,6 +46,13 @@ describe("the form with Bitcoin off", () => {
       ["ETH", "SOL"],
     ]);
     expect(page.textContent).not.toMatch(/BTC|Bitcoin/u);
+  });
+
+  it("does not give it from the faucet", async () => {
+    TestBed.overrideProvider(IS_BITCOIN_ON, { useValue: false });
+    const faucet = await openedFaucet("en-US");
+
+    expect([...faucet.asset().options].map((option) => option.value)).toEqual(["ETH", "SOL"]);
   });
 });
 
@@ -81,16 +104,42 @@ describe("the form with Bitcoin on", () => {
     expect(order.errorUnder("refund-address")).toBe(error);
   });
 
-  it("opens the faucet only for the coins it has", async () => {
+  it("opens the faucet for BTC when the form sends BTC", async () => {
     const order = await orderPage("en-US");
 
     await order.choose(order.deposit, "BTC");
-    expect(order.page.querySelector("app-faucet")).toBeNull();
-
-    await order.choose(order.deposit, "ETH");
     find<HTMLButtonElement>(order.page, "app-faucet button").click();
     await order.wait(0);
 
-    expect([...find<HTMLSelectElement>(order.page, "#faucet-asset").options].map((option) => option.value)).toEqual(["ETH", "SOL"]);
+    const coin = find<HTMLSelectElement>(order.page, "#faucet-asset");
+
+    expect([...coin.options].map((option) => option.value)).toEqual(["ETH", "SOL", "BTC"]);
+    expect(coin.value).toBe("BTC");
+  });
+});
+
+describe("every pair with Bitcoin on", () => {
+  useFakeClock();
+
+  beforeEach(() => {
+    TestBed.overrideProvider(IS_BITCOIN_ON, { useValue: true });
+  });
+
+  it.each(PAIRS)("creates a swap from %s to %s", async (deposit, payout) => {
+    const order = await orderPage("en-US");
+
+    await order.choose(order.deposit, deposit);
+    await order.choose(order.paid, payout);
+    await answerQuotes(order);
+    await order.fill();
+    await order.submit();
+    const sent = order.posts().map((request) => request.request.body);
+
+    expect(sent).toMatchObject([
+      Object.fromEntries([
+        ["deposit_asset", deposit],
+        ["payout_asset", payout],
+      ]),
+    ]);
   });
 });

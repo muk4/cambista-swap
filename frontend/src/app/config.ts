@@ -24,4 +24,5 @@ export const config = {
   repositoryUrl: "https://github.com/muk4/cambista-swap",
   sepoliaFaucetsUrl: "https://ethereum.org/developers/docs/networks/#sepolia",
   solanaFaucetUrl: "https://faucet.solana.com/",
+  signetFaucetsUrl: "https://en.bitcoin.it/wiki/Signet#Faucets",
 };

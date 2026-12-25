@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { useFakeClock } from "../../testing/fake-clock";
+import { scan } from "../../testing/qr-code";
 import { openSwap, type Swap, swapBody } from "../../testing/swap-page";
 
 const BTC_ADDRESS = "tb1qjgx204hxfwuse548jc34fjzg6ffq8pvrqwlex4";
@@ -19,9 +20,9 @@ describe("swap page with Bitcoin", () => {
   useFakeClock();
 
   it.each([
-    ["en-US", "Do not send real BTC, you will not get it back.", "Address, Bitcoin signet"],
-    ["pl-PL", "Nie wysyłaj prawdziwych BTC, nie odzyskasz ich.", "Adres, Bitcoin signet"],
-  ])("asks for a deposit without a code to scan (%s)", async (language, warning, label) => {
+    ["en-US", "Do not send real BTC, you will not get it back.", "Address, Bitcoin signet", "Bitcoin signet"],
+    ["pl-PL", "Nie wysyłaj prawdziwych BTC, nie odzyskasz ich.", "Adres, Bitcoin signet", "Bitcoin signet"],
+  ])("asks for a deposit with a code that holds the address and the amount (%s)", async (language, warning, label, network) => {
     const swap = await openSwap(language);
 
     await swap.answer(swapBody(fromBitcoin));
@@ -31,7 +32,10 @@ describe("swap page with Bitcoin", () => {
     expect(swap.text(".deposit-address dd")).toBe(BTC_ADDRESS);
     expect(swap.text(".deposit-amount dd")).toBe("0.00008 BTC");
     expect(swap.page.querySelector(`a[href="https://mempool.space/signet/address/${BTC_ADDRESS}"]`)).not.toBeNull();
-    expect(swap.page.querySelector("app-payment-code")).toBeNull();
+    const picture = swap.page.querySelector("app-payment-code [role=img]") as Element;
+
+    expect(scan(picture)).toBe(`bitcoin:${BTC_ADDRESS}?amount=0.00008`);
+    expect(picture.querySelector("title")?.textContent).toContain(`0.00008 BTC, ${network}`);
   });
 
   it.each([

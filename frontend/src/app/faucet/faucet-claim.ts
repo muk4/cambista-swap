@@ -19,6 +19,7 @@ import { AddressField } from "../address-field";
 import { type components, offer } from "../api/schema";
 import { ServerNotice } from "../server-notice/server-notice";
 import { ServerStatus } from "../server-status";
+import { faucetAssets, IS_BITCOIN_ON } from "../swap-form/offered-assets";
 import type { AssetCode } from "../swap-form/quotes";
 import { refusalText } from "../swap-form/refusal";
 import { ExplorerLink } from "../swap-page/explorer-link";
@@ -54,7 +55,7 @@ export class FaucetClaim {
   readonly done = output();
 
   protected readonly texts = inject(Texts);
-  protected readonly assets = offer.faucetAssets;
+  protected readonly assets = faucetAssets(inject(IS_BITCOIN_ON));
   protected readonly networks = offer.networks;
   protected readonly address = computed(() => this.addresses()[this.asset()] ?? "");
   protected readonly amount = computed(() => this.amounts()?.[this.asset()] ?? "");
