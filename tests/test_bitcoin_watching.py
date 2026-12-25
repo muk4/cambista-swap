@@ -1,16 +1,18 @@
 import asyncio
+import contextlib
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 import pytest
 from aiohttp import web
-from bitcoin_control import BitcoinControl, Seen
+from bitcoin_control import Seen
 from local_ethereum import DEPOSIT_SEED, PAYOUT_SEED
-from mempool_stand_in import StandIn, View
+from mempool_stand_in import StandIn, View, mempool_stand_in
 from paid_from import unpaid
 from serving import eventually
+from swapping import BTC_TO_ETH
 
 from cambista.chains.base import (
     Deposit,
@@ -30,6 +32,8 @@ from cambista.config import BITCOIN, BitcoinConfig
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Sequence
+
+    from stage import Stage
 
 pytestmark = pytest.mark.anyio
 
@@ -72,19 +76,18 @@ class Watch:
 
 
 @asynccontextmanager
-async def watching(settings: BitcoinConfig = BITCOIN) -> AsyncGenerator[Watch]:
-    provider = StandIn(BitcoinControl("http://127.0.0.1"), 0, frozen=View(TIP, ()), genesis_hash=BITCOIN.genesis_hash)
-    await provider.start()
-    ticks = Ticks()
-    config = replace(settings, provider_url=provider.url)
-    payout_keys, deposit_keys = (BitcoinKeys("SEED", seed, config.network) for seed in (PAYOUT_SEED, DEPOSIT_SEED))
-    network = BitcoinNetwork(BitcoinProvider(config, ticks), payout_keys, deposit_keys, is_btc_address, config)
+async def watching(settings: BitcoinConfig = BITCOIN, ticks: Ticks | None = None) -> AsyncGenerator[Watch]:
+    ticks = ticks or Ticks()
 
-    try:
-        yield Watch(provider, network, ticks)
-    finally:
-        await network.close()
-        await provider.stop()
+    async with mempool_stand_in(BITCOIN.genesis_hash) as provider:
+        config = replace(settings, provider_url=provider.url)
+        payout_keys, deposit_keys = (BitcoinKeys("SEED", seed, config.network) for seed in (PAYOUT_SEED, DEPOSIT_SEED))
+        network = BitcoinNetwork(BitcoinProvider(config, ticks), payout_keys, deposit_keys, is_btc_address, config)
+
+        try:
+            yield Watch(provider, network, ticks)
+        finally:
+            await network.close()
 
 
 def pays(address: str, tx_hash: str = "b" * 64, satoshi: int = 100_000, *, is_confirmed: bool = False) -> Seen:
@@ -177,6 +180,42 @@ async def test_after_a_long_outage_the_read_is_as_old_as_its_oldest_answer() -> 
 
         assert min(ages[:2]) >= 2 * HOUR
         assert ages[2] <= 2 * PASS_SECONDS
+
+
+class StageTicks(Ticks):
+    def __init__(self, stage: Stage) -> None:
+        super().__init__()
+        self._stage = stage
+
+    @override
+    def __call__(self) -> float:
+        return self._stage.clock.now.timestamp()
+
+
+async def test_deposits_made_during_an_outage_are_found_before_the_swaps_without_one_expire(stage: Stage) -> None:
+    async with watching(ticks=StageTicks(stage)) as watch, stage.copy(BTC=watch.network) as copy:
+        swaps = [await stage.create(**BTC_TO_ETH) for _ in range(7)]
+        await copy.find_deposits("BTC")
+        watch.provider.failure = lambda _path: web.Response(status=503)
+        paid = [pays(swap["deposit_address"], str(index) * 64, 30_000, is_confirmed=True) for index, swap in enumerate(swaps[:6])]
+        watch.show(*paid)
+
+        for _ in range(4):
+            stage.clock.advance(HOUR)
+
+            with contextlib.suppress(ProviderUnavailableError):
+                await copy.find_deposits("BTC")
+
+        assert {await stage.status(swap) for swap in swaps} == {"waiting_deposit"}
+        watch.provider.failure = None
+        stage.clock.advance(BITCOIN.longest_pause_seconds)
+
+        for _ in range(4):
+            assert await stage.status(swaps[6]) == "waiting_deposit"
+            stage.clock.advance(PASS_SECONDS)
+            await copy.find_deposits("BTC")
+
+    assert [await stage.status(swap) for swap in swaps] == ["paying_out"] * 6 + ["expired"]
 
 
 async def test_a_new_copy_closes_nothing_before_it_has_read_every_address() -> None:

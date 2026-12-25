@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from datetime import timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -143,6 +144,23 @@ async def test_a_deadline_is_compared_with_the_start_of_the_read_and_not_with_th
         await copy.find_deposits()
 
     assert await stage.status(swap) == "confirming"
+
+
+async def test_a_swap_is_closed_only_when_the_oldest_answer_came_after_its_deadline(stage: Stage) -> None:
+    network = InterferingNetwork(stage.networks["ETH"])
+    swap = await stage.create()
+    stage.clock.advance(DEADLINE + 99)
+
+    async with stage.copy(ETH=network) as copy:
+        network.age_seconds = 100
+        await copy.find_deposits()
+        assert await stage.status(swap) == "waiting_deposit"
+        assert await stage.column("SELECT read_through FROM chain_state WHERE asset = 'ETH'") == [stage.clock.now - timedelta(seconds=100)]
+
+        network.age_seconds = 99
+        await copy.find_deposits()
+
+    assert await stage.status(swap) == "expired"
 
 
 async def test_a_swap_is_not_closed_while_its_network_cannot_be_read(stage: Stage) -> None:

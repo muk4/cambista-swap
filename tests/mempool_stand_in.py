@@ -1,17 +1,17 @@
 import asyncio
 import time
 from collections import Counter
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from aiohttp import WSMsgType, web
-from bitcoin_control import Seen
+from bitcoin_control import BitcoinControl, Seen
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection
+    from collections.abc import AsyncGenerator, Callable, Collection
 
     from aiohttp.web import Request, StreamResponse
-    from bitcoin_control import BitcoinControl
 
 ONE_PAGE = 50
 
@@ -228,3 +228,14 @@ class StandIn:
 
     def freeze(self) -> None:
         self.frozen = self.now()
+
+
+@asynccontextmanager
+async def mempool_stand_in(genesis_hash: str) -> AsyncGenerator[StandIn]:
+    provider = StandIn(BitcoinControl("http://127.0.0.1"), 0, frozen=View((500, "a" * 64, 0), ()), genesis_hash=genesis_hash)
+    await provider.start()
+
+    try:
+        yield provider
+    finally:
+        await provider.stop()

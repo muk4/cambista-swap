@@ -111,7 +111,7 @@ class Health:
         async with self._database.connection() as connection:
             return _Stored(
                 stuck=tuple(Problem(HealthCode.QUEUE_STUCK, network) for network in await read_stuck_networks(connection) if network in offered),
-                events=await read_health_events(connection, since),
+                events={event for event in await read_health_events(connection, since) if event.network in {"", *offered}},
                 prices_usd=await read_prices(connection),
                 are_prices_stale=await are_prices_older(connection, offered, self._config.stale_prices_seconds),
                 down_networks=offered & await read_down_networks(connection),

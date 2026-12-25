@@ -173,7 +173,7 @@ class LocalBitcoin(BitcoinNetwork):
 @asynccontextmanager
 async def local_bitcoin(url: str, settings: BitcoinConfig = AT_ONCE) -> AsyncGenerator[LocalBitcoin]:
     node = BitcoinControl(url)
-    node.mine_everything()
+    node.mine_everything(2)
     stand_in = StandIn(node, node.height())
     await stand_in.start()
     network = LocalBitcoin(stand_in, settings)
