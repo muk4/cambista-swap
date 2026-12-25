@@ -16,6 +16,7 @@ header {
 
 h2 {
   margin: 0;
+  font-family: inherit;
   font-size: 0.875rem;
 }
 
