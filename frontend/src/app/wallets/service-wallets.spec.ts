@@ -136,3 +136,20 @@ describe("Each service wallet on About", () => {
     expect(page.texts("app-service-wallets [role=status]").filter(Boolean)).toEqual([copied]);
   });
 });
+
+describe("The Bitcoin wallet on About", () => {
+  useFakeClock();
+
+  it.each([
+    ["en-US", "0.0008 BTC", "about 80 USD, free 0.0007 BTC", "Low"],
+    ["pl-PL", "0.0008 BTC", "około 80 USD, wolne 0.0007 BTC", "Mało"],
+  ])("is shown with its state and its explorer (%s)", async (language, balance, worth, level) => {
+    const { page, request } = await openAbout(language);
+
+    request.flush([wallet("BTC", false, "tb1qjgx204hxfwuse548jc34fjzg6ffq8pvrqwlex4", ["0.0008", "80", "0.0007"], true)]);
+    await page.wait(0);
+
+    expect([page.text("main li h3"), page.text("main li .worth"), page.text("main li .level")]).toEqual([balance, worth, level]);
+    expect(page.links("main li a")).toEqual(["https://mempool.space/signet/address/tb1qjgx204hxfwuse548jc34fjzg6ffq8pvrqwlex4"]);
+  });
+});

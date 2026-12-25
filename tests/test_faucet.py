@@ -7,13 +7,16 @@ from typing import TYPE_CHECKING
 
 import asyncpg
 import pytest
+from bitcoin_switch import WITH_BITCOIN
 from database_session import session
 from failing_payments import HOUR, MINUTE, OTHER_ETH, THIRD_ETH
 from interfering_network import Crash, InterferingNetwork, crash, meeting, provider_down, signing_together
+from local_ethereum import DEPOSIT_SEED
 from serving import eventually, health, outside_world
-from swapping import GOOD_TOKEN, PAYOUT_SOL, SOL_TO_ETH, create, refusal, swapping, told
+from swapping import ETH_TO_BTC, GOOD_TOKEN, PAYOUT_SOL, SOL_TO_ETH, SOME_BTC, create, refusal, swapping, told
 
 from cambista.chains.base import TxKind, TxState
+from cambista.chains.btc.keys import BitcoinKeys
 from cambista.config import FAUCET_LIMITS, OFFER, PAYMENT_LIMITS, Config
 from cambista.domain.faucet import faucet_amount
 
@@ -30,12 +33,13 @@ pytestmark = pytest.mark.anyio
 NEVER_SECONDS = 3600
 DAY = FAUCET_LIMITS.claim_window_seconds
 MARGIN_SECONDS = Config(database_url="").settled_payout_margin_seconds
-ADDRESSES = {"ETH": OTHER_ETH, "SOL": "5F86TNSTre3CYwZd1wELsGQGhqG2HkN3d8zxhbyBSnzm"}
+ADDRESSES = {"ETH": OTHER_ETH, "SOL": "5F86TNSTre3CYwZd1wELsGQGhqG2HkN3d8zxhbyBSnzm", "BTC": SOME_BTC}
 IP = "203.0.113.1"
 OTHER_IP = "203.0.113.2"
 THIRD_IP = "203.0.113.3"
 IP_HEADER = "CF-Connecting-IP"
-AMOUNTS = {"ETH": "0.00625", "SOL": "0.125"}
+AMOUNTS = {"ETH": "0.00625", "SOL": "0.125", "BTC": "0.0002"}
+BECH32 = "tb1qjgx204hxfwuse548jc34fjzg6ffq8pvrqwlex4"
 SERVER = Config(
     database_url="",
     workers_start_delay_seconds=NEVER_SECONDS,
@@ -43,6 +47,7 @@ SERVER = Config(
     faucet=replace(FAUCET_LIMITS, answer_wait_seconds=0),
 )
 WAITING = replace(SERVER, faucet=replace(FAUCET_LIMITS, answer_wait_seconds=30, check_seconds=0.01))
+WITH_BTC = replace(SERVER, offer=WITH_BITCOIN)
 LIMIT = refusal(429, "FAUCET_LIMIT")
 EMPTY = refusal(503, "FAUCET_EMPTY")
 CLAIMS = "SELECT ip FROM faucet_claims ORDER BY ip"
@@ -97,9 +102,9 @@ async def maximum(claims: Claims) -> Decimal:
 
 
 @pytest.mark.both_modes
-@pytest.mark.parametrize("asset", ["ETH", "SOL"])
+@pytest.mark.parametrize("asset", ["ETH", "SOL", "BTC"])
 async def test_a_claim_sends_coins_worth_10_usd(stage: Stage, asset: str) -> None:
-    async with faucet(stage) as claims:
+    async with faucet(stage, WITH_BTC) as claims:
         assert await claims.told(asset) == (201, {"asset": asset, "amount": AMOUNTS[asset], "tx_hash": None})
         await send(stage, asset)
 
@@ -111,6 +116,9 @@ async def test_the_page_is_told_how_much_each_coin_gives_without_a_request_to_a_
     eth = InterferingNetwork(stage.networks["ETH"])
 
     async with faucet(stage, ETH=eth) as claims:
+        assert told(await claims.client.get("/faucet")) == (200, {"amounts": {asset: AMOUNTS[asset] for asset in ("ETH", "SOL")}})
+
+    async with faucet(stage, WITH_BTC, ETH=eth) as claims:
         assert told(await claims.client.get("/faucet")) == (200, {"amounts": AMOUNTS})
 
     assert "balance" not in eth.calls
@@ -287,15 +295,15 @@ async def test_money_reserved_for_a_swap_is_not_given_out_and_the_refusal_uses_u
         assert await claims.status_of() == 201
 
 
-@pytest.mark.parametrize("asset", ["ETH", "SOL"])
+@pytest.mark.parametrize("asset", ["ETH", "SOL", "BTC"])
 async def test_the_faucet_leaves_a_tenth_of_the_wallet_alone(stage: Stage, asset: str) -> None:
-    almost_enough = {"ETH": "0.00694", "SOL": "0.1388"}[asset]
+    almost_enough = {"ETH": "0.00694", "SOL": "0.1388", "BTC": "0.000222"}[asset]
     fund(stage, almost_enough, asset)
 
-    async with faucet(stage) as claims:
+    async with faucet(stage, WITH_BTC) as claims:
         assert await claims.told(asset) == EMPTY
 
-        fund(stage, {"ETH": "0.00695", "SOL": "0.139"}[asset], asset)
+        fund(stage, {"ETH": "0.00695", "SOL": "0.139", "BTC": "0.000223"}[asset], asset)
 
         assert await claims.status_of(asset) == 201
 
@@ -464,6 +472,65 @@ async def test_a_claim_refused_for_the_daily_total_may_be_made_a_day_after_the_f
         stage.clock.advance(1)
 
         assert await claims.status_of() == 201
+
+
+async def test_all_claims_together_get_100_usd_of_bitcoin_a_day(stage: Stage) -> None:
+    keys = BitcoinKeys("DEPOSIT_SEED", DEPOSIT_SEED, "signet")
+
+    async with faucet(stage, WITH_BTC) as claims:
+        answers = [await claims.status_of("BTC", keys.address(number), f"198.51.100.{number}") for number in range(1, 11)]
+
+        assert answers == [201] * 10
+        assert await claims.told("BTC", keys.address(11)) == EMPTY
+        assert await claims.status_of("ETH", ip="198.51.100.1") == 429
+
+
+@pytest.mark.parametrize("spelling", [BECH32.upper(), BECH32], ids=["in upper case", "as before"])
+async def test_a_bitcoin_address_written_in_capitals_is_the_same_address(stage: Stage, spelling: str) -> None:
+    async with faucet(stage, WITH_BTC) as claims:
+        assert await claims.status_of("BTC", BECH32) == 201
+        assert await claims.told("BTC", spelling, OTHER_IP) == LIMIT
+
+
+async def test_two_old_bitcoin_addresses_that_differ_only_in_case_are_two_addresses(stage: Stage) -> None:
+    async with faucet(stage, WITH_BTC) as claims:
+        assert await claims.status_of("BTC", SOME_BTC) == 201
+
+    assert await stage.column("SELECT address FROM faucet_claims") == [SOME_BTC]
+
+
+@pytest.mark.both_modes
+async def test_a_bitcoin_claim_on_its_way_holds_the_next_payout_back_for_one_block(stage: Stage) -> None:
+    async with faucet(stage, WITH_BTC) as claims, stage.copy() as copy:
+        assert await claims.status_of("BTC") == 201
+        await copy.pay_out("BTC")
+        swap = await stage.queue_payout(copy, **ETH_TO_BTC)
+        await copy.pay_out("BTC")
+
+        assert (await stage.status(swap), len(await stage.tx_hashes())) == ("paying_out", 1)
+
+        stage.networks["BTC"].mine()
+        await copy.pay_out("BTC")
+
+        assert len(await stage.tx_hashes()) == 2
+
+        stage.networks["BTC"].mine()
+        await copy.pay_out("BTC")
+
+        assert await stage.status(swap) == "completed"
+
+    assert received(stage, "BTC") != []
+    assert stage.paid_out(swap) != []
+
+
+@pytest.mark.both_modes
+async def test_a_waiting_bitcoin_payout_is_signed_before_a_claim_made_earlier(stage: Stage) -> None:
+    async with faucet(stage, WITH_BTC) as claims, stage.copy() as copy:
+        assert await claims.status_of("BTC") == 201
+        await stage.queue_payout(copy, **ETH_TO_BTC)
+        await copy.pay_out("BTC")
+
+        assert await stage.column("SELECT kind FROM payments JOIN payment_txs ON payment_id = payments.id") == ["payout"]
 
 
 @pytest.mark.parametrize("copies", [1, 2])

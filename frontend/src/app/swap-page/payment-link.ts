@@ -12,7 +12,7 @@ function inSmallestUnits(amount: string, decimals: number): string | null {
 export function paymentLink(asset: Swap["deposit_asset"], address: string, amount: string): string | null {
   switch (asset) {
     case "BTC":
-      return null;
+      return inSmallestUnits(amount, offer.networks.BTC.decimals) === null ? null : `bitcoin:${address}?amount=${amount}`;
     case "ETH": {
       const wei = inSmallestUnits(amount, offer.networks.ETH.decimals);
 

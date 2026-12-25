@@ -1,7 +1,7 @@
 @let page = texts.current().howItWorks;
 <h1>{{ page.title }}</h1>
 <ol class="swap-steps">
-  @for (step of page.steps; track $index) {
+  @for (step of steps(); track $index) {
     <li>{{ step }}</li>
   }
 </ol>
@@ -11,7 +11,7 @@
 <p class="refunds">{{ page.refunds.text }}</p>
 
 <h2 id="test-network">{{ page.setup.title }}</h2>
-@for (wallet of page.setup.wallets; track $index) {
+@for (wallet of wallets(); track $index) {
   <details [open]="$first">
     <summary>
       <span><strong>{{ wallet.coins }}</strong>, {{ wallet.name }}</span>
@@ -28,6 +28,7 @@
 <p class="coins">
   {{ coins.lead }}<a class="text-link" href="{{ sepoliaFaucetsUrl }}">{{ coins.sepolia }}</a
   >{{ coins.between }}<a class="text-link" href="{{ solanaFaucetUrl }}">{{ coins.solana }}</a
-  >.
+  >@if (isBitcoinOn) {, <a class="text-link" href="{{ signetFaucetsUrl }}">{{ coins.bitcoin }}</a
+  >}.
 </p>
 <p class="warning">{{ page.setup.warning }}</p>

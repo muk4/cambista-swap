@@ -7,7 +7,8 @@ export const ETH_ADDRESS = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed";
 const AMOUNTS = Object.fromEntries([
   ["ETH", "0.00625"],
   ["SOL", "0.125"],
-]);
+  ["BTC", "0.0002"],
+]) as Record<string, string>;
 const FAUCET_URL = `${config.backendUrl}/faucet`;
 
 export interface FaucetPage extends FormPage {
@@ -80,7 +81,7 @@ function claiming(form: FormPage) {
     async grant(txHash: string | null, asset = "ETH") {
       const grant = Object.fromEntries([
         ["asset", asset],
-        ["amount", "0.00625"],
+        ["amount", AMOUNTS[asset]],
         ["tx_hash", txHash],
       ]);
 

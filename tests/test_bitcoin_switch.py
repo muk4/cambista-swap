@@ -1,8 +1,9 @@
 from dataclasses import replace
+from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import pytest
-from alerting import OK, SERVER, degraded, watched
+from alerting import OK, SERVER, degraded, low, watched
 from bitcoin_switch import WITH_BITCOIN
 from swapping import BTC_TO_ETH, ETH_TO_BTC, SOME_BTC, create, refusal, told
 
@@ -59,11 +60,30 @@ async def test_a_mainnet_address_is_refused_with_its_field(stage: Stage, form: d
     assert (await create(stage.client, **form)).status_code == 201
 
 
-async def test_the_faucet_gives_no_bitcoin_yet(stage: Stage) -> None:
+async def test_while_it_is_off_the_faucet_gives_no_bitcoin(database_url: str) -> None:
     claim = {"asset": "BTC", "address": SOME_BTC, "turnstile_token": "good-token"}
 
-    assert told(await stage.client.post("/faucet", json=claim)) == refusal(422, "VALIDATION", "asset")
-    assert [*(await stage.client.get("/faucet")).json()["amounts"]] == ["ETH", "SOL"]
+    async with watched(database_url) as service:
+        assert told(await service.client.post("/faucet", json=claim)) == refusal(422, "VALIDATION", "asset")
+        assert [*(await service.client.get("/faucet")).json()["amounts"]] == ["ETH", "SOL"]
+
+
+async def test_once_it_is_on_a_low_bitcoin_wallet_is_told_and_shown(database_url: str) -> None:
+    async with watched(database_url, replace(SERVER, offer=WITH_BITCOIN)) as service:
+        service.networks["BTC"].funds = Decimal("0.0008")
+        service.clock.advance(60)
+
+        assert await service.health() == low("BTC")
+
+        shown = (await service.client.get("/wallets")).json()
+
+    assert [(wallet["asset"], wallet["is_test"], wallet["is_low"]) for wallet in shown] == [
+        ("ETH", False, False),
+        ("SOL", False, False),
+        ("BTC", False, True),
+        ("ETH", True, False),
+    ]
+    assert (shown[2]["balance"], shown[2]["value_usd"], shown[2]["free"]) == ("0.0008", "40", "0.00072")
 
 
 async def test_a_copy_without_bitcoin_still_serves_the_other_side_of_an_open_swap(stage: Stage) -> None:
