@@ -274,13 +274,14 @@ class Visitors:
             last_index = await database.fetchval("SELECT max(deposit_index) FROM swaps")
 
         recorded = {one["tx_hash"]: self._recorded(one) for one in payments if one["tx_hash"]}
-        assert self._left_our_wallets(last_index) == recorded
+        left = self._left_our_wallets(last_index)
+        assert left == recorded
         assert Counter((one["kind"], one["asset"], self._receiver(one)) for one in payments) == Counter(self._expected_payments())
         assert {one["status"] for one in payments} == {"confirmed"}
         assert len(recorded) == len(payments)
 
         for one in payments:
-            self._assert_the_amounts(one)
+            self._assert_the_amounts(one, left[one["tx_hash"]].fee)
 
     def _recorded(self, payment: Any) -> Outflow:  # noqa: ANN401 - a row of the database
         receiver = OFFER.asset(payment["asset"]).same_address(payment["to_address"])
@@ -307,14 +308,14 @@ class Visitors:
 
         return {**ethereum_outflows(eth, ethereum), **solana_outflows(sol, solana)}
 
-    def _assert_the_amounts(self, payment: Any) -> None:  # noqa: ANN401 - a row of the database
+    def _assert_the_amounts(self, payment: Any, fee: Decimal) -> None:  # noqa: ANN401 - a row of the database
         order = next((order for order in self.orders if order.payout_address == payment["payout_address"]), None)
         deposited = EXAMPLE_AMOUNT if order is None else order.deposit
         kind, queued, sent = payment["kind"], payment["queued"], payment["amount"]
 
         if kind in {"refund", "sweep"}:
             assert deposited <= queued <= (deposited if kind == "refund" else deposited + MOST_FEE), f"{kind} of {queued} from {deposited}"
-            assert 0 < queued - sent < MOST_FEE, f"{kind} sent {sent} of {queued}"
+            assert 0 < sent == queued - fee, f"{kind} sent {sent} of {queued} with a fee of {fee}"
         else:
             payouts = {"faucet": FAUCET_AMOUNT, "example_deposit": EXAMPLE_AMOUNT, "payout": EXAMPLE_PAYOUT if order is None else order.payout}
             assert (queued, sent) == (payouts[kind], payouts[kind])

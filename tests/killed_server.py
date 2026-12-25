@@ -1,5 +1,6 @@
 import os
 from dataclasses import replace
+from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from dying_network import Death, DyingNetwork
@@ -30,7 +31,9 @@ def ethereum() -> EthereumNetwork:
     provider = EthereumProvider(os.environ["ANVIL_URL"], ETHEREUM.call_seconds)
     payout_keys, deposit_keys = EthereumKeys("PAYOUT_SEED", PAYOUT_SEED), EthereumKeys("DEPOSIT_SEED", DEPOSIT_SEED)
 
-    return EthereumNetwork(provider, payout_keys, deposit_keys, is_eth_address, ETHEREUM)
+    settings = replace(ETHEREUM, fee_multiplier=Decimal(1))
+
+    return EthereumNetwork(provider, payout_keys, deposit_keys, is_eth_address, settings)
 
 
 def solana() -> SolanaNetwork:
