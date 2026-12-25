@@ -70,7 +70,7 @@ async def deployed(name: str, database_url: str, networks: Mapping[str, ChainAda
         environment = {
             **os.environ,
             "PYTHONPATH": os.pathsep.join([str(Path(cambista.__path__[0]).parent), str(tests)]),
-            "DATABASE_URL": f"{database_url}?application_name={name}",
+            "DATABASE_URL": f"{database_url}&application_name={name}",
             "WORKERS_START_DELAY_SECONDS": str(start_delay),
             "NETWORK_LINE_PORT": str(network_line_port),
         }

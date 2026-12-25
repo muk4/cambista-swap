@@ -50,7 +50,7 @@ AGENTS.md      project layout and rules for the AI
 REVIEW.md      review rules for every pull request
 ```
 
-Quality is guarded by Biome (frontend) and by Ruff, Pyright and import-linter (backend). Import-linter checks the rules from the next section. Besides the scenarios there are `domain` tests, one shared set of adapter tests for every network, and a real Postgres wherever locks matter. We also test a lagging node and a restart between saving a transaction and sending it.
+Quality is guarded by Biome (frontend) and by Ruff, Pyright and import-linter (backend). Import-linter checks the rules from the next section. Besides the scenarios there are `domain` tests, one shared set of adapter tests for every network, and a real Postgres wherever locks matter. We also test a lagging node and a restart between saving a transaction and sending it. On the local networks one test also kills the server process during swaps, at moments that a seed chooses, and then checks on the chain that every payment left exactly once.
 
 ### Who may use what
 

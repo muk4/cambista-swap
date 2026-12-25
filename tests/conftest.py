@@ -37,6 +37,7 @@ class Worker(Protocol):
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption("--networks", choices=("memory", LOCAL_MODE), default="memory")
+    parser.addoption("--restart-seed", type=int, action="append", help="seed of the test that kills the server, may be given many times")
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -81,7 +82,7 @@ def postgres_url() -> Iterator[str]:
         probe = ("exec", name, "pg_isready", "--host", "127.0.0.1", "--username", "postgres")
         wait_until("Postgres", lambda: run_docker(*probe).returncode == 0)
 
-        yield f"postgresql://postgres:{POSTGRES_PASSWORD}@{address}/postgres"
+        yield f"postgresql://postgres:{POSTGRES_PASSWORD}@{address}/postgres?sslmode=disable"
 
 
 @pytest.fixture(autouse=True)
