@@ -60,6 +60,15 @@ describe("the QR code of a deposit", () => {
     expect(scan(code(swap))).toBe(`solana:${SOL_ADDRESS}?amount=${amount}`);
   });
 
+  it("follows the deposit that the server tells about next", async () => {
+    const swap = await opened("en-US");
+
+    await swap.wait(config.swapRefreshMs);
+    await swap.answer(swapBody(Object.fromEntries([["deposit_amount", "0.003"]])), [], 2);
+
+    expect(scan(code(swap))).toBe(`ethereum:${ETH_ADDRESS}@11155111?value=3000000000000000`);
+  });
+
   it("is dark on white with a quiet zone of four modules, whatever the page looks like", async () => {
     const swap = await opened("en-US");
 
