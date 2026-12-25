@@ -5,6 +5,7 @@ a {
 @media (max-width: 30rem) {
   a {
     display: block;
+    margin-top: 1.5rem;
     text-align: center;
   }
 }

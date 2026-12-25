@@ -5,6 +5,7 @@ import { EMPTY, map, type Observable, startWith, switchMap, timer } from "rxjs";
 import { shortenAmount } from "../amount";
 import { offer } from "../api/schema";
 import { config } from "../config";
+import { PageLink } from "../page-link";
 import { RateLimit } from "../rate-limit";
 import { ServerNotice } from "../server-notice/server-notice";
 import { type Swap, Swaps } from "../swaps";
@@ -36,7 +37,7 @@ function clockTime(seconds: number): string {
 
 @Component({
   selector: "app-swap-page",
-  imports: [Deposit, EventLog, Instruction, RouterLink, ServerNotice, Steps, SwapActions],
+  imports: [Deposit, EventLog, Instruction, PageLink, RouterLink, ServerNotice, Steps, SwapActions],
   templateUrl: "./swap-page.html",
   styleUrls: ["./swap-page.css", "../example-note.css"],
 })

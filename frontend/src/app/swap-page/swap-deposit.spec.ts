@@ -60,6 +60,15 @@ describe("the QR code of a deposit", () => {
     expect(scan(code(swap))).toBe(`solana:${SOL_ADDRESS}?amount=${amount}`);
   });
 
+  it("follows the deposit that the server tells about next", async () => {
+    const swap = await opened("en-US");
+
+    await swap.wait(config.swapRefreshMs);
+    await swap.answer(swapBody(Object.fromEntries([["deposit_amount", "0.003"]])), [], 2);
+
+    expect(scan(code(swap))).toBe(`ethereum:${ETH_ADDRESS}@11155111?value=3000000000000000`);
+  });
+
   it("is dark on white with a quiet zone of four modules, whatever the page looks like", async () => {
     const swap = await opened("en-US");
 
@@ -140,6 +149,44 @@ describe("copying the deposit details", () => {
     expect(status(swap, row)).toBe(message);
     expect([field.value, field.readOnly, field.getAttribute("aria-label")]).toEqual([value, true, label]);
     expect(document.activeElement).toBe(field);
+  });
+});
+
+describe("the notice after copying", () => {
+  useFakeClock();
+
+  it.each(["deposit-amount", "deposit-address"])("takes no room, so that nothing below it moves (%s)", async (row) => {
+    fakeClipboard();
+    const swap = await opened("en-US");
+
+    await press(swap, row);
+
+    const notice = getComputedStyle(swap.page.querySelector(`app-copy-field:has(.${row}) [role=status]`) as Element);
+
+    expect([notice.marginTop, notice.lineHeight, notice.marginBottom]).toEqual(["0px", "0.875rem", "-0.875rem"]);
+  });
+
+  it("is only the one of the last copy, whichever button made it", async () => {
+    fakeClipboard();
+    const swap = await opened("en-US");
+
+    function linkStatus() {
+      return swap.text("app-copy-link [role=status]");
+    }
+
+    await press(swap, "deposit-amount");
+    await press(swap, "deposit-address");
+
+    expect([status(swap, "deposit-amount"), status(swap, "deposit-address"), linkStatus()]).toEqual(["", "Address copied", ""]);
+
+    (swap.page.querySelector("app-copy-link button") as HTMLButtonElement).click();
+    await swap.wait(0);
+
+    expect([status(swap, "deposit-amount"), status(swap, "deposit-address"), linkStatus()]).toEqual(["", "", "Link copied"]);
+
+    await press(swap, "deposit-amount");
+
+    expect([status(swap, "deposit-amount"), status(swap, "deposit-address"), linkStatus()]).toEqual(["Amount copied", "", ""]);
   });
 });
 

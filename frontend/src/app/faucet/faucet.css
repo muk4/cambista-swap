@@ -14,7 +14,7 @@
 
 dialog {
   box-sizing: border-box;
-  width: min(28rem, calc(100% - 1.5rem));
+  width: min(26rem, calc(100% - 1.5rem));
   max-height: calc(100% - 1.5rem);
   padding: 1.5rem;
   border: 0;

@@ -17,6 +17,12 @@ import { Texts } from "../texts/texts";
       display: inline-block;
       margin-bottom: 2.5rem;
     }
+
+    @media (max-width: 30rem) {
+      a {
+        margin-top: 0.5rem;
+      }
+    }
   `,
   host: { "(window:storage)": "read()" },
 })

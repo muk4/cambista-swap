@@ -12,6 +12,10 @@ function healthRequest(): TestRequest {
   return TestBed.inject(HttpTestingController).expectOne(`${config.backendUrl}/health`);
 }
 
+function margins(region: HTMLElement): string[] {
+  return [region.parentElement as HTMLElement, region].map((element) => getComputedStyle(element).marginTop);
+}
+
 describe("server notice", () => {
   useFakeClock();
 
@@ -75,5 +79,20 @@ describe("server notice", () => {
 
     expect(hanging.cancelled).toBe(true);
     healthRequest().flush("OK");
+  });
+});
+
+describe("the room of the server notice", () => {
+  useFakeClock();
+
+  it("takes none while it has nothing to say", async () => {
+    const { page, wait } = await openApp("en-US");
+    const region = page.querySelector('[role="status"]') as HTMLElement;
+
+    expect(margins(region)).not.toContain("0.75rem");
+
+    await wait(config.serverStartingNoticeAfterMs);
+
+    expect(margins(region)).toContain("0.75rem");
   });
 });

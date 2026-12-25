@@ -6,6 +6,7 @@ export const pl: Dictionary = {
   serverStarting: "Serwer się uruchamia, to potrwa do minuty.",
   navigation: { menu: "Menu", swap: "Swap", howItWorks: "Jak to działa", about: "O projekcie" },
   tooManyAttempts: "Zbyt wiele prób. Spróbuj ponownie za minutę.",
+  solanaAddress: "Adres Solana",
   swapForm: {
     title: "Nowy swap",
     youSend: "Wysyłasz",

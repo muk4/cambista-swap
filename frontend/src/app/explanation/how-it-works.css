@@ -1,5 +1,5 @@
 h2 {
-  margin: 2.5rem 0 1rem;
+  margin: 2rem 0 1rem;
   font-size: 1.25rem;
 }
 
@@ -79,4 +79,15 @@ details ol {
   color: var(--caution);
   font-size: 0.9375rem;
   font-weight: 600;
+}
+
+@media (max-width: 30rem) {
+  h2 {
+    margin-top: 1.5rem;
+  }
+
+  .example {
+    display: block;
+    text-align: center;
+  }
 }
