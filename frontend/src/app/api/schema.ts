@@ -850,11 +850,6 @@ export const offer = {
   },
   "ethereumChainId": 11155111,
   "tolerancePercent": "2",
-  "faucetAssets": [
-    "ETH",
-    "SOL",
-    "BTC"
-  ],
   "isBotCheckOn": false,
   "isBitcoinOn": true
 } as const;

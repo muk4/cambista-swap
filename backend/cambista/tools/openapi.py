@@ -20,7 +20,6 @@ def describe(config: Config) -> str:
         },
         "ethereumChainId": config.ethereum.chain_id,
         "tolerancePercent": plain(config.offer.deposit_tolerance * 100),
-        "faucetAssets": config.faucet.assets,
         "isBotCheckOn": config.is_bot_check_on,
         "isBitcoinOn": config.offer.find("BTC") is not None,
     }

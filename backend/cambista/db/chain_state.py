@@ -7,6 +7,8 @@ if TYPE_CHECKING:
 
     from cambista.chains.base import Cursor
 
+READ_THROUGH = "(SELECT read_through FROM chain_state WHERE chain_state.asset = swaps.deposit_asset)"
+
 
 async def lock_chain_state(connection: PoolConnectionProxy, asset: str) -> Cursor | None:
     return await connection.fetchval("SELECT watch_cursor FROM chain_state WHERE asset = $1 FOR UPDATE", asset)

@@ -10,7 +10,7 @@ import { PageLink } from "../page-link";
 import { ServerNotice } from "../server-notice/server-notice";
 import { Texts } from "../texts/texts";
 import type { Limits } from "./limits";
-import { faucetAssets, IS_BITCOIN_ON, offeredAssets } from "./offered-assets";
+import { IS_BITCOIN_ON, offeredAssets } from "./offered-assets";
 import { type Answer, type AssetCode, type Question, Quotes, quotedPayout, type RateType } from "./quotes";
 import { RatePicker } from "./rate-picker";
 import { ReturnLink } from "./return-link";
@@ -51,12 +51,9 @@ export class SwapForm {
   private readonly known = signal<KnownLimits | null>(null);
 
   protected readonly texts = inject(Texts);
-  private readonly isBitcoinOn = inject(IS_BITCOIN_ON);
-  private readonly faucetAssets = faucetAssets(this.isBitcoinOn);
-  protected readonly assets = offeredAssets(this.isBitcoinOn);
+  protected readonly assets = offeredAssets(inject(IS_BITCOIN_ON));
   protected readonly deposit = signal<AssetCode>(offer.assets[0]);
   protected readonly payout = signal<AssetCode>(offer.assets[1]);
-  protected readonly hasFaucet = computed(() => this.faucetAssets.includes(this.deposit()));
   protected readonly rateType = signal<RateType>("floating");
   protected readonly amountText = computed(() => {
     const suggested = this.suggestion();

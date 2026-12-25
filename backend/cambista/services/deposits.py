@@ -62,6 +62,16 @@ def known_gone_since(deposit: SavedDeposit) -> datetime | None:
     return deposit.gone_since if deposit.state.kind in GONE_KINDS else None
 
 
+def by_swap(deposits: Sequence[Deposit], watched: Mapping[str, UUID]) -> dict[UUID, list[Deposit]]:
+    found: defaultdict[UUID, list[Deposit]] = defaultdict(list)
+
+    for deposit in deposits:
+        if deposit.amount > 0:
+            found[watched[deposit.address]].append(deposit)
+
+    return found
+
+
 @dataclass(frozen=True)
 class FinishedRead:
     started_at: datetime
@@ -152,11 +162,7 @@ class Deposits:
         reading = await self._read(watched.keys(), cursor)
 
         through = read_started - timedelta(seconds=reading.age_seconds)
-        found: defaultdict[UUID, list[Deposit]] = defaultdict(list)
-
-        for deposit in reading.deposits:
-            if deposit.amount > 0:
-                found[watched[deposit.address]].append(deposit)
+        found = by_swap(reading.deposits, watched)
 
         async with self._context.database.connection() as connection, connection.transaction():
             is_cursor_unchanged = await lock_chain_state(connection, self._context.asset) == cursor

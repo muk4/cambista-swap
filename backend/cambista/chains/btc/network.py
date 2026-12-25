@@ -57,10 +57,9 @@ class BitcoinNetwork(OwnAddresses["BitcoinKeys"]):
         await self._provider.in_time(self._provider.check_genesis())
 
     async def deposit_state(self, deposit: Deposit) -> TxState:
-        async def ask() -> TxState:
-            return await self._state_of(deposit.tx_hash)
-
-        return self._reader.last_seen(deposit) or await self._provider.in_time(self._states.of(deposit.tx_hash, ask))
+        return self._reader.last_seen(deposit) or await self._provider.in_time(
+            self._states.of(deposit.tx_hash, lambda: self._state_of(deposit.tx_hash))
+        )
 
     async def transfer_fee(self, transfer: Transfer) -> Decimal:  # noqa: ARG002 - the fee depends on the size, not on the receiver or the amount
         fee_rate = await self._provider.in_time(self._signer.fee_rate())

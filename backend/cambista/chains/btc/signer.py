@@ -60,7 +60,6 @@ class Signed:
     raw_tx: bytes
     paid: int
     fee: int
-    vbytes: int
 
 
 def _spending(output: TxOut) -> Input:
@@ -122,9 +121,7 @@ class BitcoinSigner:
 
         transaction = psbt.extract_tx()
 
-        return Signed(
-            str(transaction.compute_txid()), transaction.serialize(), transaction.output()[0].value.to_sat(), psbt.fee(), transaction.vsize()
-        )
+        return Signed(str(transaction.compute_txid()), transaction.serialize(), transaction.output()[0].value.to_sat(), psbt.fee())
 
     def _unsigned(self, wallet: Wallet, owner: Descriptor, coins: Sequence[Coin], payment: Payment, fee_rate: Decimal) -> Psbt:
         own_script = owner.derive_address(0, self._network).script_pubkey()

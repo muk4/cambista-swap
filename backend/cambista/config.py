@@ -62,13 +62,7 @@ SLOW_CONFIRM_SECONDS = {"BTC": 10_800}
 COLLECTION_LIMITS = CollectionLimits(tries=3, retry_seconds=86400, given_up_check_seconds=600)
 
 FAUCET_LIMITS = FaucetLimits(
-    assets=("ETH", "SOL", "BTC"),
-    usd=Decimal(10),
-    daily_usd=Decimal(100),
-    claim_window_seconds=86400,
-    answer_wait_seconds=8,
-    check_seconds=0.5,
-    forget_seconds=600,
+    usd=Decimal(10), daily_usd=Decimal(100), claim_window_seconds=86400, answer_wait_seconds=8, check_seconds=0.5, forget_seconds=600
 )
 
 EXAMPLE_LIMITS = ExampleLimits(deposit_asset="ETH", payout_asset="SOL", usd=Decimal(2), daily=50)

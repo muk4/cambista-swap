@@ -29,6 +29,10 @@ def state_of(transaction: Transaction) -> TxState:
     return TxState(TxKind.CONFIRMED, 1) if transaction.status.is_confirmed else TxState(TxKind.PENDING)
 
 
+def _only[Value](known: dict[str, Value], addresses: Collection[str]) -> dict[str, Value]:
+    return {address: value for address, value in known.items() if address in addresses}
+
+
 @dataclass(frozen=True)
 class _AddressRead:
     started_at: float
@@ -107,13 +111,13 @@ class DepositReader:
         self._news[address] = self._now()
 
     def _keep_only(self, addresses: Collection[str]) -> None:
-        self._reads = {address: read for address, read in self._reads.items() if address in addresses}
-        self._news = {address: told_at for address, told_at in self._news.items() if address in addresses}
-        self._tried = {address: tried_at for address, tried_at in self._tried.items() if address in addresses}
-        self._failing = {address: failed_at for address, failed_at in self._failing.items() if address in addresses}
-        self._proven = {address: tried_at for address, tried_at in self._proven.items() if address in addresses}
-        self._untold = {address for address in self._untold if address in addresses}
-        self._refused = {address for address in self._refused if address in addresses}
+        self._reads = _only(self._reads, addresses)
+        self._news = _only(self._news, addresses)
+        self._tried = _only(self._tried, addresses)
+        self._failing = _only(self._failing, addresses)
+        self._proven = _only(self._proven, addresses)
+        self._untold.intersection_update(addresses)
+        self._refused.intersection_update(addresses)
 
     async def _ask(self, addresses: Collection[str]) -> bool:
         started_at = self._now()

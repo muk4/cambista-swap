@@ -1,12 +1,12 @@
 import type { AssetCode } from "../swap-form/quotes";
 
-interface Texts {
+interface TextsByAsset {
   bitcoin: string;
   ethereum: string;
   solana: string;
 }
 
-export function byAsset(asset: AssetCode, texts: Texts): string {
+export function byAsset(asset: AssetCode, texts: TextsByAsset): string {
   switch (asset) {
     case "BTC":
       return texts.bitcoin;
