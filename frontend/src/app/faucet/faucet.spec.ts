@@ -36,6 +36,16 @@ describe("the faucet next to the form", () => {
   });
 });
 
+describe("the address of the faucet", () => {
+  useFakeClock();
+
+  it("has room for both lines of a long one", async () => {
+    const faucet = await openedFaucet("en-US");
+
+    expect(getComputedStyle(faucet.address()).height).toBe("4rem");
+  });
+});
+
 describe("the coin of the faucet", () => {
   useFakeClock();
 

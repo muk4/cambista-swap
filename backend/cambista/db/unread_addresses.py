@@ -1,13 +1,13 @@
 from typing import TYPE_CHECKING
 
+from cambista.db.chain_state import READ_THROUGH
+
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
     from datetime import datetime, timedelta
     from uuid import UUID
 
     from asyncpg.pool import PoolConnectionProxy
-
-READ_THROUGH = "(SELECT read_through FROM chain_state WHERE chain_state.asset = swaps.deposit_asset)"
 
 
 def is_followed_to_the_end(longest_unread: str) -> str:

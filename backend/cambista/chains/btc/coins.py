@@ -32,6 +32,10 @@ def _worth(coins: Iterable[Coin]) -> int:
     return sum(coin.satoshi for coin in coins)
 
 
+def _spent_by(payouts: Iterable[Spent]) -> set[Outpoint]:
+    return {coin for payout in payouts for coin in payout.coins}
+
+
 class Coins:
     def __init__(self, provider: BitcoinProvider, config: BitcoinConfig) -> None:
         self._provider = provider
@@ -67,7 +71,7 @@ class Coins:
 
             return await self._change_of(known, transfer, address, str(error))
 
-        spent = {coin for payout in recent for coin in payout.coins}
+        spent = _spent_by(recent)
 
         if last is not None and {*last.coins} <= {coin.place for coin in confirmed}:
             spent |= {*last.coins}
@@ -83,7 +87,7 @@ class Coins:
         return Purse(self._in_order(free), is_whole=True, hidden=hidden, why_hidden=why_hidden)
 
     async def _change_of(self, payouts: list[Spent], transfer: Transfer, address: str, refusal: str) -> Purse:
-        spent = {coin for payout in payouts for coin in payout.coins}
+        spent = _spent_by(payouts)
         change: list[Coin] = []
 
         for payout in payouts[: self._config.known_payouts]:

@@ -1,7 +1,8 @@
 from dataclasses import astuple, fields
 from typing import TYPE_CHECKING
 
-from cambista.db.unread_addresses import READ_THROUGH, is_followed_to_the_end
+from cambista.db.chain_state import READ_THROUGH
+from cambista.db.unread_addresses import is_followed_to_the_end
 from cambista.domain.fees import RateType
 from cambista.domain.swap import ACTIVE_STATUSES, Swap, SwapReason, SwapStatus
 

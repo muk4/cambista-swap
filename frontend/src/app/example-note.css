@@ -18,11 +18,8 @@
 }
 
 .example-note a {
-  margin-top: 0.75rem;
-}
-
-.example-note a {
   display: inline-block;
+  margin-top: 0.75rem;
 }
 
 .example-title {

@@ -2,9 +2,7 @@
 <app-return-link />
 <div class="heading">
   <h1>{{ form.title }}</h1>
-  @if (hasFaucet()) {
-    <app-faucet [asset]="deposit()" />
-  }
+  <app-faucet [asset]="deposit()" />
 </div>
 <p class="example">
   {{ texts.current().example.noWallet }}
