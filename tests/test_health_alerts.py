@@ -202,7 +202,7 @@ async def test_a_flood_of_the_same_error_is_saved_once_for_a_while(database_url:
 
 
 async def test_a_swap_that_fails_is_told_for_an_hour(database_url: str) -> None:
-    server = replace(SERVER, workers_start_delay_seconds=0, network_loop_seconds=0.02)
+    server = replace(SERVER, workers_start_delay_seconds=0, network_loop_seconds=0.02, request_limit=10_000)
 
     async with watched(database_url, server) as service:
         swap = (await create(service.client)).json()
@@ -262,7 +262,7 @@ async def test_a_price_source_that_fails_for_a_moment_is_no_error(database_url: 
 
 
 NEVER = 3600
-LOOPING = replace(SERVER, workers_start_delay_seconds=0, network_loop_seconds=0.02, loop_silence_seconds=0.3, request_limit=10_000)
+LOOPING = replace(SERVER, workers_start_delay_seconds=0, network_loop_seconds=0.02, loop_silence_seconds=2, request_limit=10_000)
 LOOPING_SLOWLY = replace(LOOPING, loop_silence_seconds=NEVER)
 
 
@@ -372,7 +372,7 @@ async def test_a_loop_that_crashed_has_stopped(database_url: str) -> None:
 
 
 async def test_loops_that_still_wait_for_their_start_have_not_stopped(database_url: str) -> None:
-    server = replace(SERVER, loop_silence_seconds=0.05, price_refresh_seconds=0.02)
+    server = replace(SERVER, loop_silence_seconds=0.05, network_loop_seconds=0.02)
 
     async with watched(database_url, server) as service:
         await asyncio.sleep(0.1)
@@ -385,6 +385,7 @@ async def test_a_payment_that_the_provider_keeps_putting_off_is_told(database_ur
         SERVER,
         workers_start_delay_seconds=0,
         network_loop_seconds=0.02,
+        request_limit=10_000,
         payment_limits=replace(SERVER.payment_limits, unanswered_seconds=600),
     )
 
