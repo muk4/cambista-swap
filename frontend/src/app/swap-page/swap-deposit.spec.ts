@@ -169,7 +169,10 @@ describe("the notice after copying", () => {
   it("is only the one of the last copy, whichever button made it", async () => {
     fakeClipboard();
     const swap = await opened("en-US");
-    const linkStatus = () => swap.text("app-copy-link [role=status]");
+
+    function linkStatus() {
+      return swap.text("app-copy-link [role=status]");
+    }
 
     await press(swap, "deposit-amount");
     await press(swap, "deposit-address");

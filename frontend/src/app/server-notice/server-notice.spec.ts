@@ -12,6 +12,10 @@ function healthRequest(): TestRequest {
   return TestBed.inject(HttpTestingController).expectOne(`${config.backendUrl}/health`);
 }
 
+function margins(region: HTMLElement): string[] {
+  return [region.parentElement as HTMLElement, region].map((element) => getComputedStyle(element).marginTop);
+}
+
 describe("server notice", () => {
   useFakeClock();
 
@@ -67,18 +71,6 @@ describe("server notice", () => {
     expect(region?.textContent?.trim()).toBe(notice);
   });
 
-  it("takes no room while it has nothing to say", async () => {
-    const { page, wait } = await openApp("en-US");
-    const region = page.querySelector<HTMLElement>('[role="status"]') as HTMLElement;
-    const space = () => [region.parentElement as HTMLElement, region].map((element) => getComputedStyle(element).marginTop);
-
-    expect(space()).not.toContain("0.75rem");
-
-    await wait(config.serverStartingNoticeAfterMs);
-
-    expect(space()).toContain("0.75rem");
-  });
-
   it("asks again when a request hangs", async () => {
     const { wait } = await openApp("en-US");
     const hanging = healthRequest();
@@ -87,5 +79,20 @@ describe("server notice", () => {
 
     expect(hanging.cancelled).toBe(true);
     healthRequest().flush("OK");
+  });
+});
+
+describe("the room of the server notice", () => {
+  useFakeClock();
+
+  it("takes none while it has nothing to say", async () => {
+    const { page, wait } = await openApp("en-US");
+    const region = page.querySelector('[role="status"]') as HTMLElement;
+
+    expect(margins(region)).not.toContain("0.75rem");
+
+    await wait(config.serverStartingNoticeAfterMs);
+
+    expect(margins(region)).toContain("0.75rem");
   });
 });
