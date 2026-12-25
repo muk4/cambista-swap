@@ -6,6 +6,7 @@ from cambista.domain.amounts import to_significant_digits
 
 @dataclass(frozen=True)
 class FaucetLimits:
+    assets: tuple[str, ...]
     usd: Decimal
     daily_usd: Decimal
     claim_window_seconds: float

@@ -23,6 +23,11 @@ from cambista.api.unhandled_errors import UnhandledErrorMiddleware
 from cambista.api.wallets import wallets_router
 from cambista.bot_check.skipped import SkippedBotCheck
 from cambista.bot_check.turnstile import TurnstileCheck
+from cambista.chains.btc.keys import BitcoinKeys
+from cambista.chains.btc.network import BitcoinNetwork
+from cambista.chains.btc.provider import BitcoinProvider
+from cambista.chains.btc.replacement import BitcoinReplacement
+from cambista.chains.btc_address import is_btc_address
 from cambista.chains.eth.keys import EthereumKeys
 from cambista.chains.eth.network import EthereumNetwork
 from cambista.chains.eth.provider import EthereumProvider
@@ -33,7 +38,18 @@ from cambista.chains.sol.keys import SolanaKeys
 from cambista.chains.sol.network import SolanaNetwork
 from cambista.chains.sol.provider import SolanaProvider
 from cambista.chains.sol_address import is_sol_address
-from cambista.config import ETHEREUM, MEMORY_NETWORK_FEES, MEMORY_WALLET_FUNDS, OFFER, Config, EthereumConfig, load_config, required
+from cambista.config import (
+    BITCOIN,
+    ETHEREUM,
+    MEMORY_NETWORK_FEES,
+    MEMORY_WALLET_FUNDS,
+    OFFER,
+    BitcoinConfig,
+    Config,
+    EthereumConfig,
+    load_config,
+    required,
+)
 from cambista.db.database import MIGRATIONS_DIRECTORY, Database
 from cambista.own_log import show_own_log
 from cambista.prices.kraken import KrakenPrices
@@ -62,10 +78,11 @@ if TYPE_CHECKING:
 
     from cambista.bot_check.base import BotCheck
     from cambista.chains.base import ChainAdapter
+    from cambista.domain.offer import Offer
     from cambista.prices.base import PriceSource
 
 
-ADDRESS_CHECKS = {"ETH": is_eth_address, "SOL": is_sol_address}
+ADDRESS_CHECKS = {"ETH": is_eth_address, "SOL": is_sol_address, "BTC": is_btc_address}
 
 
 def stop_this_process() -> None:
@@ -79,10 +96,10 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-def memory_networks() -> dict[str, MemoryNetwork]:
+def memory_networks(offer: Offer = OFFER) -> dict[str, MemoryNetwork]:
     return {
         asset.code: MemoryNetwork(asset.code, ADDRESS_CHECKS[asset.code], asset.confirmations, MEMORY_NETWORK_FEES[asset.code], MEMORY_WALLET_FUNDS)
-        for asset in OFFER.assets
+        for asset in offer.offered
     }
 
 
@@ -106,6 +123,17 @@ def solana_network(config: Config) -> SolanaNetwork:
     return SolanaNetwork(provider, payout_keys, deposit_keys, is_sol_address, config.solana)
 
 
+def bitcoin_network(config: Config) -> BitcoinNetwork:
+    provider = BitcoinProvider(config.bitcoin)
+    payout_keys = BitcoinKeys("PAYOUT_SEED", config.payout_seed, config.bitcoin.network)
+    deposit_keys = BitcoinKeys("DEPOSIT_SEED", config.deposit_seed, config.bitcoin.network)
+
+    return BitcoinNetwork(provider, payout_keys, deposit_keys, is_btc_address, config.bitcoin)
+
+
+NETWORKS = {"ETH": ethereum_network, "SOL": solana_network, "BTC": bitcoin_network}
+
+
 @asynccontextmanager
 async def ethereum_replacement(
     environment: Mapping[str, str], deposit_index: int | None, config: EthereumConfig = ETHEREUM
@@ -116,6 +144,19 @@ async def ethereum_replacement(
 
     try:
         yield EthereumReplacement(provider, keys, deposit_index or 0, payout_keys.address(0), config)
+    finally:
+        await provider.close()
+
+
+@asynccontextmanager
+async def bitcoin_replacement(
+    environment: Mapping[str, str], deposit_index: int | None, config: BitcoinConfig = BITCOIN
+) -> AsyncGenerator[BitcoinReplacement]:
+    name = "PAYOUT_SEED" if deposit_index is None else "DEPOSIT_SEED"
+    provider = BitcoinProvider(config)
+
+    try:
+        yield BitcoinReplacement(provider, BitcoinKeys(name, required(environment, name), config.network), deposit_index, config)
     finally:
         await provider.close()
 
@@ -131,9 +172,12 @@ class Outside:
 
 def outside_networks(config: Config) -> dict[str, ChainAdapter]:
     if config.memory_networks:
-        return {**memory_networks()}
+        return {**memory_networks(config.offer)}
 
-    return {"ETH": ethereum_network(config), "SOL": solana_network(config)} if config.alchemy_api_key else {}
+    if not config.alchemy_api_key:
+        return {}
+
+    return {asset.code: NETWORKS[asset.code](config) for asset in config.offer.offered}
 
 
 def outside_bot_check(config: Config) -> BotCheck:
@@ -290,7 +334,7 @@ def create_app_from_environment() -> FastAPI:
     prices = KrakenPrices(config.price_url, config.price_timeout_seconds)
     bot_check = outside_bot_check(config)
     networks = outside_networks(config)
-    close = tuple(network.close for network in networks.values() if isinstance(network, EthereumNetwork | SolanaNetwork))
+    close = tuple(network.close for network in networks.values() if isinstance(network, EthereumNetwork | SolanaNetwork | BitcoinNetwork))
 
     if not close:
         logger.info("No real network is configured")

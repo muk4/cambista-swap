@@ -53,13 +53,13 @@ class Faucet:
         async with self.database.connection() as connection:
             prices_usd = await read_prices(connection)
 
-        return {asset.code: self._amount(asset, prices_usd) for asset in self.config.offer.assets}
+        return {code: self._amount(self.config.offer.asset(code), prices_usd) for code in self.config.faucet.assets}
 
     async def claim(self, claim: Claim, bot_token: str) -> Grant:
         answer_by = asyncio.get_running_loop().time() + self.config.faucet.answer_wait_seconds
         asset = self.config.offer.find(claim.asset)
 
-        if asset is None:
+        if asset is None or asset.code not in self.config.faucet.assets:
             raise InvalidInputError(fields=("asset",))
 
         async with self.database.connection() as connection:

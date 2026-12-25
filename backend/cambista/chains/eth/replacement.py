@@ -48,6 +48,10 @@ class Replacement:
     old_fee: Decimal
     new_fee: Decimal
 
+    @property
+    def tied_by(self) -> str:
+        return f"with nonce {self.nonce}"
+
 
 @dataclass(frozen=True)
 class _Stuck:

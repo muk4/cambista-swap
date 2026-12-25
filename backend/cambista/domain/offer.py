@@ -24,9 +24,14 @@ class Offer:
     wallet_share: Decimal
     daily_payout_usd: Decimal
     active_swaps: int
+    switched_off: tuple[str, ...] = ()
+
+    @property
+    def offered(self) -> tuple[Asset, ...]:
+        return tuple(asset for asset in self.assets if asset.code not in self.switched_off)
 
     def asset(self, code: str) -> Asset:
         return next(asset for asset in self.assets if asset.code == code)
 
     def find(self, code: str) -> Asset | None:
-        return next((asset for asset in self.assets if asset.code == code), None)
+        return next((asset for asset in self.offered if asset.code == code), None)
