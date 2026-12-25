@@ -1,5 +1,5 @@
 import { TestBed } from "@angular/core/testing";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { useFakeClock } from "../../testing/fake-clock";
 import { atTime, eventBody, ID, OPENING, openSwap, type Swap, type SwapEvent, type SwapPageUnderTest, swapBody } from "../../testing/swap-page";
 import { config } from "../config";
@@ -310,11 +310,7 @@ describe("swap page with a bad link", () => {
 
     await swap.refuseUnknown();
 
-    const link = swap.page.querySelector("app-swap-page a") as HTMLAnchorElement;
-
-    link.focus();
-    link.click();
-    await vi.waitFor(() => expect(swap.url()).toBe("/"));
+    await swap.follow("app-swap-page a", "/");
 
     expect(document.activeElement).toBe(swap.page.querySelector("main"));
   });

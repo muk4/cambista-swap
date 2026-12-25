@@ -1,6 +1,7 @@
 import { HttpTestingController, type TestRequest } from "@angular/common/http/testing";
 import { TestBed } from "@angular/core/testing";
 import { Router } from "@angular/router";
+import { expect, vi } from "vitest";
 import type { components } from "../app/api/schema";
 import { config } from "../app/config";
 import { type OpenApp, openApp } from "./open-app";
@@ -61,6 +62,7 @@ export interface SwapPageUnderTest extends OpenApp {
   lines(): string[];
   stepsDone(): string[];
   url(): string;
+  follow(selector: string, address: string): Promise<void>;
   request(path: string): Promise<TestRequest>;
   requested(path: string): TestRequest[];
   answer(swap?: Swap, events?: SwapEvent[], after?: number): Promise<void>;
@@ -104,13 +106,26 @@ export async function openSwap(browserLanguage: string): Promise<SwapPageUnderTe
   const app = await openApp(browserLanguage, `/swap/${ID}`);
   const { text, texts, lines } = reading(app.page);
 
+  function url(): string {
+    return TestBed.inject(Router).url;
+  }
+
+  async function follow(selector: string, address: string): Promise<void> {
+    const link = app.page.querySelector(selector) as HTMLAnchorElement;
+
+    link.focus();
+    link.click();
+    await vi.waitFor(() => expect(url()).toBe(address));
+  }
+
   return {
     ...app,
     text,
     texts,
     lines: () => lines("app-event-log li"),
     stepsDone: () => stepsDone(app.page),
-    url: () => TestBed.inject(Router).url,
+    url,
+    follow,
     ...answering(app),
   };
 }

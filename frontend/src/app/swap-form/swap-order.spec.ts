@@ -372,8 +372,10 @@ describe("swap order after a refusal", () => {
     (await sent(order)).error(new ProgressEvent("error"));
     await order.wait(0);
 
-    expect(timesSaid(order, "The server is starting, this can take up to a minute.")).toBe(1);
-    expect(order.button.getAttribute("aria-disabled")).toBeNull();
+    expect([timesSaid(order, "The server is starting, this can take up to a minute."), order.button.getAttribute("aria-disabled")]).toEqual([
+      1,
+      null,
+    ]);
   });
 
   it("gives up on a request that never ends", async () => {
@@ -382,7 +384,9 @@ describe("swap order after a refusal", () => {
     await sent(order);
     await order.wait(config.serverRequestTimeoutMs);
 
-    expect(timesSaid(order, "The server is starting, this can take up to a minute.")).toBe(1);
-    expect(order.button.getAttribute("aria-disabled")).toBeNull();
+    expect([timesSaid(order, "The server is starting, this can take up to a minute."), order.button.getAttribute("aria-disabled")]).toEqual([
+      1,
+      null,
+    ]);
   });
 });
