@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from collecting import MARGIN, WATCH
-from failing_payments import HOUR, MINUTE, OTHER_ETH
+from failing_payments import MINUTE, OTHER_ETH
 from interfering_network import Crash, InterferingNetwork, crash, signing_together
 from local_solana import LocalSolana
 from swapping import BTC_TO_ETH, ETH_TO_BTC, ETH_TO_SOL, SOL_TO_ETH
@@ -283,11 +283,11 @@ async def test_an_address_that_takes_no_transfers_fails_after_the_retries_and_ho
 
 
 @both_ways
-async def test_an_hour_without_a_block_fails_the_swap_and_its_transaction_is_not_sent_again(stage: Stage, way: Way) -> None:
+async def test_too_long_without_a_block_fails_the_swap_and_its_transaction_is_not_sent_again(stage: Stage, way: Way) -> None:
     async with stage.copy() as copy:
         swap = await queue_payout(stage, copy, way)
 
-        for _ in range(HOUR // MINUTE + 2):
+        for _ in range(round(stage.config.payment_limits_of(way.payout).confirm_seconds / MINUTE) + 2):
             await copy.pay_out(way.payout)
             stage.clock.advance(MINUTE)
 

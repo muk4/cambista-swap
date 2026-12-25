@@ -14,7 +14,7 @@ from serving import eventually, health, outside_world
 from swapping import GOOD_TOKEN, PAYOUT_SOL, SOL_TO_ETH, refusal, swapping, told
 from test_unstick import local, unstuck
 
-from cambista.chains.base import TEST_WALLET_INDEX, ProviderUnavailableError, RejectedError, Transfer, TxKind, TxState
+from cambista.chains.base import TEST_WALLET_INDEX, ProviderUnavailableError, RejectedError, TxKind, TxState
 from cambista.config import EXAMPLE_LIMITS, OFFER, Config
 
 if TYPE_CHECKING:
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from httpx import AsyncClient, Response
     from stage import Copy, Stage
 
-    from cambista.chains.base import ChainAdapter, Cursor, Reading, SignedTx, WatchedAddresses
+    from cambista.chains.base import ChainAdapter, Cursor, Reading, WatchedAddresses
 
 pytestmark = pytest.mark.anyio
 
@@ -123,8 +123,8 @@ async def one_of_two_places_used(stage: Stage) -> AsyncGenerator[Examples]:
 
 
 @asynccontextmanager
-async def noted(stage: Stage) -> AsyncGenerator[tuple[Examples, Copy, NotedOrder]]:
-    eth = NotedOrder(stage.networks["ETH"])
+async def noted(stage: Stage) -> AsyncGenerator[tuple[Examples, Copy, InterferingNetwork]]:
+    eth = InterferingNetwork(stage.networks["ETH"])
 
     async with examples(stage) as demo, stage.copy(ETH=eth) as copy:
         yield demo, copy, eth
@@ -504,18 +504,6 @@ async def test_the_owner_replaces_a_stuck_example_deposit_with_the_index_of_the_
         assert await health(demo.client) == (200, "OK")
 
     assert list(ethereum.received(swap["deposit_address"])) == [sent.tx.tx_hash]
-
-
-class NotedOrder(InterferingNetwork):
-    def __init__(self, network: ChainAdapter) -> None:
-        super().__init__(network)
-        self.transfers: list[Transfer] = []
-
-    @override
-    async def sign(self, transfer: Transfer) -> SignedTx:
-        self.transfers.append(transfer)
-
-        return await super().sign(transfer)
 
 
 @pytest.mark.both_modes
