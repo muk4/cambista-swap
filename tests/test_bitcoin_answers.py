@@ -150,19 +150,19 @@ async def test_an_impossible_balance_is_no_answer(totals: dict[str, int]) -> Non
 @pytest.mark.parametrize("asked", ASKS)
 async def test_no_answer_is_read_past_the_limit(asked: str) -> None:
     async with watching() as watch:
-        given: list[int] = []
+        is_over = asyncio.Event()
 
-        async def long_answer() -> AsyncGenerator[bytes]:
-            for _ in range(40):
-                given.append(MEGABYTE)
-                yield b" " * MEGABYTE
+        async def answer_that_stops_over_the_limit() -> AsyncGenerator[bytes]:
+            yield b" " * (BITCOIN.most_answer_bytes + 1)
+            await is_over.wait()
 
-        watch.provider.failure = lambda _path: web.Response(body=long_answer())
+        watch.provider.failure = lambda _path: web.Response(body=answer_that_stops_over_the_limit())
 
-        with pytest.raises(ProviderUnavailableError, match=f"more than {BITCOIN.most_answer_bytes} bytes"):
-            await ASKS[asked](watch)
-
-        assert BITCOIN.most_answer_bytes <= sum(given) <= 4 * BITCOIN.most_answer_bytes
+        try:
+            with pytest.raises(ProviderUnavailableError, match=f"more than {BITCOIN.most_answer_bytes} bytes"):
+                await ASKS[asked](watch)
+        finally:
+            is_over.set()
 
 
 async def test_long_answers_below_the_limit_are_not_kept() -> None:
