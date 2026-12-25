@@ -2,8 +2,10 @@ import asyncio
 import contextlib
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from datetime import timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING
+from uuid import UUID
 
 import pytest
 from aiohttp import web
@@ -13,6 +15,7 @@ from test_bitcoin_watching import HOUR, PASS_SECONDS, StageTicks, listening_to, 
 
 from cambista.chains.base import Deposit, ProviderUnavailableError
 from cambista.config import BITCOIN, DEPOSIT_LIMITS, BitcoinConfig, Config
+from cambista.db.unread_addresses import forget_unread, mark_unread, read_unread
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
@@ -41,6 +44,10 @@ UNREAD = "SELECT count(unread_since) FROM swaps"
 
 def refuse(watch: Watch, *addresses: str, how: str = "refused") -> None:
     watch.provider.failure = lambda path: REFUSALS[how]() if path.startswith("address/") and path.split("/")[1] in addresses else None
+
+
+def silence(watch: Watch, *, how: str = "broken", about: str = "address/") -> None:
+    watch.provider.failure = lambda path: REFUSALS[how]() if path.startswith(about) else None
 
 
 async def looks(watch: Watch, addresses: Sequence[str], seconds: float) -> list[Reading]:
@@ -113,6 +120,36 @@ async def test_an_outage_of_the_provider_makes_no_address_unreadable() -> None:
         readings = await looks(watch, addresses, 60)
         assert not any(reading.unread for reading in readings)
         assert readings[-1].is_complete
+
+
+async def test_an_address_is_unread_as_of_the_last_try_that_failed() -> None:
+    async with watching() as watch:
+        addresses = watch.addresses(2)
+        refuse(watch, addresses[0], how="broken")
+        readings = await looks(watch, addresses, SETTLED + HOUR)
+        ages = [reading.unread[addresses[0]] for reading in readings if reading.unread]
+
+        assert min(ages) <= PASS_SECONDS
+        assert BITCOIN.reread_seconds <= max(ages) <= BITCOIN.reread_seconds + 2 * PASS_SECONDS
+
+
+async def test_an_address_has_to_fail_again_after_an_outage() -> None:
+    async with watching() as watch:
+        addresses = watch.addresses(2)
+        refuse(watch, addresses[0], how="broken")
+        assert (await looks(watch, addresses, SETTLED))[-1].unread
+        silence(watch, about="")
+
+        for _ in range(HOUR // PASS_SECONDS):
+            with contextlib.suppress(ProviderUnavailableError):
+                await watch.look(addresses)
+
+            watch.ticks.now += PASS_SECONDS
+
+        refuse(watch, addresses[0], how="broken")
+        watch.ticks.now += BITCOIN.longest_pause_seconds
+        assert not any(reading.unread for reading in await looks(watch, addresses, BITCOIN.patience_seconds))
+        assert (await looks(watch, addresses, SETTLED))[-1].unread
 
 
 @asynccontextmanager
@@ -200,10 +237,6 @@ async def test_a_new_copy_does_not_forget_since_when_an_address_is_unreadable(st
             await pass_time(stage, copy, HOUR)
 
     assert await stage.status(swap) == "failed"
-
-
-def silence(watch: Watch, *, how: str = "broken", about: str = "address/") -> None:
-    watch.provider.failure = lambda path: REFUSALS[how]() if path.startswith(about) else None
 
 
 async def down(stage: Stage) -> list[object]:
@@ -308,6 +341,20 @@ async def test_an_address_that_stays_unreadable_after_an_outage_uses_up_the_rest
         await pass_time(stage, copy, 2 * HOUR)
 
         assert await stage.status(swaps[0]) == "failed"
+
+
+async def test_an_older_read_does_not_clear_an_address_that_failed_later(stage: Stage) -> None:
+    swap = await stage.create(**BTC_TO_ETH)
+    failed_at = stage.clock.now
+    ids = [UUID(swap["id"])]
+
+    async with stage.pooled_session() as connection:
+        await connection.execute("UPDATE chain_state SET read_through = $1", failed_at - timedelta(hours=1))
+        await mark_unread(connection, dict.fromkeys(ids, failed_at), DEPOSIT_LIMITS.longest_unread_break)
+        await forget_unread(connection, ids, failed_at - timedelta(seconds=1))
+        assert await read_unread(connection, ids) == dict.fromkeys(ids, timedelta())
+        await forget_unread(connection, ids, failed_at)
+        assert await read_unread(connection, ids) == {}
 
 
 async def test_two_copies_that_disagree_about_an_address_raise_no_alarm(stage: Stage, caplog: pytest.LogCaptureFixture) -> None:
