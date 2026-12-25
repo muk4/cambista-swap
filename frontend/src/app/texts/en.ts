@@ -99,7 +99,8 @@ export const en = {
     get: (amount: string, asset: string): string => `Get ${amount} ${asset}`,
     sent: (amount: string, asset: string): string => `We sent ${amount} ${asset}`,
     sending: (amount: string, asset: string): string => `We are sending ${amount} ${asset}`,
-    usualTime: (asset: string): string => `They usually arrive in ${asset === "SOL" ? "under a minute" : "1-2 minutes"}.`,
+    usualTime: (asset: AssetCode): string =>
+      `They usually arrive in ${byAsset(asset, { bitcoin: "10-20 minutes", ethereum: "1-2 minutes", solana: "under a minute" })}.`,
     delayed: "It is taking longer than usual. Check your address in the explorer in a moment.",
     seeTransaction: "See the transaction in the explorer",
     back: "Back to the swap",
@@ -160,6 +161,7 @@ export const en = {
       "The network confirms the deposit. It takes from under a minute to a few minutes.",
       "The exchanged coins arrive at your payout address.",
     ],
+    confirmationWithBitcoin: "The network confirms the deposit. It takes from a minute to about 20 minutes.",
     refunds: {
       title: "When something goes wrong",
       text: "A wrong amount or a deposit after the deadline goes back to the refund address, minus the network fee.",
@@ -188,11 +190,21 @@ export const en = {
           ],
         },
       ],
+      bitcoinWallet: {
+        coins: "BTC",
+        name: "Sparrow wallet",
+        steps: [
+          "In Sparrow, open Tools, then Restart In, and select Signet.",
+          "Open your signet wallet, or create one with File, then New Wallet.",
+          "Open the Receive tab and copy your address.",
+        ],
+      },
       coins: {
         lead: "Free test coins: ",
         sepolia: "Sepolia ETH faucets on ethereum.org",
         between: ", devnet SOL from the ",
         solana: "Solana Faucet",
+        bitcoin: "signet BTC faucets on the Bitcoin Wiki",
       },
       warning: "We will never ask for your wallet key or recovery words.",
     },

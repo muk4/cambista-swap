@@ -3,6 +3,7 @@ import { paymentLink } from "./payment-link";
 
 const ETH_ADDRESS = "0x66f796bdf4514358ee21cBe26BC296fF0A361f7b";
 const SOL_ADDRESS = "7Yx3bN5qRkT1sVwZ2mPc8LhJ4gFdSaQeWuXyKkQ9d";
+const BTC_ADDRESS = "tb1qjgx204hxfwuse548jc34fjzg6ffq8pvrqwlex4";
 
 describe("payment link for an Ethereum wallet", () => {
   it.each([
@@ -24,10 +25,19 @@ describe("payment link for a Solana wallet", () => {
   });
 });
 
+describe("payment link for a Bitcoin wallet", () => {
+  it.each(["0.00008", "0.00000001", "3", "99999999999999999999.99999999"])("asks for %s BTC as it is written, the BIP21 way", (amount) => {
+    expect(paymentLink("BTC", BTC_ADDRESS, amount)).toBe(`bitcoin:${BTC_ADDRESS}?amount=${amount}`);
+  });
+});
+
 describe("payment link for an amount that a wallet could read wrong", () => {
   it.each([
     ["ETH", "0.0000000000000000001"],
     ["SOL", "0.0000000001"],
+    ["BTC", "0.000000001"],
+    ["BTC", "1e-7"],
+    ["BTC", "0,002"],
     ["ETH", "1e-7"],
     ["SOL", "1e-7"],
     ["ETH", "0,002"],

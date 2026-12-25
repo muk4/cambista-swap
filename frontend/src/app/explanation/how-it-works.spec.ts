@@ -1,6 +1,8 @@
+import { TestBed } from "@angular/core/testing";
 import { describe, expect, it, vi } from "vitest";
 import { openExplanation } from "../../testing/explanation-page";
 import { useFakeClock } from "../../testing/fake-clock";
+import { IS_BITCOIN_ON } from "../swap-form/offered-assets";
 
 function placeTestNetworkLower(this: Element): DOMRect {
   return new DOMRect(0, this.id === "test-network" ? 500 : 0);
@@ -128,5 +130,57 @@ describe("Getting to How it works", () => {
     expect(page.text(".confirmation a")).toBe(label);
     expect(page.links(".confirmation a")).toEqual(["/how-it-works#test-network"]);
     expect(page.page.querySelector(".confirmation a")?.getAttribute("target")).toBe("_blank");
+  });
+});
+
+describe("How it works with Bitcoin off", () => {
+  useFakeClock();
+
+  it.each(["en-US", "pl-PL"])("does not name it (%s)", async (language) => {
+    TestBed.overrideProvider(IS_BITCOIN_ON, { useValue: false });
+    const page = await openExplanation(language, "/how-it-works");
+
+    expect(page.texts("main summary")).toHaveLength(2);
+    expect(page.text("main")).not.toMatch(/BTC|Bitcoin|Sparrow/u);
+    expect(page.links("main .coins a")).toHaveLength(2);
+  });
+});
+
+describe("How it works with Bitcoin on", () => {
+  useFakeClock();
+
+  it.each([
+    [
+      "en-US",
+      "The network confirms the deposit. It takes from a minute to about 20 minutes.",
+      "BTC, Sparrow wallet",
+      [
+        "In Sparrow, open Tools, then Restart In, and select Signet.",
+        "Open your signet wallet, or create one with File, then New Wallet.",
+        "Open the Receive tab and copy your address.",
+      ],
+      "Free test coins: Sepolia ETH faucets on ethereum.org, devnet SOL from the Solana Faucet, signet BTC faucets on the Bitcoin Wiki.",
+    ],
+    [
+      "pl-PL",
+      "Sieć potwierdza wpłatę. Trwa to od minuty do kilkunastu minut.",
+      "BTC, portfel Sparrow",
+      [
+        "W programie Sparrow otwórz Tools, potem Restart In i wybierz Signet.",
+        "Otwórz swój portfel signet albo utwórz go przez File, potem New Wallet.",
+        "Otwórz zakładkę Receive i skopiuj swój adres.",
+      ],
+      "Darmowe monety testowe: krany Sepolia ETH na ethereum.org, devnet SOL z Solana Faucet, krany signet BTC na Bitcoin Wiki.",
+    ],
+  ])("explains Bitcoin and its wallet (%s)", async (language, confirmation, wallet, steps, coins) => {
+    TestBed.overrideProvider(IS_BITCOIN_ON, { useValue: true });
+    const page = await openExplanation(language, "/how-it-works");
+
+    expect(page.texts("main .swap-steps li")[2]).toBe(confirmation);
+    expect(page.texts("main summary")).toHaveLength(3);
+    expect(page.texts("main summary")[2]).toBe(wallet);
+    expect(page.texts("main details:nth-of-type(3) li")).toEqual(steps);
+    expect(page.text("main .coins")).toBe(coins);
+    expect(page.links("main .coins a")[2]).toBe("https://en.bitcoin.it/wiki/Signet#Faucets");
   });
 });

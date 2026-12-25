@@ -25,7 +25,7 @@ OFFER = Offer(
     assets=(
         Asset("ETH", 18, "Ethereum", "Ethereum Sepolia", 6, "https://sepolia.etherscan.io/{path}", ignores_address_case=True),
         Asset("SOL", 9, "Solana", "Solana devnet", 1, "https://explorer.solana.com/{path}?cluster=devnet"),
-        Asset("BTC", 8, "Bitcoin", "Bitcoin signet", 1, "https://mempool.space/signet/{path}"),
+        Asset("BTC", 8, "Bitcoin", "Bitcoin signet", 1, "https://mempool.space/signet/{path}", prefixes_ignoring_case=("tb1",)),
     ),
     fees={RateType.FLOATING: Decimal("0.03"), RateType.FIXED: Decimal("0.04")},
     minimum_usd=Decimal(2),
@@ -61,7 +61,7 @@ SLOW_CONFIRM_SECONDS = {"BTC": 10_800}
 COLLECTION_LIMITS = CollectionLimits(tries=3, retry_seconds=86400, given_up_check_seconds=600)
 
 FAUCET_LIMITS = FaucetLimits(
-    assets=("ETH", "SOL"),
+    assets=("ETH", "SOL", "BTC"),
     usd=Decimal(10),
     daily_usd=Decimal(100),
     claim_window_seconds=86400,

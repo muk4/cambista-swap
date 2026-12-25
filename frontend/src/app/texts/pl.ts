@@ -96,7 +96,7 @@ export const pl: Dictionary = {
     get: (amount, asset) => `Odbierz ${amount} ${asset}`,
     sent: (amount, asset) => `Wysłaliśmy ${amount} ${asset}`,
     sending: (amount, asset) => `Wysyłamy ${amount} ${asset}`,
-    usualTime: (asset) => `Dotrą zwykle w ${asset === "SOL" ? "niecałą minutę" : "1-2 minuty"}.`,
+    usualTime: (asset) => `Dotrą zwykle w ${byAsset(asset, { bitcoin: "kilkanaście minut", ethereum: "1-2 minuty", solana: "niecałą minutę" })}.`,
     delayed: "Trwa to dłużej niż zwykle. Sprawdź za chwilę swój adres w eksploratorze.",
     seeTransaction: "Zobacz transakcję w eksploratorze",
     back: "Wróć do swapu",
@@ -156,6 +156,7 @@ export const pl: Dictionary = {
       "Sieć potwierdza wpłatę. Trwa to od kilkudziesięciu sekund do kilku minut.",
       "Wymienione monety trafiają na Twój adres wypłaty.",
     ],
+    confirmationWithBitcoin: "Sieć potwierdza wpłatę. Trwa to od minuty do kilkunastu minut.",
     refunds: {
       title: "Gdy coś pójdzie nie tak",
       text: "Zła kwota albo wpłata po terminie wraca na adres zwrotu, minus opłata sieciowa.",
@@ -184,11 +185,21 @@ export const pl: Dictionary = {
           ],
         },
       ],
+      bitcoinWallet: {
+        coins: "BTC",
+        name: "portfel Sparrow",
+        steps: [
+          "W programie Sparrow otwórz Tools, potem Restart In i wybierz Signet.",
+          "Otwórz swój portfel signet albo utwórz go przez File, potem New Wallet.",
+          "Otwórz zakładkę Receive i skopiuj swój adres.",
+        ],
+      },
       coins: {
         lead: "Darmowe monety testowe: ",
         sepolia: "krany Sepolia ETH na ethereum.org",
         between: ", devnet SOL z ",
         solana: "Solana Faucet",
+        bitcoin: "krany signet BTC na Bitcoin Wiki",
       },
       warning: "Nigdy nie poprosimy o klucz ani słowa odzyskiwania portfela.",
     },

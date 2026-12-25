@@ -1,7 +1,9 @@
+import { TestBed } from "@angular/core/testing";
 import { describe, expect, it } from "vitest";
 import { useFakeClock } from "../../testing/fake-clock";
 import { ETH_ADDRESS, type FaucetPage, openedFaucet } from "../../testing/faucet-page";
 import { find } from "../../testing/swap-form-page";
+import { IS_BITCOIN_ON } from "../swap-form/offered-assets";
 
 async function sending(browserLanguage: string): Promise<FaucetPage> {
   const faucet = await openedFaucet(browserLanguage);
@@ -302,5 +304,48 @@ describe("a claim of test coins that gets no coins", () => {
 
     expect(faucet.text("#faucet-message")).toBe("We could not check that you are not a bot. Refresh the page.");
     expect(faucet.claims()).toEqual([]);
+  });
+});
+
+describe("a claim of test BTC", () => {
+  useFakeClock();
+
+  it.each([
+    [
+      "en-US",
+      "Your address, Bitcoin signet",
+      "Get 0.0002 BTC",
+      "We sent 0.0002 BTC",
+      "They usually arrive in 10-20 minutes.",
+      "Incomplete or invalid Bitcoin address.",
+    ],
+    [
+      "pl-PL",
+      "Twój adres, Bitcoin signet",
+      "Odbierz 0.0002 BTC",
+      "Wysłaliśmy 0.0002 BTC",
+      "Dotrą zwykle w kilkanaście minut.",
+      "Niepełny lub błędny adres Bitcoin.",
+    ],
+  ])("names Bitcoin, its amount, its time and its explorer (%s)", async (language, label, get, title, time, invalid) => {
+    TestBed.overrideProvider(IS_BITCOIN_ON, { useValue: true });
+    const faucet = await openedFaucet(language);
+
+    await faucet.choose(faucet.asset(), "BTC");
+
+    expect([faucet.text('label[for="faucet-address"]'), faucet.button().textContent?.trim()]).toEqual([label, get]);
+    expect(faucet.address().placeholder).toBe("tb1...");
+
+    await faucet.write("a-btc-address");
+    await faucet.submit();
+    await faucet.refuseWith(422, "VALIDATION", ["address"]);
+
+    expect(faucet.addressError().text).toBe(invalid);
+
+    await faucet.submit();
+    await faucet.grant("abc", "BTC");
+
+    expect([faucet.text("dialog h3"), faucet.text("dialog .sent p")]).toEqual([title, time]);
+    expect(faucet.links()).toEqual(["https://mempool.space/signet/tx/abc"]);
   });
 });
