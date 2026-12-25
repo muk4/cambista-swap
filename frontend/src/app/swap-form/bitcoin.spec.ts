@@ -58,6 +58,7 @@ describe("the form with Bitcoin on", () => {
 
     await order.choose(order.deposit, "BTC");
     await order.answer(await order.question(), quoteBody("0.00008", "0.33"));
+    expect(order.refundAddress.placeholder).toBe("tb1...");
 
     expect([order.amount.value, order.labelOf(order.refundAddress), order.labelOf(order.confirmation)]).toEqual(["0.00008", label, confirmation]);
 
