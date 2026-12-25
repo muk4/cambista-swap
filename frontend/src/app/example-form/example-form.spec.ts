@@ -110,7 +110,7 @@ describe("creating the example swap", () => {
 
     expect(example.texts("main .message")).toEqual([message]);
     expect(example.turnstile.widgets[0]?.resets).toBe(1);
-    expect(find<HTMLButtonElement>(example.page, "button[type=submit]").disabled).toBe(false);
+    expect(find<HTMLButtonElement>(example.page, "button[type=submit]").getAttribute("aria-disabled")).toBeNull();
   });
 
   it.each([
@@ -127,6 +127,25 @@ describe("creating the example swap", () => {
 
 describe("an example swap that is being sent", () => {
   useFakeClock();
+
+  it("keeps the focus on the button while it sends and after the refusal", async () => {
+    const example = await openExample("en-US");
+
+    await example.answer();
+
+    const button = find<HTMLButtonElement>(example.page, "button[type=submit]");
+
+    button.focus();
+    const [post] = await example.submit();
+
+    expect([button.disabled, button.getAttribute("aria-disabled")]).toEqual([false, "true"]);
+
+    post?.flush({ code: "SWAP_LIMIT", fields: [], params: {} }, { status: 503, statusText: "Service Unavailable" });
+    await example.wait(0);
+
+    expect(button.getAttribute("aria-disabled")).toBeNull();
+    expect(document.activeElement).toBe(button);
+  });
 
   it("is not created again when the form is submitted once more", async () => {
     const example = await openExample("en-US");

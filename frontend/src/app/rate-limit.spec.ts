@@ -101,7 +101,7 @@ describe("new swap refused for too many attempts", () => {
 
     expect(order.message()).toBe(message);
     expect(healthChecks()).toEqual([]);
-    expect(order.button.disabled).toBe(false);
+    expect(order.button.getAttribute("aria-disabled")).toBeNull();
     expect(order.url()).toBe("/");
 
     await order.submit();

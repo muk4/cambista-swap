@@ -153,7 +153,7 @@ describe("swap order sending", () => {
     await order.wait(0);
 
     expect(order.posts()).toHaveLength(1);
-    expect(order.button.disabled).toBe(true);
+    expect(order.button.getAttribute("aria-disabled")).toBe("true");
   });
 });
 
@@ -170,7 +170,7 @@ describe("swap order refused", () => {
 
     expect([order.errorUnder("payout-address"), order.errorUnder("refund-address")]).toEqual([payout, refund]);
     expect(order.message()).toBe("");
-    expect(order.button.disabled).toBe(false);
+    expect(order.button.getAttribute("aria-disabled")).toBeNull();
   });
 
   it("marks an amount the server no longer accepts, until it is changed", async () => {
@@ -322,7 +322,7 @@ describe("swap order refused because of the limits", () => {
 
     await order.refuseWith(await sent(order), 503, code, [], params as Record<string, string>);
     expect(order.message()).toBe(message);
-    expect(order.button.disabled).toBe(false);
+    expect(order.button.getAttribute("aria-disabled")).toBeNull();
 
     await order.type("0.002");
     expect(order.message()).toBe("");
@@ -331,6 +331,20 @@ describe("swap order refused because of the limits", () => {
 
 describe("swap order after a refusal", () => {
   useFakeClock();
+
+  it("keeps the focus on the button while it sends and after the refusal", async () => {
+    const order = await orderPage("en-US");
+
+    order.button.focus();
+    const request = await sent(order);
+
+    expect([order.button.disabled, order.button.getAttribute("aria-disabled")]).toEqual([false, "true"]);
+
+    await order.refuseWith(request, 503, "SWAP_LIMIT");
+
+    expect(order.button.getAttribute("aria-disabled")).toBeNull();
+    expect(document.activeElement).toBe(order.button);
+  });
 
   it("asks Turnstile for a new token, because one token is good for one try", async () => {
     const order = await orderPage("en-US");
@@ -350,7 +364,7 @@ describe("swap order after a refusal", () => {
     await order.wait(0);
 
     expect(timesSaid(order, "The server is starting, this can take up to a minute.")).toBe(1);
-    expect(order.button.disabled).toBe(false);
+    expect(order.button.getAttribute("aria-disabled")).toBeNull();
   });
 
   it("gives up on a request that never ends", async () => {
@@ -360,6 +374,6 @@ describe("swap order after a refusal", () => {
     await order.wait(config.serverRequestTimeoutMs);
 
     expect(timesSaid(order, "The server is starting, this can take up to a minute.")).toBe(1);
-    expect(order.button.disabled).toBe(false);
+    expect(order.button.getAttribute("aria-disabled")).toBeNull();
   });
 });

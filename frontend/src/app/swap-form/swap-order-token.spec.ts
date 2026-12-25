@@ -40,7 +40,7 @@ function sentTokens(order: OrderPage): unknown[] {
 }
 
 function state(order: OrderPage) {
-  return [order.message(), order.button.disabled, order.button.getAttribute("aria-busy")];
+  return [order.message(), order.button.getAttribute("aria-disabled") === "true", order.button.getAttribute("aria-busy")];
 }
 
 describe("swap order before Turnstile has a token", () => {
