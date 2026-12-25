@@ -122,6 +122,49 @@ async def test_an_outage_of_the_provider_makes_no_address_unreadable() -> None:
         assert readings[-1].is_complete
 
 
+async def reads_again(watch: Watch, addresses: Sequence[str], seconds: float) -> bool:
+    for _ in range(int(seconds / PASS_SECONDS)):
+        try:
+            reading = await watch.look(addresses)
+        except ProviderUnavailableError:
+            watch.ticks.now += PASS_SECONDS
+        else:
+            if reading.is_complete:
+                return True
+
+    return False
+
+
+@pytest.mark.parametrize("how", REFUSALS)
+async def test_an_outage_ends_also_when_only_the_unused_address_is_not_answered(how: str) -> None:
+    async with watching() as watch:
+        addresses = watch.addresses(3)
+        silence(watch)
+        assert not await reads_again(watch, addresses, SETTLED)
+
+        watch.provider.failure = lambda path: REFUSALS[how]() if path.startswith("address/") and path.split("/")[1] not in addresses else None
+        assert await reads_again(watch, addresses, SETTLED)
+
+
+async def test_a_provider_with_time_for_one_answer_a_pass_still_tells_about_every_address_that_is_due() -> None:
+    async with watching(replace(BITCOIN, call_seconds=0.4)) as watch:
+        addresses = watch.addresses(4)
+        watch.show(*(pays(address, f"{place + 1:064x}", DEPOSIT) for place, address in enumerate(addresses)))
+
+        async def slowly(path: str) -> None:
+            if path.startswith("address/"):
+                await asyncio.sleep(0.25)
+
+        watch.provider.before = slowly
+        told: set[str] = set()
+
+        for _ in range(3 * len(addresses)):
+            told |= {deposit.address for deposit in (await watch.look(addresses)).deposits}
+            watch.ticks.now += BITCOIN.reread_seconds
+
+        assert told == {*addresses}
+
+
 async def test_an_address_is_unread_as_of_the_last_try_that_failed() -> None:
     async with watching() as watch:
         addresses = watch.addresses(2)

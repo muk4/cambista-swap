@@ -64,6 +64,7 @@ class DepositReader:
         self._tip_read_at: float | None = None
         self._failing_since: float | None = None
         self._last_failure: Exception | None = None
+        self._is_unused_address_asked = False
 
     async def read(self, addresses: Collection[str], cursor: Cursor | None) -> Reading:
         check_cursor(cursor)
@@ -122,7 +123,9 @@ class DepositReader:
             async with asyncio.timeout(self._config.call_seconds):
                 has_tip = await self._read_tip()
 
-                if self._failing_since is not None:
+                self._is_unused_address_asked = self._failing_since is not None and not self._is_unused_address_asked
+
+                if self._is_unused_address_asked:
                     await self._ask_about_the_unused_address()
 
                 for address in self._due(addresses):
