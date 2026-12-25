@@ -133,8 +133,9 @@ describe("every pair with Bitcoin on", () => {
     await answerQuotes(order);
     await order.fill();
     await order.submit();
+    const sent = order.posts().map((request) => request.request.body);
 
-    expect(order.posts().map((request) => request.request.body)).toMatchObject([
+    expect(sent).toMatchObject([
       Object.fromEntries([
         ["deposit_asset", deposit],
         ["payout_asset", payout],
