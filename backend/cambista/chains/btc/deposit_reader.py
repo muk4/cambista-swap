@@ -44,9 +44,10 @@ def _deposits_to(address: str, transactions: list[Transaction]) -> tuple[tuple[D
 
 
 class DepositReader:
-    def __init__(self, provider: BitcoinProvider, config: BitcoinConfig) -> None:
+    def __init__(self, provider: BitcoinProvider, config: BitcoinConfig, unused_address: str) -> None:
         self._provider = provider
         self._config = config
+        self._unused_address = unused_address
         self._now = provider.now
         self._tip = Tip(provider, config)
         self._listener = AddressListener(provider, config, self._note_news)
@@ -58,9 +59,12 @@ class DepositReader:
         self._tried: dict[str, float] = {}
         self._failing: dict[str, float] = {}
         self._refused: set[str] = set()
+        self._proven: dict[str, float] = {}
         self._answered_at = -math.inf
         self._tip_read_at: float | None = None
         self._failing_since: float | None = None
+        self._last_failure: Exception | None = None
+        self._is_unused_address_asked = False
 
     async def read(self, addresses: Collection[str], cursor: Cursor | None) -> Reading:
         check_cursor(cursor)
@@ -74,7 +78,7 @@ class DepositReader:
         self._number += 1
         has_answer = await self._ask(addresses)
         is_current = self._tip.is_current
-        unread = frozenset(filter(self._is_unread, addresses)) if is_current else frozenset[str]()
+        unread = {address: started_at - self._proven[address] for address in addresses if self._is_unread(address)} if is_current else {}
         followed = [address for address in addresses if address not in unread]
         is_complete = is_current and all(address in self._reads for address in followed)
         oldest = min((self._reads[address].started_at for address in followed), default=started_at) if is_complete else started_at
@@ -107,48 +111,71 @@ class DepositReader:
         self._news = {address: told_at for address, told_at in self._news.items() if address in addresses}
         self._tried = {address: tried_at for address, tried_at in self._tried.items() if address in addresses}
         self._failing = {address: failed_at for address, failed_at in self._failing.items() if address in addresses}
+        self._proven = {address: tried_at for address, tried_at in self._proven.items() if address in addresses}
         self._untold = {address for address in self._untold if address in addresses}
         self._refused = {address for address in self._refused if address in addresses}
 
     async def _ask(self, addresses: Collection[str]) -> bool:
         started_at = self._now()
-        failures: list[Exception] = []
-        answers = 0
+        has_tip = False
 
         try:
             async with asyncio.timeout(self._config.call_seconds):
-                answers += await self._read_tip()
+                has_tip = await self._read_tip()
+
+                self._is_unused_address_asked = self._failing_since is not None and not self._is_unused_address_asked
+
+                if self._is_unused_address_asked:
+                    await self._ask_about_the_unused_address()
 
                 for address in self._due(addresses):
                     if not self._provider.is_paused:
-                        answers += await self._read_address(address, failures)
+                        await self._read_address(address)
         except (ProviderUnavailableError, TimeoutError) as error:
-            failures.append(error)
+            self._note_failure(error)
 
-        if answers > 0:
-            self._failing_since = None
-        elif failures:
-            self._note_failure(started_at, failures[0])
+        self._stop_when_nothing_is_read()
 
-        return answers > 0
+        return self._answered_at >= started_at or (has_tip and self._failing_since is None)
 
-    def _note_failure(self, at: float, reason: Exception) -> None:
-        self._failing_since = at if self._failing_since is None else self._failing_since
+    def _note_failure(self, reason: Exception) -> None:
+        self._failing_since = self._now() if self._failing_since is None else self._failing_since
+        self._last_failure = reason
 
-        if at - self._failing_since >= self._config.patience_seconds or self._tip_read_at is None:
-            message = f"No Bitcoin address was read: {reason!r}"
+    def _note_answer(self) -> None:
+        self._answered_at = self._now()
+        self._failing_since = None
+        self._proven |= {address: self._tried[address] for address in self._failing}
+
+    def _stop_when_nothing_is_read(self) -> None:
+        if self._failing_since is None:
+            return
+
+        is_outage = self._now() - self._failing_since >= self._config.patience_seconds
+
+        if is_outage:
+            self._failing.clear()
+            self._refused.clear()
+            self._proven.clear()
+
+        if is_outage or self._tip_read_at is None:
+            message = f"No Bitcoin address was read: {self._last_failure!r}"
             raise ProviderUnavailableError(message)
 
-    async def _read_tip(self) -> int:
+    async def _ask_about_the_unused_address(self) -> None:
+        await self._provider.ask(TRANSACTIONS, f"/address/{self._unused_address}/txs")
+        self._note_answer()
+
+    async def _read_tip(self) -> bool:
         read_at = self._tip_read_at
 
         if read_at is not None and self._tip.is_current and self._now() - read_at < self._config.tip_seconds:
-            return 0
+            return False
 
         await self._tip.read()
-        self._tip_read_at = self._answered_at = self._now()
+        self._tip_read_at = self._now()
 
-        return 1
+        return True
 
     def _due(self, addresses: Collection[str]) -> list[str]:
         in_turn = sorted(filter(self._is_due, addresses), key=lambda address: self._tried.get(address, -math.inf))
@@ -157,7 +184,7 @@ class DepositReader:
         return [*told, *(address for address in in_turn if address not in told)][: self._config.reads_at_once]
 
     def _is_unread(self, address: str) -> bool:
-        return address in self._refused and self._now() - self._failing[address] >= self._config.patience_seconds
+        return address in self._refused and address in self._proven and self._now() - self._failing[address] >= self._config.patience_seconds
 
     def _is_due(self, address: str) -> bool:
         read = self._reads.get(address)
@@ -167,7 +194,7 @@ class DepositReader:
 
         return read is None or address in self._news or self._now() - read.started_at >= self._config.reread_seconds
 
-    async def _read_address(self, address: str, failures: list[Exception]) -> int:
+    async def _read_address(self, address: str) -> None:
         started_at = self._now()
         self._tried[address] = started_at
 
@@ -179,21 +206,20 @@ class DepositReader:
         except (RefusedRequestError, TooLongAnswerError) as error:
             logger.warning("The provider does not tell what %s received: %s", address, error)
             self._refused.add(address)
-            self._answered_at = self._now()
+            self._note_failure(error)
 
-            return 1
+            return
         except ProviderUnavailableError as error:
-            failures.append(error)
+            self._note_failure(error)
 
-            return 0
+            return
 
         self._reads[address] = _AddressRead(started_at, _deposits_to(address, transactions))
         self._untold.add(address)
         self._failing.pop(address)
+        self._proven.pop(address, None)
         self._refused.discard(address)
-        self._answered_at = self._now()
+        self._note_answer()
 
         if self._news.get(address, started_at) <= started_at:
             self._news.pop(address, None)
-
-        return 1

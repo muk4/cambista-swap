@@ -61,7 +61,7 @@ class Reading:
     is_current: bool | None = None
     failures: tuple[Exception, ...] = ()
     age_seconds: float = 0
-    unread: frozenset[str] = frozenset()
+    unread: Mapping[str, float] = field(default_factory=dict[str, float])
 
 
 @dataclass(frozen=True)
