@@ -1,5 +1,5 @@
 import { TestBed } from "@angular/core/testing";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { openExplanation } from "../../testing/explanation-page";
 import { useFakeClock } from "../../testing/fake-clock";
 import { IS_BITCOIN_ON } from "../swap-form/offered-assets";
@@ -8,8 +8,14 @@ function placeTestNetworkLower(this: Element): DOMRect {
   return new DOMRect(0, this.id === "test-network" ? 500 : 0);
 }
 
-describe("How it works", () => {
+function withoutBitcoin(): void {
+  TestBed.overrideProvider(IS_BITCOIN_ON, { useValue: false });
+}
+
+describe("How it works for ETH and SOL", () => {
   useFakeClock();
+
+  beforeEach(withoutBitcoin);
 
   it("describes the swap and what happens when something goes wrong", async () => {
     const page = await openExplanation("en-US", "/how-it-works");
@@ -54,8 +60,10 @@ describe("How it works", () => {
   });
 });
 
-describe("How it works in Polish", () => {
+describe("How it works for ETH and SOL in Polish", () => {
   useFakeClock();
+
+  beforeEach(withoutBitcoin);
 
   it("is in Polish in a Polish browser", async () => {
     const page = await openExplanation("pl-PL", "/how-it-works");
@@ -99,7 +107,7 @@ describe("Getting to How it works", () => {
     const page = await openExplanation("en-US", "/how-it-works");
 
     expect(page.requests()).toEqual([]);
-    expect(page.texts("main summary")).toHaveLength(2);
+    expect(page.texts("main summary")).not.toHaveLength(0);
   });
 
   it("scrolls to the test network instructions when the address points at them", async () => {

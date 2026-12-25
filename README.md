@@ -1,6 +1,6 @@
 # Cambista Swap
 
-Public demo of crypto-to-crypto swaps between Bitcoin, Ethereum and Solana on test networks. Ethereum and Solana work now, Bitcoin comes in stage 2.
+Public demo of crypto-to-crypto swaps between Bitcoin, Ethereum and Solana on test networks.
 
 ## Context
 
@@ -17,7 +17,7 @@ The process:
 
 - Backend: Python, FastAPI, PostgreSQL
 - Frontend: Angular 21, PrimeNG 21
-- Networks: Ethereum Sepolia, Solana devnet, later Bitcoin signet
+- Networks: Ethereum Sepolia, Solana devnet, Bitcoin signet
 - Hosting: Render (backend), Cloudflare Pages (frontend), Supabase (database)
 
 ## Running it locally

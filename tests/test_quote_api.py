@@ -89,8 +89,8 @@ async def test_an_amount_outside_the_limits_is_a_validation_error_with_the_limit
         ({"amount": "-1"}, "amount"),
         ({"amount": "1" * 21}, "amount"),
         ({"rate_type": "guessed"}, "rate_type"),
-        ({"deposit_asset": "BTC"}, "deposit_asset"),
-        ({"payout_asset": "BTC"}, "payout_asset"),
+        ({"deposit_asset": "DOGE"}, "deposit_asset"),
+        ({"payout_asset": "DOGE"}, "payout_asset"),
         ({"payout_asset": "ETH"}, "payout_asset"),
     ],
 )
@@ -129,8 +129,8 @@ async def test_the_api_description_lists_the_offered_assets(database_url: str) -
 
     parameters = {parameter["name"]: parameter["schema"] for parameter in schema["paths"]["/quote"]["get"]["parameters"]}
 
-    assert parameters["deposit_asset"]["enum"] == ["ETH", "SOL"]
-    assert parameters["payout_asset"]["enum"] == ["ETH", "SOL"]
+    assert parameters["deposit_asset"]["enum"] == ["ETH", "SOL", "BTC"]
+    assert parameters["payout_asset"]["enum"] == ["ETH", "SOL", "BTC"]
 
 
 async def test_a_copy_that_waited_for_the_migrations_has_current_prices_right_after_them(database_url: str) -> None:

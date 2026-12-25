@@ -3,7 +3,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
-from bitcoin_switch import WITH_BITCOIN
+from bitcoin_switch import WITH_BITCOIN, WITHOUT_BITCOIN
 from interfering_network import InterferingNetwork, never_answers, provider_down
 from local_ethereum import DEPOSIT_SEED, PAYOUT_SEED
 from mempool_stand_in import mempool_stand_in
@@ -89,16 +89,23 @@ def test_no_keys_turn_no_network_on() -> None:
     assert outside_networks(load_config(DATABASE)) == {}
 
 
-def test_all_the_keys_turn_both_networks_on() -> None:
+def test_all_the_keys_turn_every_network_on() -> None:
     networks = outside_networks(load_config({**DATABASE, **KEYS}))
 
     keys = {"ETH": EthereumKeys, "SOL": SolanaKeys}
 
-    assert list(networks) == list(keys)
+    assert list(networks) == [*keys, "BTC"]
 
-    for asset, network in networks.items():
-        assert network.payout_address() == keys[asset]("PAYOUT_SEED", PAYOUT_SEED).address(0)
-        assert network.deposit_address(1) == keys[asset]("DEPOSIT_SEED", DEPOSIT_SEED).address(1)
+    for asset, seed_keys in keys.items():
+        network = networks[asset]
+        assert network.payout_address() == seed_keys("PAYOUT_SEED", PAYOUT_SEED).address(0)
+        assert network.deposit_address(1) == seed_keys("DEPOSIT_SEED", DEPOSIT_SEED).address(1)
+
+
+def test_all_the_keys_do_not_turn_on_a_network_that_is_switched_off() -> None:
+    config = replace(load_config({**DATABASE, **KEYS}), offer=WITHOUT_BITCOIN)
+
+    assert list(outside_networks(config)) == ["ETH", "SOL"]
 
 
 async def test_bitcoin_starts_with_the_same_keys_once_it_is_switched_on() -> None:
@@ -142,7 +149,7 @@ def test_in_memory_networks_never_start_on_render() -> None:
 def test_in_memory_networks_take_the_place_of_the_real_one() -> None:
     networks = outside_networks(load_config({**DATABASE, **KEYS, "MEMORY_NETWORKS": "true"}))
 
-    assert {asset: type(network).__name__ for asset, network in networks.items()} == {"ETH": "MemoryNetwork", "SOL": "MemoryNetwork"}
+    assert {asset: type(network).__name__ for asset, network in networks.items()} == dict.fromkeys(("ETH", "SOL", "BTC"), "MemoryNetwork")
 
 
 def test_printing_the_configuration_shows_no_keys() -> None:

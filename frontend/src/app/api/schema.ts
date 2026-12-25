@@ -856,5 +856,5 @@ export const offer = {
     "BTC"
   ],
   "isBotCheckOn": false,
-  "isBitcoinOn": false
+  "isBitcoinOn": true
 } as const;

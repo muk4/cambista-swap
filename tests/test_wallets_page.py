@@ -28,6 +28,7 @@ async def test_every_payout_wallet_and_the_eth_test_wallet_are_shown(database_ur
     async with watched(database_url) as service:
         service.networks["ETH"].funds = Decimal("0.25")
         service.networks["SOL"].funds = Decimal("1.2")
+        service.networks["BTC"].funds = Decimal("0.004")
         service.networks["ETH"].test_funds = Decimal("0.075")
         service.clock.advance(60)
         answer = await wallets(service)
@@ -36,6 +37,7 @@ async def test_every_payout_wallet_and_the_eth_test_wallet_are_shown(database_ur
     assert answer.json() == [
         wallet("ETH", address="memory-eth-payouts", balance="0.25", value_usd="400", free="0.225"),
         wallet("SOL", address="memory-sol-payouts", balance="1.2", value_usd="96", free="1.08", is_low=True),
+        wallet("BTC", address="memory-btc-payouts", balance="0.004", value_usd="200", free="0.0036"),
         wallet("ETH", is_test=True, address="memory-eth-0", balance="0.075", value_usd="120", free=None),
     ]
 
@@ -59,8 +61,8 @@ async def test_balances_are_read_at_most_once_a_minute_however_many_visitors_the
         service.clock.advance(1)
         await wallets(service)
 
-    assert within_a_minute == {"ETH": before["ETH"] + 2, "SOL": before["SOL"] + 1}
-    assert balance_reads(service) == {"ETH": before["ETH"] + 4, "SOL": before["SOL"] + 2}
+    assert within_a_minute == {"ETH": before["ETH"] + 2, "SOL": before["SOL"] + 1, "BTC": before["BTC"] + 1}
+    assert balance_reads(service) == {"ETH": before["ETH"] + 4, "SOL": before["SOL"] + 2, "BTC": before["BTC"] + 2}
 
 
 async def test_without_any_balance_the_answer_names_the_network_and_health_tells_it(database_url: str) -> None:
