@@ -32,6 +32,12 @@ body {
   font-family: "Schibsted Grotesk Variable", system-ui, sans-serif;
 }
 
+h1,
+h2,
+h3 {
+  font-family: "Bricolage Grotesque Variable", system-ui, sans-serif;
+}
+
 app-rate-picker .p-togglebutton {
   min-height: 3.25rem;
   font-size: 0.875rem;
