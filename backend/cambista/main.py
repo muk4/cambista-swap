@@ -128,7 +128,7 @@ def bitcoin_network(config: Config) -> BitcoinNetwork:
     payout_keys = BitcoinKeys("PAYOUT_SEED", config.payout_seed, config.bitcoin.network)
     deposit_keys = BitcoinKeys("DEPOSIT_SEED", config.deposit_seed, config.bitcoin.network)
 
-    return BitcoinNetwork(provider, payout_keys, deposit_keys, is_btc_address, config.bitcoin)
+    return BitcoinNetwork(provider, config.bitcoin, payout_keys, deposit_keys, is_btc_address)
 
 
 NETWORKS = {"ETH": ethereum_network, "SOL": solana_network, "BTC": bitcoin_network}

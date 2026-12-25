@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from failing_payments import HOUR, MINUTE
-from local_bitcoin import LocalBitcoin
+from local_bitcoin import bitcoin_of
 from swapping import BTC_TO_ETH, SOME_BTC
 from test_scenarios import BTC_IN, MOST_PASSES, TO_BTC, assert_paid_out_once, finish, queue_payout, send_payout
 
@@ -12,6 +12,7 @@ from cambista.chains.btc.replacement import BitcoinReplacement
 from cambista.config import DEPOSIT_LIMITS
 
 if TYPE_CHECKING:
+    from local_bitcoin import LocalBitcoin
     from stage import Copy, Stage
 
 pytestmark = [pytest.mark.anyio, pytest.mark.local_only]
@@ -27,10 +28,15 @@ REFUND_SPENDS = "SELECT chain_data ->> 'spends' FROM payment_txs JOIN payments O
 
 
 def bitcoin(stage: Stage) -> LocalBitcoin:
-    network = stage.networks["BTC"]
-    assert isinstance(network, LocalBitcoin)
+    return bitcoin_of(stage.networks)
 
-    return network
+
+async def seen_deposit(stage: Stage, copy: Copy) -> tuple[dict[str, str], str]:
+    swap = await stage.create(**BTC_TO_ETH)
+    deposit = stage.deposit(swap)
+    await copy.find_deposits("BTC")
+
+    return swap, deposit
 
 
 async def look_until_the_old_one_is_gone(stage: Stage, copy: Copy) -> None:
@@ -100,9 +106,7 @@ async def test_one_transaction_pays_two_swaps_and_twice_the_same_address(stage: 
 
 async def test_every_transfer_from_a_deposit_address_spends_its_own_deposit(stage: Stage) -> None:
     async with stage.copy() as copy:
-        swap = await stage.create(**BTC_TO_ETH)
-        main = stage.deposit(swap)
-        await copy.find_deposits("BTC")
+        swap, main = await seen_deposit(stage, copy)
         others = [stage.deposit(swap) for _ in range(2)]
         await finish(stage, copy, swap, "completed", payments=3)
         spent = await stage.column(REFUND_SPENDS)
@@ -133,9 +137,7 @@ async def test_a_deposit_that_vanishes_after_the_payout_is_not_paid_out_again(st
 
 async def test_a_reorganised_deposit_that_waits_again_is_paid_out_once(stage: Stage) -> None:
     async with stage.copy() as copy:
-        swap = await stage.create(**BTC_TO_ETH)
-        deposit = stage.deposit(swap)
-        await copy.find_deposits("BTC")
+        swap, deposit = await seen_deposit(stage, copy)
         bitcoin(stage).mine()
         bitcoin(stage).reorganise(deposit)
         await copy.find_deposits("BTC")

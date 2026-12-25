@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from bdkpython import Transaction
-from local_bitcoin import LocalBitcoin
+from local_bitcoin import bitcoin_of
 from paid_from import unpaid
 
 from cambista.chains.base import (
@@ -24,6 +24,7 @@ from cambista.config import BITCOIN
 
 if TYPE_CHECKING:
     from controlled_network import ControlledNetwork
+    from local_bitcoin import LocalBitcoin
 
 pytestmark = [pytest.mark.anyio, pytest.mark.local_only]
 
@@ -40,10 +41,7 @@ REPLACEABLE = 0xFFFFFFFD
 
 @pytest.fixture
 def network(networks: dict[str, ControlledNetwork]) -> LocalBitcoin:
-    bitcoin = networks["BTC"]
-    assert isinstance(bitcoin, LocalBitcoin)
-
-    return bitcoin
+    return bitcoin_of(networks)
 
 
 def paid(network: LocalBitcoin, address: str, amount: Decimal = AMOUNT) -> str:

@@ -29,55 +29,55 @@ class BitcoinNetwork(OwnAddresses["BitcoinKeys"]):
     def __init__(
         self,
         provider: BitcoinProvider,
+        config: BitcoinConfig,
         payout_keys: BitcoinKeys,
         deposit_keys: BitcoinKeys,
         address_check: Callable[[str], bool],
-        config: BitcoinConfig,
     ) -> None:
         super().__init__(payout_keys, deposit_keys, address_check)
         self._provider = provider
         self._config = config
         self._coins = Coins(provider)
-        self._deposits = DepositReader(provider, config)
+        self._reader = DepositReader(provider, config)
         self._signer = BitcoinSigner(provider, payout_keys.network, config)
-        self._states = RememberedStates(config, provider.now)
-        self._sendings = Sendings(config, provider.now)
+        self._states = RememberedStates(provider.now, config)
+        self._sendings = Sendings(provider.now, config)
 
-    async def check_testnet(self) -> None:
-        await self._provider.in_time(self._provider.check_genesis())
+    async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> Reading:
+        return await self._reader.read(addresses, cursor)
 
     async def balance(self, address: str) -> Decimal:
         totals = await self._provider.in_time(self._provider.ask(ADDRESS_TOTALS, f"/address/{address}"))
 
         return from_satoshi(totals.confirmed.received - totals.confirmed.spent)
 
-    async def find_deposits(self, addresses: Collection[str], cursor: Cursor | None) -> Reading:
-        return await self._deposits.read(addresses, cursor)
+    async def check_testnet(self) -> None:
+        await self._provider.in_time(self._provider.check_genesis())
 
     async def deposit_state(self, deposit: Deposit) -> TxState:
         async def ask() -> TxState:
             return await self._state_of(deposit.tx_hash)
 
-        return self._deposits.last_seen(deposit) or await self._provider.in_time(self._states.of(deposit.tx_hash, ask))
+        return self._reader.last_seen(deposit) or await self._provider.in_time(self._states.of(deposit.tx_hash, ask))
 
     async def transfer_fee(self, transfer: Transfer) -> Decimal:  # noqa: ARG002 - the fee depends on the size, not on the receiver or the amount
         fee_rate = await self._provider.in_time(self._signer.fee_rate())
 
         return from_satoshi(int(fee_rate * self._config.usual_vbytes))
 
-    async def sign(self, transfer: Transfer) -> SignedTx:
-        return await self._provider.in_time(self._sign(transfer))
-
     async def broadcast(self, tx: SignedTx) -> None:
         if not self._states.is_on_the_network(tx.tx_hash):
             await self._provider.in_time(self._sendings.send(tx.tx_hash, lambda: self._send(tx)))
 
-    async def tx_state(self, tx: SignedTx) -> TxState:
-        return await self._provider.in_time(self._states.of(tx.tx_hash, lambda: self._sent_state(tx)))
+    async def sign(self, transfer: Transfer) -> SignedTx:
+        return await self._provider.in_time(self._sign(transfer))
 
     async def close(self) -> None:
-        await self._deposits.close()
+        await self._reader.close()
         await self._provider.close()
+
+    async def tx_state(self, tx: SignedTx) -> TxState:
+        return await self._provider.in_time(self._states.of(tx.tx_hash, lambda: self._sent_state(tx)))
 
     async def _state_of(self, tx_hash: str) -> TxState:
         found = await self._provider.transaction(tx_hash)

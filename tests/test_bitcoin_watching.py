@@ -82,7 +82,7 @@ async def watching(settings: BitcoinConfig = BITCOIN, ticks: Ticks | None = None
     async with mempool_stand_in(BITCOIN.genesis_hash) as provider:
         config = replace(settings, provider_url=provider.url)
         payout_keys, deposit_keys = (BitcoinKeys("SEED", seed, config.network) for seed in (PAYOUT_SEED, DEPOSIT_SEED))
-        network = BitcoinNetwork(BitcoinProvider(config, ticks), payout_keys, deposit_keys, is_btc_address, config)
+        network = BitcoinNetwork(BitcoinProvider(config, ticks), config, payout_keys, deposit_keys, is_btc_address)
 
         try:
             yield Watch(provider, network, ticks)
@@ -373,6 +373,11 @@ async def test_an_unclear_answer_says_nothing_about_a_payment(status: int, text:
 
         with pytest.raises(ProviderUnavailableError):
             await watch.network.tx_state(SENT)
+
+        watch.ticks.now += HOUR
+
+        with pytest.raises(ProviderUnavailableError):
+            await watch.network.deposit_state(Deposit("an address", SENT.tx_hash, Decimal(1)))
 
 
 async def test_an_answer_about_another_transaction_is_not_believed() -> None:

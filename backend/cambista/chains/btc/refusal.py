@@ -1,8 +1,3 @@
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from collections.abc import Collection
-
 ALREADY_THERE = (
     "already in mempool",
     "txn-already-in-mempool",
@@ -37,13 +32,13 @@ REFUSED_TRANSACTION = (
 )
 
 
-def says(reason: str, phrases: Collection[str]) -> bool:
-    return any(phrase in reason.lower() for phrase in phrases)
+def is_already_there(reason: str) -> bool:
+    return any(phrase in reason.lower() for phrase in ALREADY_THERE)
 
 
 def may_have_gone_through(reason: str) -> bool:
-    return says(reason, (*ALREADY_THERE, *SPENT_OR_UNKNOWN_COINS))
+    return is_already_there(reason) or any(phrase in reason.lower() for phrase in SPENT_OR_UNKNOWN_COINS)
 
 
 def is_refusal(reason: str) -> bool:
-    return says(reason, REFUSED_TRANSACTION)
+    return any(phrase in reason.lower() for phrase in REFUSED_TRANSACTION)

@@ -7,7 +7,7 @@ from bdkpython import Address, Transaction
 from cambista.chains.base import TEST_WALLET_INDEX, RejectedError, SignedTx
 from cambista.chains.btc.answers import SPEND
 from cambista.chains.btc.provider import RefusedRequestError
-from cambista.chains.btc.refusal import ALREADY_THERE, says
+from cambista.chains.btc.refusal import is_already_there
 from cambista.chains.btc.satoshi import from_satoshi
 from cambista.chains.btc.saved_data import Outpoint, Spent
 from cambista.chains.btc.signer import BitcoinSigner, Coin, DustError, NotEnoughError, Payment
@@ -78,7 +78,7 @@ class BitcoinReplacement:
         try:
             await self._provider.send(replacement.tx.raw_tx)
         except RefusedRequestError as error:
-            if not says(error.reason, ALREADY_THERE):
+            if not is_already_there(error.reason):
                 raise RejectedError(str(error)) from None
 
     async def _raw_tx(self, transaction: str) -> bytes:

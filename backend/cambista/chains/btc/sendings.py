@@ -9,10 +9,10 @@ if TYPE_CHECKING:
 
 
 class Sendings:
-    def __init__(self, config: BitcoinConfig, now: Callable[[], float]) -> None:
-        self._config = config
+    def __init__(self, now: Callable[[], float], config: BitcoinConfig) -> None:
         self._now = now
         self._answers: dict[str, tuple[float, str | None]] = {}
+        self._config = config
 
     async def send(self, tx_hash: str, send: Callable[[], Awaitable[str | None]]) -> None:
         now = self._now()

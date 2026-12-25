@@ -20,9 +20,10 @@ from cambista.chains.btc_address import is_btc_address
 from cambista.config import BITCOIN, BitcoinConfig
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
+    from collections.abc import AsyncGenerator, Mapping
 
     from bdkpython import Descriptor
+    from controlled_network import ControlledNetwork
 
     from cambista.chains.base import SignedTx, Transfer, TxState
 
@@ -65,7 +66,7 @@ class LocalBitcoin(BitcoinNetwork):
         self.payout_keys = ShiftedBitcoinKeys("PAYOUT_SEED", PAYOUT_SEED, shift)
         self.deposit_keys = ShiftedBitcoinKeys("DEPOSIT_SEED", DEPOSIT_SEED, shift)
         self.provider = BitcoinProvider(self.settings)
-        super().__init__(self.provider, self.payout_keys, self.deposit_keys, partial(is_btc_address, network="regtest"), self.settings)
+        super().__init__(self.provider, self.settings, self.payout_keys, self.deposit_keys, partial(is_btc_address, network="regtest"))
         self.forced_states: dict[str, TxState] = {}
         self.refused_addresses: set[str] = set()
         self.fundings: set[str] = set()
@@ -80,22 +81,6 @@ class LocalBitcoin(BitcoinNetwork):
     def fee(self, fee: Decimal) -> None:
         self.stand_in.fastest_fee = float(fee * 100_000_000 / REFUND_VBYTES / self.settings.fee_multiplier)
 
-    @property
-    def funds(self) -> Decimal:
-        return self.held(self.payout_address())
-
-    @funds.setter
-    def funds(self, funds: Decimal) -> None:
-        self._set_balance(self.payout_keys, 0, funds)
-
-    @property
-    def test_funds(self) -> Decimal:
-        return self.held(self.deposit_address(TEST_WALLET_INDEX))
-
-    @test_funds.setter
-    def test_funds(self, funds: Decimal) -> None:
-        self._set_balance(self.deposit_keys, TEST_WALLET_INDEX, funds)
-
     def _set_balance(self, keys: BitcoinKeys, index: int, funds: Decimal) -> None:
         address = keys.address(index)
 
@@ -105,6 +90,22 @@ class LocalBitcoin(BitcoinNetwork):
         if (missing := funds - self.held(address)) > 0:
             self.fundings.add(self.node.pay({address: missing}))
             self.mine()
+
+    @property
+    def test_funds(self) -> Decimal:
+        return self.held(self.deposit_keys.address(TEST_WALLET_INDEX))
+
+    @test_funds.setter
+    def test_funds(self, funds: Decimal) -> None:
+        self._set_balance(self.deposit_keys, TEST_WALLET_INDEX, funds)
+
+    @property
+    def funds(self) -> Decimal:
+        return self.held(self.payout_address())
+
+    @funds.setter
+    def funds(self, funds: Decimal) -> None:
+        self._set_balance(self.payout_keys, 0, funds)
 
     def empty(self, keys: BitcoinKeys, index: int) -> None:
         coins = [Coin(Outpoint(tx_hash, output), value) for (tx_hash, output), (_, value) in self.stand_in.now().unspent(keys.address(index)).items()]
@@ -168,6 +169,13 @@ class LocalBitcoin(BitcoinNetwork):
                 paid[tx_hash] = paid.get(tx_hash, 0) + value
 
         return {tx_hash: from_satoshi(value) for tx_hash, value in paid.items()}
+
+
+def bitcoin_of(networks: Mapping[str, ControlledNetwork]) -> LocalBitcoin:
+    network = networks["BTC"]
+    assert isinstance(network, LocalBitcoin)
+
+    return network
 
 
 @asynccontextmanager

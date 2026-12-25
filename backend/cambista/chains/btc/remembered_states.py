@@ -18,7 +18,7 @@ class _Answer:
 
 
 class RememberedStates:
-    def __init__(self, config: BitcoinConfig, now: Callable[[], float]) -> None:
+    def __init__(self, now: Callable[[], float], config: BitcoinConfig) -> None:
         self._config = config
         self._now = now
         self._answers: dict[str, _Answer] = {}

@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import pytest
-from local_bitcoin import LocalBitcoin
+from local_bitcoin import bitcoin_of
 from local_ethereum import DEPOSIT_SEED, PAYOUT_SEED
 from mempool_stand_in import mempool_stand_in
 
@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping
 
     from controlled_network import ControlledNetwork
+    from local_bitcoin import LocalBitcoin
 
 pytestmark = pytest.mark.anyio
 
@@ -29,10 +30,7 @@ KEYS = {"PAYOUT_SEED": PAYOUT_SEED, "DEPOSIT_SEED": DEPOSIT_SEED}
 
 @pytest.fixture
 def network(networks: dict[str, ControlledNetwork]) -> LocalBitcoin:
-    bitcoin = networks["BTC"]
-    assert isinstance(bitcoin, LocalBitcoin)
-
-    return bitcoin
+    return bitcoin_of(networks)
 
 
 def replacing(network: LocalBitcoin, deposit_index: int | None = None) -> BitcoinReplacement:
@@ -75,9 +73,10 @@ async def test_a_payout_is_replaced_by_the_same_one_with_a_higher_fee(network: L
 @pytest.mark.local_only
 async def test_the_raw_transaction_is_enough_when_the_network_forgot_it(network: LocalBitcoin) -> None:
     tx = await network.sign(Transfer(None, SOMEBODY, AMOUNT))
+    by_hash = replacing(network).prepare(tx.tx_hash)
 
     with pytest.raises(RejectedError, match="raw_tx"):
-        await unstuck(network, tx.tx_hash)
+        await by_hash
 
     ready = await unstuck(network, f"\\x{tx.raw_tx.hex()}")
     network.mine()
