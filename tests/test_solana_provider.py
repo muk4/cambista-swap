@@ -443,6 +443,17 @@ async def test_a_balance_from_before_the_last_confirmed_transaction_is_not_belie
     assert await network.balance(SENDER) == Decimal("0.99")
 
 
+async def test_an_older_transaction_confirmed_later_does_not_let_a_balance_from_before_the_newest_one_count(
+    provider: ScriptedProvider, network: SolanaNetwork
+) -> None:
+    for slot in (SLOT + 5, SLOT - 100):
+        provider.answers["getSignatureStatuses"] = status(slot=slot)
+        assert (await network.tx_state(TX)).kind is TxKind.CONFIRMED
+
+    with pytest.raises(ProviderUnavailableError, match="behind"):
+        await network.balance(SENDER)
+
+
 @pytest.mark.parametrize("known", [status("processed"), status("confirmed"), at(SLOT, [None])])
 async def test_nothing_is_signed_while_the_end_of_the_last_transaction_is_not_known(
     provider: ScriptedProvider, network: SolanaNetwork, known: object
