@@ -38,6 +38,7 @@ class Worker(Protocol):
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption("--networks", choices=("memory", LOCAL_MODE), default="memory")
+    parser.addoption("--restart-seed", type=int, action="append", help="seed of the test that kills the server, may be given many times")
 
 
 def pytest_configure(config: pytest.Config) -> None:

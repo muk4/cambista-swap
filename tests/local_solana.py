@@ -46,8 +46,9 @@ class ShiftedKeys(SolanaKeys):
 
 class LocalSolana(SolanaNetwork):
     def __init__(self, url: str, settings: SolanaConfig = SOLANA) -> None:
-        shift = secrets.randbelow(SHIFTS) * INDEXES_FOR_ONE_TEST
-        self.payout_keys, self.deposit_keys = ShiftedKeys("PAYOUT_SEED", PAYOUT_SEED, shift), ShiftedKeys("DEPOSIT_SEED", DEPOSIT_SEED, shift)
+        self.shift = secrets.randbelow(SHIFTS) * INDEXES_FOR_ONE_TEST
+        self.payout_keys = ShiftedKeys("PAYOUT_SEED", PAYOUT_SEED, self.shift)
+        self.deposit_keys = ShiftedKeys("DEPOSIT_SEED", DEPOSIT_SEED, self.shift)
         self.control = SolanaControl(url)
         self.settings = replace(settings, genesis_hash=self.control.ask("getGenesisHash"))
         self.provider = MempoolProvider(url, settings.call_seconds)
