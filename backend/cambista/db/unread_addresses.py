@@ -1,7 +1,5 @@
 from typing import TYPE_CHECKING
 
-from cambista.domain.swap import SwapStatus
-
 if TYPE_CHECKING:
     from collections.abc import Collection
     from datetime import datetime
@@ -32,20 +30,3 @@ async def read_unread(connection: PoolConnectionProxy, swap_ids: Collection[UUID
     query = "SELECT id, unread_since FROM swaps WHERE id = ANY($1) AND unread_since IS NOT NULL"
 
     return {record["id"]: record["unread_since"] for record in await connection.fetch(query, list(swap_ids))}
-
-
-async def read_unread_overdue(connection: PoolConnectionProxy, swap_ids: Collection[UUID], at: datetime, unread_before: datetime) -> list[UUID]:
-    records = await connection.fetch(
-        """
-        SELECT id FROM swaps
-        WHERE id = ANY($1) AND status = $2 AND expires_at <= $3 AND unread_since <= $4
-            AND NOT EXISTS (SELECT FROM deposits WHERE deposits.swap_id = swaps.id AND deposits.is_main)
-        ORDER BY expires_at
-        """,
-        list(swap_ids),
-        SwapStatus.WAITING_DEPOSIT,
-        at,
-        unread_before,
-    )
-
-    return [record["id"] for record in records]

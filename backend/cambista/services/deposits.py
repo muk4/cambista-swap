@@ -20,7 +20,7 @@ from cambista.db.payments import insert_payout, insert_refund
 from cambista.db.prices import read_prices
 from cambista.db.steps import save_step
 from cambista.db.swaps import lock_swap, read_overdue_swaps, read_watched_addresses, set_missing_watch_deadlines
-from cambista.db.unread_addresses import forget_unread, mark_unread, read_unread, read_unread_overdue
+from cambista.db.unread_addresses import forget_unread, mark_unread, read_unread
 from cambista.domain.confirm_window import ConfirmWindow, without_silence
 from cambista.domain.events import ConfirmedTransfer, confirmations_event
 from cambista.domain.flow import (
@@ -237,12 +237,15 @@ class Deposits:
         for swap_id in await mark_unread(connection, unread, at):
             logger.error("The provider does not tell what the address of swap %s received, so nobody knows whether it was paid", swap_id)
 
-        for swap_id in await read_unread_overdue(connection, unread, at, at - self._limits.longest_unread):
+        unread_since = await read_unread(connection, unread)
+        given_up = [swap_id for swap_id, since in unread_since.items() if since <= at - self._limits.longest_unread]
+
+        for swap_id in await read_overdue_swaps(connection, given_up, at):
             logger.error("Swap %s failed, because its deadline passed and its address cannot be read", swap_id)
             step = fail_unconfirmed_deposit(await lock_swap(connection, swap_id), self._limits.longest_unread)
             await save_step(connection, step, self._context.clock())
 
-        return await read_unread(connection, unread)
+        return unread_since
 
     async def _tell_about_unread(self, unread_since: Mapping[UUID, datetime], at: datetime) -> None:
         alarm_before = at - timedelta(seconds=self._limits.unread_alarm_seconds)
