@@ -31,6 +31,15 @@ describe("swap order fields", () => {
     expect(order.button.textContent?.trim()).toBe("Create swap");
   });
 
+  it.each([
+    ["en-US", "Solana address"],
+    ["pl-PL", "Adres Solana"],
+  ])("says in an empty field what kind of address belongs in it (%s)", async (language, solana) => {
+    const order = await orderPage(language);
+
+    expect([order.payoutAddress.placeholder, order.refundAddress.placeholder]).toEqual([solana, "0x..."]);
+  });
+
   it("speaks Polish in a Polish browser", async () => {
     const order = await orderPage("pl-PL");
 
